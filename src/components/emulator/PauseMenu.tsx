@@ -3,7 +3,6 @@
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Pause } from 'lucide-react';
 import type { SlotRef } from '@/lib/savestates';
-import { Pivot } from '@/components/Pivot';
 import { Button } from '@/components/Button';
 import { stagger } from '@/components/emulator/shared';
 import { SaveStatesPanel } from '@/components/emulator/SaveStatesPanel';
@@ -27,8 +26,9 @@ interface PauseMenuProps {
     statesEnabled: boolean;
     /** False while hardcore achievements forbid loading states. */
     canLoadState: boolean;
-    tab: PauseTab;
-    onTab: (tab: PauseTab) => void;
+    /** What the middle of the screen shows; null shows nothing. */
+    tab: PauseTab | null;
+    onTab: (tab: PauseTab | null) => void;
     /** Achievement to highlight (a toast was clicked). */
     focusAchievementId: number | null;
     /** Bumped when a state is saved, to show it in the list. */
@@ -46,14 +46,17 @@ interface Command {
     key: string;
     label: string;
     onClick: () => void;
+    /** Shows a page in the middle of the screen, which is open now. */
+    selected?: boolean;
     /** Set apart from the commands above it. */
     apart?: boolean;
 }
 
 /**
  * The pause menu: the game stops and this covers it. Commands down the left
- * as big lowercase words; save states (with their screenshots) and
- * achievements in a pivot on the right.
+ * as big lowercase words. "saves" and "achievements" open their page in the
+ * middle of the screen (save states with their screenshots, or achievement
+ * progress); until one is picked, the middle stays clear.
  */
 export const PauseMenu = memo(({
     isClosing, title, systemName, gameName, statesEnabled, canLoadState,
@@ -69,15 +72,19 @@ export const PauseMenu = memo(({
     // explain why achievements are unavailable (unknown game, unsupported…).
     const cheevosActive = useCheevosSelector(s => s.status !== 'idle');
     const raGameId = useCheevosSelector(s => s.game?.id);
-    const active: PauseTab = tab === 'achievements' && !cheevosActive ? 'saves' : tab;
+    const active = tab === 'achievements' && !cheevosActive ? null : tab;
+    // Picking the open page again closes it.
+    const show = (page: PauseTab) => () => onTab(active === page ? null : page);
 
     // Keyboard focus moves into the menu, ready to resume with Enter.
     useEffect(() => { resumeRef.current?.focus(); }, []);
 
     const commands: Command[] = [
         { key: 'resume', label: 'resume', onClick: onResume },
-        ...(statesEnabled ? [{ key: 'save', label: 'save state', onClick: () => { onSaveState(); onTab('saves'); } }] : []),
+        ...(statesEnabled ? [{ key: 'save', label: 'save state', onClick: onSaveState }] : []),
         ...(statesEnabled && canLoadState ? [{ key: 'load', label: 'load last state', onClick: onLoadLatest }] : []),
+        { key: 'saves', label: 'saves', onClick: show('saves'), selected: active === 'saves' },
+        ...(cheevosActive ? [{ key: 'achievements', label: 'achievements', onClick: show('achievements'), selected: active === 'achievements' }] : []),
         { key: 'settings', label: 'game settings', onClick: onOpenSettings },
         { key: 'fullscreen', label: isFullscreen ? 'leave full screen' : 'full screen', onClick: toggleFullscreen },
         { key: 'sound', label: sound ? 'mute' : 'unmute', onClick: () => toggleSound(sound) },
@@ -105,17 +112,15 @@ export const PauseMenu = memo(({
         next?.focus();
     };
 
-    const tabs: { key: PauseTab; label: string }[] = [
-        { key: 'saves', label: 'saves' },
-        ...(cheevosActive ? [{ key: 'achievements' as const, label: 'achievements' }] : []),
-    ];
-
     return (
         <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="pause-title"
-            className="absolute inset-0 z-[56] bg-black/80 text-fg flex flex-col overflow-y-auto md:overflow-hidden"
+            // The paused game frosted behind the menu: the same blur, darkening and
+            // colour lift as the cover backdrop on "jump back in" tiles. Browsers
+            // without backdrop filters get a plain dark tint instead.
+            className="absolute inset-0 z-[56] bg-black/80 supports-[backdrop-filter]:bg-transparent backdrop-blur-xl backdrop-brightness-[0.45] backdrop-saturate-150 text-fg flex flex-col overflow-y-auto md:overflow-hidden"
             style={{ animation: isClosing ? 'fadeOut 0.15s ease-out forwards' : 'fadeIn 0.2s ease-out both' }}
             onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); onResume(); } }}
         >
@@ -134,9 +139,10 @@ export const PauseMenu = memo(({
                                     ref={c.key === 'resume' ? resumeRef : undefined}
                                     type="button"
                                     onClick={c.onClick}
+                                    aria-pressed={c.selected === undefined ? undefined : c.selected}
                                     {...tilt}
                                     // The focused command is marked by an accent bar at its left, in place of an outline.
-                                    className="relative w-full py-1.5 text-left text-[1.375rem] md:text-3xl font-light lowercase leading-tight transition-colors hover:text-accent focus-visible:outline-none before:absolute before:-left-4 md:before:-left-5 before:inset-y-2.5 before:w-1 before:bg-accent before:scale-y-0 before:transition-transform focus-visible:before:scale-y-100 metro-enter"
+                                    className={`relative w-full py-1.5 text-left text-[1.375rem] md:text-3xl font-light lowercase leading-tight transition-colors ${c.selected ? 'text-accent' : 'hover:text-accent'} focus-visible:outline-none before:absolute before:-left-4 md:before:-left-5 before:inset-y-2.5 before:w-1 before:bg-accent before:scale-y-0 before:transition-transform focus-visible:before:scale-y-100 metro-enter`}
                                     style={{ animationDelay: stagger(i + 1, 0.025) }}
                                 >
                                     {c.label}
@@ -146,30 +152,34 @@ export const PauseMenu = memo(({
                     </ul>
                 </nav>
 
-                <section className="flex-1 min-w-0 min-h-0 flex flex-col">
-                    <div className="flex items-end justify-between gap-4 shrink-0">
-                        <Pivot size="section" items={tabs} active={active} onSelect={onTab} ariaLabel="Paused game sections" className="min-w-0" />
-                        {active === 'achievements' && raGameId ? <RetroAchievementsPageButton gameId={raGameId} /> : null}
-                    </div>
-                    <div key={active} className="flex-1 min-h-0 flex flex-col mt-6 metro-enter">
-                        {active === 'saves' ? (
-                            <SaveStatesPanel
-                                gameName={gameName}
-                                gameTitle={title}
-                                onDuplicateError={onDuplicateError}
-                                onLoad={onLoadSlot}
-                                importRef={importRef}
-                                initialTab={statesEnabled ? 'state' : 'save'}
-                                refreshKey={savesVersion}
-                                toolbar={<Button onClick={() => importRef.current?.click()} className="shrink-0">import</Button>}
-                            />
-                        ) : (
-                            <div className="flex-1 min-h-0 overflow-y-auto">
-                                <AchievementsPanel focusId={focusAchievementId} />
-                            </div>
-                        )}
-                    </div>
-                </section>
+                {active && (
+                    <section key={active} aria-labelledby="pause-page-title" className="flex-1 min-w-0 min-h-0 flex flex-col metro-enter">
+                        <div className="flex items-end justify-between gap-4 shrink-0">
+                            <h3 id="pause-page-title" className="text-[2rem] md:text-5xl font-light tracking-tight leading-none lowercase">
+                                {active}
+                            </h3>
+                            {active === 'achievements' && raGameId ? <RetroAchievementsPageButton gameId={raGameId} /> : null}
+                        </div>
+                        <div className="flex-1 min-h-0 flex flex-col mt-6">
+                            {active === 'saves' ? (
+                                <SaveStatesPanel
+                                    gameName={gameName}
+                                    gameTitle={title}
+                                    onDuplicateError={onDuplicateError}
+                                    onLoad={onLoadSlot}
+                                    importRef={importRef}
+                                    initialTab={statesEnabled ? 'state' : 'save'}
+                                    refreshKey={savesVersion}
+                                    toolbar={<Button onClick={() => importRef.current?.click()} className="shrink-0">import</Button>}
+                                />
+                            ) : (
+                                <div className="flex-1 min-h-0 overflow-y-auto">
+                                    <AchievementsPanel focusId={focusAchievementId} />
+                                </div>
+                            )}
+                        </div>
+                    </section>
+                )}
             </div>
         </div>
     );

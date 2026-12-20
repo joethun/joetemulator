@@ -47,7 +47,8 @@ export const EmulatorView = memo(({
     // The pause menu; game settings open as a panel over it.
     const [menuOpen, setMenuOpen] = useState(false);
     const menu = useDelayedUnmount(menuOpen, 150);
-    const [menuTab, setMenuTab] = useState<PauseTab>('saves');
+    // The page in the middle of the pause menu; it opens with none showing.
+    const [menuTab, setMenuTab] = useState<PauseTab | null>(null);
     const [settingsOpen, setSettingsOpen] = useState(false);
     // Achievement a toast opened the menu to; null for a plain open.
     const [focusAchievementId, setFocusAchievementId] = useState<number | null>(null);
@@ -187,7 +188,7 @@ export const EmulatorView = memo(({
 
     const canOpenMenu = isVisible && !isLoading && !session.error;
 
-    const openMenu = (tab: PauseTab = 'saves', focusId: number | null = null) => {
+    const openMenu = (tab: PauseTab | null = null, focusId: number | null = null) => {
         if (!canOpenMenu) return;
         setMenuTab(tab);
         setFocusAchievementId(focusId);
@@ -213,7 +214,7 @@ export const EmulatorView = memo(({
             if (menuOpen) { setMenuOpen(false); return; }
             if (!requestPause()) return;
             if (document.pointerLockElement) document.exitPointerLock();
-            setMenuTab('saves');
+            setMenuTab(null);
             setFocusAchievementId(null);
             setShowButton(false);
             setMenuOpen(true);
