@@ -19,6 +19,9 @@ import { setCorePref } from '@/lib/ra/cores';
 import type { InputBindings } from '@/lib/ra/input';
 import type { ControllerPort } from '@/lib/ra/controllers';
 
+/** Fired on window when the pause-menu hotkey (key or pad button) is pressed in game. */
+export const EMULATOR_MENU_EVENT = 'emulator-menu';
+
 const MIN_AUTOSAVE_MS = 15_000;
 const DEFAULT_AUTOSAVE_MS = 60_000;
 /** How often save RAM is checked for an in-game save. */
@@ -54,6 +57,8 @@ interface UseEmulatorOpts {
     saveFiles?: boolean;
     autoSave?: boolean;
     autoLoad?: boolean;
+    /** Load this slot once booted, instead of the auto-load (play from a chosen save). */
+    loadSlot?: SlotRef;
     autoSaveInterval?: number;     // ms
     saveOnExit?: boolean;
     /** Run RetroAchievements for this game (requires a stored login). */
@@ -208,9 +213,9 @@ export function useEmulator(): EmulatorSession {
         const gc = rt?.controller;
         const game = startArgsRef.current?.gameBaseName;
         if (!gc || !game) return;
-        // Skip timed/manual saves while paused — the core hasn't advanced. Exit saves
-        // still run so "save on exit" works when leaving a paused game.
-        if (source !== 'exit' && pausedRef.current) return;
+        // Skip timed saves while paused — the core hasn't advanced. Manual saves
+        // (from the pause menu) and exit saves still run.
+        if (source === 'auto' && pausedRef.current) return;
         try {
             const bytes = await gc.saveState();
             if (!bytes) return;
@@ -416,6 +421,7 @@ export function useEmulator(): EmulatorSession {
                     handlers: {
                         onSaveState: () => saveState('manual'),
                         onLoadState: () => loadState(undefined, 'manual'),
+                        onMenu: () => window.dispatchEvent(new Event(EMULATOR_MENU_EVENT)),
                     },
                     onPhase: (p, m) => patchStatus(m ? { phase: p, message: m } : { phase: p }),
                 });
@@ -431,7 +437,8 @@ export function useEmulator(): EmulatorSession {
                     : null;
 
                 if (userOpts.saveFiles) startSaveWatch();
-                if (userOpts.autoLoad) loadState(undefined, 'auto');
+                if (userOpts.loadSlot) loadState(userOpts.loadSlot, 'manual');
+                else if (userOpts.autoLoad) loadState(undefined, 'auto');
                 if (userOpts.autoSave && statesEnabled) {
                     const ms = Math.max(MIN_AUTOSAVE_MS, userOpts.autoSaveInterval ?? DEFAULT_AUTOSAVE_MS);
                     autoSaveTimerRef.current = setInterval(() => {

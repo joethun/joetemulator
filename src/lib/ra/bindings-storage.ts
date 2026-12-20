@@ -74,6 +74,8 @@ export function loadStoredBindings(): Required<InputBindings> {
         fastForwardGamepad: asBtn(parsed.fastForwardGamepad),
         saveStateGamepad:   asBtn(parsed.saveStateGamepad),
         loadStateGamepad:   asBtn(parsed.loadStateGamepad),
+        menuKey:            parsed.menuKey        ?? DEFAULT_BINDINGS.menuKey,
+        menuGamepad:        parsed.menuGamepad === undefined ? DEFAULT_BINDINGS.menuGamepad : asBtn(parsed.menuGamepad),
     };
 }
 

@@ -2,14 +2,12 @@
 
 import { memo } from 'react';
 import { ImageOff } from 'lucide-react';
-import type { ThemeColors } from '@/types';
 import { DEFAULT_COVER_ASPECT } from '@/lib/savestates';
 
 interface SaveStateCoverProps {
     src: string | null;
     /** Used for the loading placeholder when `src` is missing. */
     fallbackAspect?: number;
-    colors: ThemeColors;
     onAspectKnown?: (aspect: number) => void;
     /** Show a no-image icon when `src` is missing (not while a thumbnail is still generating). */
     showNoImage?: boolean;
@@ -17,27 +15,18 @@ interface SaveStateCoverProps {
 
 /** Width-fills the card; height follows the image (or fallback aspect). */
 export const SaveStateCover = memo(({
-    src, fallbackAspect = DEFAULT_COVER_ASPECT, colors, onAspectKnown, showNoImage = false,
+    src, fallbackAspect = DEFAULT_COVER_ASPECT, onAspectKnown, showNoImage = false,
 }: SaveStateCoverProps) => {
     if (!src) {
         return (
-            <div
-                className="w-full min-w-0 flex items-center justify-center"
-                style={{ aspectRatio: fallbackAspect, backgroundColor: colors.midDark }}
-            >
-                {showNoImage && (
-                    <ImageOff
-                        className="w-8 h-8 opacity-40"
-                        style={{ color: colors.highlight }}
-                        aria-hidden
-                    />
-                )}
+            <div className="w-full min-w-0 flex items-center justify-center bg-hover" style={{ aspectRatio: fallbackAspect }}>
+                {showNoImage && <ImageOff className="w-8 h-8 text-subtle" strokeWidth={1.25} aria-hidden />}
             </div>
         );
     }
 
     return (
-        <div className="w-full min-w-0" style={{ backgroundColor: colors.midDark }}>
+        <div className="w-full min-w-0 bg-black">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
                 src={src}

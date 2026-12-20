@@ -2,64 +2,50 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Trophy } from 'lucide-react';
-import type { ThemeColors } from '@/types';
-import { SHADOW_CARD } from '@/lib/constants';
-import { focusRingStyle } from '@/lib/utils';
 import { RA_BUCKET, type AchievementsSummary, type RAAchievement, type RAAchievementBucket } from '@/lib/cheevos/types';
 import { Badge } from '@/components/cheevos/Badge';
-import { EmptyState, SectionHeader } from '@/components/emulator/shared';
+import { EmptyState, FlyingDots, ProgressBar, SectionHeader, stagger } from '@/components/emulator/shared';
 
 /**
- * Game summary card plus the Unlocked / Locked / Unsupported sections.
- * Shared by the in-game Achievements tab and the library's Achievements modal.
+ * Game summary plus the Unlocked / Locked / Unsupported sections.
+ * Shared by the in-game Achievements panel and a game's page in the library.
  */
-export function AchievementsView({ colors, summary, buckets, focusId, hardcore }: {
-    colors: ThemeColors;
+export function AchievementsView({ summary, buckets, focusId, hardcore }: {
     summary: AchievementsSummary;
     buckets: RAAchievementBucket[];
     /** Show hardcore rarity rather than softcore. */
     hardcore: boolean;
-    /** Scrolled into view and outlined like a focused field. */
+    /** Scrolled into view and outlined. */
     focusId?: number | null;
 }) {
     const { title, badgeUrl, unlocked, total, pointsUnlocked, pointsTotal } = summary;
     const pct = total ? Math.round((unlocked / total) * 100) : 0;
 
     return (
-        <div className="flex flex-col gap-6 min-w-0">
-            <div
-                className="p-4 sm:p-6 rounded-xl border-[0.125rem] flex items-center gap-3 sm:gap-5"
-                style={{
-                    backgroundColor: colors.darkBg,
-                    borderColor: colors.midDark,
-                    boxShadow: SHADOW_CARD,
-                    animation: 'fadeIn 0.4s ease-out both',
-                }}
-            >
-                <Badge url={badgeUrl} size={48} colors={colors} />
+        <div className="flex flex-col gap-8 min-w-0">
+            <div className="flex items-center gap-4 metro-enter">
+                <Badge url={badgeUrl} size={64} />
                 <div className="flex-1 min-w-0">
-                    <h3 className="text-base sm:text-lg font-bold leading-tight mb-1 break-words" style={{ color: colors.softLight }}>
-                        {title}
-                    </h3>
-                    <p className="text-xs sm:text-sm leading-relaxed opacity-80 break-words" style={{ color: colors.highlight }}>
+                    <p className="text-xs font-semibold uppercase tracking-[0.08em] text-subtle break-words">{title}</p>
+                    <p className="text-4xl font-light leading-tight">
+                        {pct}<span className="text-xl">%</span>
+                    </p>
+                    <p className="text-sm text-subtle">
                         {unlocked} of {total} unlocked · {pointsUnlocked} of {pointsTotal} points
                     </p>
-                    <div className="h-1 mt-3 rounded-full overflow-hidden" style={{ backgroundColor: `${colors.highlight}30` }}>
-                        <div className="h-full rounded-full transition-all duration-200" style={{ width: `${pct}%`, backgroundColor: colors.highlight }} />
-                    </div>
                 </div>
             </div>
+            <ProgressBar value={pct} className="-mt-4" />
 
             {buckets.map(bucket => bucket.achievements.length > 0 && (
                 <div key={`${bucket.bucketType}-${bucket.subsetId}-${bucket.label}`}>
-                    <SectionHeader title={bucket.label} colors={colors} />
-                    <div className="flex flex-col gap-2.5">
+                    <SectionHeader title={bucket.label} detail={String(bucket.achievements.length)} />
+                    <div className="flex flex-col">
                         {bucket.achievements.map((a, idx) => (
                             <AchievementRow
                                 key={a.id}
                                 achievement={a}
                                 bucketType={bucket.bucketType}
-                                colors={colors}
                                 idx={idx}
                                 focused={a.id === focusId}
                                 hardcore={hardcore}
@@ -75,32 +61,29 @@ export function AchievementsView({ colors, summary, buckets, focusId, hardcore }
 export type AchievementsEmptyKind = 'logged-out' | 'loading' | 'unsupported' | 'unknown-game' | 'no-achievements' | 'error';
 
 const EMPTY_TITLE: Record<AchievementsEmptyKind, string> = {
-    'logged-out': 'Not logged in',
-    loading: 'Loading achievements…',
-    unsupported: 'Achievements unavailable',
-    'unknown-game': 'Game not recognized',
-    'no-achievements': 'No achievements yet',
-    error: "Couldn't load achievements",
+    'logged-out': 'not logged in',
+    loading: 'loading',
+    unsupported: 'unavailable',
+    'unknown-game': 'game not recognised',
+    'no-achievements': 'no achievements yet',
+    error: "couldn't load",
 };
 
-export function AchievementsEmptyState({ colors, kind, text }: { colors: ThemeColors; kind: AchievementsEmptyKind; text: string }) {
-    return (
-        <div className="flex flex-col min-w-0 h-full" style={{ minHeight: '320px' }}>
-            <EmptyState icon={Trophy} title={EMPTY_TITLE[kind]} text={text} colors={colors} className="flex-1 px-4" />
-        </div>
-    );
+export function AchievementsEmptyState({ kind, text }: { kind: AchievementsEmptyKind; text: string }) {
+    if (kind === 'loading')
+        return (
+            <div className="py-6 metro-enter">
+                <p className="text-3xl font-light lowercase mb-2">loading</p>
+                <p className="text-subtle mb-6">{text}</p>
+                <FlyingDots className="max-w-sm" />
+            </div>
+        );
+    return <EmptyState icon={Trophy} title={EMPTY_TITLE[kind]} text={text} className="py-6" />;
 }
 
-/** Same chip as the Controls panel's key bindings. */
-export function Chip({ colors, children }: { colors: ThemeColors; children: React.ReactNode }) {
-    return (
-        <span
-            className="px-2.5 h-8 rounded-lg flex items-center justify-center text-sm font-medium tabular-nums shrink-0"
-            style={{ backgroundColor: colors.midDark, color: colors.softLight }}
-        >
-            {children}
-        </span>
-    );
+/** Plain trailing text in a row: points, progress. */
+export function Chip({ children }: { children: React.ReactNode }) {
+    return <span className="text-sm tabular-nums shrink-0 whitespace-nowrap">{children}</span>;
 }
 
 const formatRarity = (pct: number): string =>
@@ -109,19 +92,18 @@ const formatRarity = (pct: number): string =>
 const formatUnlockTime = (unixSeconds: number): string =>
     `Unlocked ${new Date(unixSeconds * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' })}`;
 
-/** How long a focused row keeps its outline before fading it out. */
+/** How long a focused row keeps its highlight before fading it out. */
 const FOCUS_HOLD_MS = 2000;
 
-/** Row styled like the Controls panel's binding rows, with chips trailing. */
-function AchievementRow({ achievement: a, bucketType, colors, idx, focused, hardcore }: {
-    achievement: RAAchievement; bucketType: number; colors: ThemeColors; idx: number; focused: boolean; hardcore: boolean;
+function AchievementRow({ achievement: a, bucketType, idx, focused, hardcore }: {
+    achievement: RAAchievement; bucketType: number; idx: number; focused: boolean; hardcore: boolean;
 }) {
     const ref = useRef<HTMLDivElement>(null);
-    const [outlined, setOutlined] = useState(focused);
+    const [highlighted, setHighlighted] = useState(focused);
     useEffect(() => {
         if (!focused) return;
         ref.current?.scrollIntoView({ block: 'center' });
-        const fade = setTimeout(() => setOutlined(false), FOCUS_HOLD_MS);
+        const fade = setTimeout(() => setHighlighted(false), FOCUS_HOLD_MS);
         return () => clearTimeout(fade);
     }, [focused]);
 
@@ -137,30 +119,23 @@ function AchievementRow({ achievement: a, bucketType, colors, idx, focused, hard
     return (
         <div
             ref={ref}
-            className="p-3 rounded-xl border-[0.125rem] flex items-center gap-3 transition-[border-color,box-shadow] duration-300"
-            style={{
-                backgroundColor: colors.darkBg,
-                ...focusRingStyle(outlined, colors),
-                opacity: unsupported ? 0.5 : 1,
-                animation: `fadeIn 0.4s ease-out ${Math.min(idx, 15) * 0.03}s both`,
-            }}
+            className={`py-3 px-2 -mx-2 flex items-center gap-4 transition-colors duration-500 metro-enter ${highlighted ? 'bg-accent text-on-accent' : ''}`}
+            style={{ opacity: unsupported ? 0.5 : 1, animationDelay: stagger(idx) }}
         >
             {/* RA serves a greyscale "_lock" variant for locked achievements. */}
-            <Badge url={isUnlocked ? a.badgeUrl : (a.badgeLockedUrl ?? a.badgeUrl)} size={48} colors={colors} rounded="rounded-lg" />
+            <Badge url={isUnlocked ? a.badgeUrl : (a.badgeLockedUrl ?? a.badgeUrl)} size={56} />
             <div className="flex-1 min-w-0">
-                <div className="text-sm font-medium truncate" style={{ color: colors.softLight }}>{a.title}</div>
-                <p className="text-xs leading-relaxed opacity-80 line-clamp-2" style={{ color: colors.highlight }}>
+                <div className="text-[17px] leading-snug">{a.title}</div>
+                <p className={`text-sm leading-snug ${highlighted ? 'opacity-85' : 'text-subtle'}`}>
                     {unsupported ? 'Not supported by this core.' : a.description}
                 </p>
                 {meta.length > 0 && (
-                    <p className="text-xs mt-0.5 opacity-80 truncate" style={{ color: colors.highlight }}>
-                        {meta.join(' · ')}
-                    </p>
+                    <p className={`text-xs mt-1 ${highlighted ? 'opacity-85' : 'text-subtle'}`}>{meta.join(' · ')}</p>
                 )}
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-                {progress && <Chip colors={colors}>{progress}</Chip>}
-                <Chip colors={colors}>{a.points} pts</Chip>
+            <div className="flex flex-col items-end gap-0.5 shrink-0">
+                <Chip>{a.points} pts</Chip>
+                {progress && <span className={`text-xs tabular-nums ${highlighted ? '' : 'text-subtle'}`}>{progress}</span>}
             </div>
         </div>
     );

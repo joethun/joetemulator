@@ -33,68 +33,22 @@ export type PendingFile =
 
 export type ViewType = 'library' | 'themes' | 'settings';
 
-export type ThemeColors = {
-  highlight: string;
-  darkBg: string;
-  midDark: string;
-  softLight: string;
-  sidebarHover: string;
-  gradientFrom: string;
-  gradientTo: string;
+/** Page background, as on Windows Phone: dark or light. */
+
+/** The Windows Phone accent colours, in the order the phone listed them. */
+export const ACCENTS: Record<string, string> = {
+  lime: '#a4c400', green: '#60a917', emerald: '#008a00', teal: '#00aba9',
+  cyan: '#1ba1e2', cobalt: '#0050ef', indigo: '#6a00ff', violet: '#aa00ff',
+  pink: '#f472d0', magenta: '#d80073', crimson: '#a20025', red: '#e51400',
+  orange: '#fa6800', amber: '#f0a30a', yellow: '#e3c800', brown: '#825a2c',
+  olive: '#6d8764', steel: '#647687', mauve: '#76608a', taupe: '#87794e',
 };
 
-export type GradientStyle = {
-  backgroundImage: string;
-};
+export const DEFAULT_ACCENT = 'cobalt';
 
-export const THEMES: Record<string, ThemeColors> = {
-  red: {
-    highlight: '#ffa9aa', darkBg: '#120406', midDark: '#2c050c',
-    softLight: '#fff0f0', sidebarHover: '#430510',
-    gradientFrom: '#f87171', gradientTo: '#d10013'
-  },
-  orange: {
-    highlight: '#ffc97a', darkBg: '#110700', midDark: '#271400',
-    softLight: '#fff7ed', sidebarHover: '#3d2000',
-    gradientFrom: '#fb923c', gradientTo: '#d04b00'
-  },
-  yellow: {
-    highlight: '#ffe566', darkBg: '#0f0c00', midDark: '#231a00',
-    softLight: '#fefce8', sidebarHover: '#382900',
-    gradientFrom: '#fbbf24', gradientTo: '#d97706'
-  },
-  green: {
-    highlight: '#b2ffcd', darkBg: '#04120a', midDark: '#002611',
-    softLight: '#ecfdf5', sidebarHover: '#003d20',
-    gradientFrom: '#28d498', gradientTo: '#029969'
-  },
-  teal: {
-    highlight: '#7ffff0', darkBg: '#001013', midDark: '#00212c',
-    softLight: '#ecfeff', sidebarHover: '#003444',
-    gradientFrom: '#06d5bf', gradientTo: '#0293b5'
-  },
-  blue: {
-    highlight: '#93c5fd', darkBg: '#050a16', midDark: '#091938',
-    softLight: '#eef4ff', sidebarHover: '#0b2352',
-    gradientFrom: '#60a5fa', gradientTo: '#2563eb'
-  },
-  indigo: {
-    highlight: '#c4b5fd', darkBg: '#060612', midDark: '#0f0d2e',
-    softLight: '#eef2ff', sidebarHover: '#181548',
-    gradientFrom: '#818cf8', gradientTo: '#4f46e5'
-  },
-  purple: {
-    highlight: '#ceb7fe', darkBg: '#0d0714', midDark: '#1c1030',
-    softLight: '#faf5ff', sidebarHover: '#2e1a52',
-    gradientFrom: '#d946ef', gradientTo: '#8124ca'
-  },
-  pink: {
-    highlight: '#ffb3e6', darkBg: '#130412', midDark: '#280828',
-    softLight: '#fdf2f8', sidebarHover: '#3d0d3a',
-    gradientFrom: '#f472b6', gradientTo: '#d20064'
-  },
-};
+/** Theme names saved before the Metro palette, mapped to their nearest accent. */
+const LEGACY_ACCENTS: Record<string, string> = { blue: 'cobalt', purple: 'violet' };
 
-export const getGradientStyle = ({ gradientFrom, gradientTo }: ThemeColors): GradientStyle => ({
-  backgroundImage: `linear-gradient(135deg, ${gradientFrom} 0%, ${gradientTo} 100%)`
-});
+/** A stored theme name as one of ACCENTS' keys. */
+export const resolveAccent = (name: string): string =>
+  name in ACCENTS ? name : LEGACY_ACCENTS[name] ?? DEFAULT_ACCENT;

@@ -1,9 +1,9 @@
 import type { Metadata, Viewport } from "next";
-import { Lexend } from "next/font/google";
+import { Open_Sans } from "next/font/google";
 import { ButtonMouseFocusGuard } from "@/components/ButtonMouseFocusGuard";
 import "./globals.css";
 
-const lexend = Lexend({ variable: "--font-lexend", subsets: ["latin"] });
+const openSans = Open_Sans({ variable: "--font-open-sans", subsets: ["latin"], weight: ["300", "400", "600", "700"] });
 
 export const metadata: Metadata = {
   title: "Joe T Emulator",
@@ -35,7 +35,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={lexend.variable} suppressHydrationWarning>
+    <html lang="en" className={openSans.variable} suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{

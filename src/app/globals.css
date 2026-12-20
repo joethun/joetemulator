@@ -1,18 +1,57 @@
 @import "tailwindcss";
 
-/* Lexend is loaded by next/font in layout.tsx, which sets --font-lexend on
-   <html>. Making it the sans font applies it everywhere, portals included. */
+/* Metro design tokens: the dark theme, the only one. The values live on :root
+   so portals pick them up too. The accent is written by page.tsx from the
+   chosen colour; these defaults cover the first paint before settings load. */
+:root {
+  --accent: #0050ef;
+  --on-accent: #ffffff;
+  --page: #000000;
+  --surface: #1f1f1f;
+  --hover: #2b2b2b;
+  --fg: #ffffff;
+  --subtle: #a3a3a3;
+  --line: rgba(255, 255, 255, 0.28);
+  --danger: #e51400;
+  color-scheme: dark;
+}
+
+/* Open Sans is loaded by next/font in layout.tsx (--font-open-sans). It was
+   drawn by Segoe UI's designer, so Windows gets real Segoe and everyone else
+   its sibling. */
 @theme inline {
-  --font-sans: var(--font-lexend), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Segoe UI", var(--font-open-sans), ui-sans-serif, system-ui, sans-serif;
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-hover: var(--hover);
+  --color-fg: var(--fg);
+  --color-subtle: var(--subtle);
+  --color-line: var(--line);
+  --color-danger: var(--danger);
+  --ease-metro: cubic-bezier(0.1, 0.9, 0.2, 1);
 }
 
 html,
 body {
   width: 100%;
-  height: 100%;
   margin: 0;
   padding: 0;
+  background-color: var(--page);
+  color: var(--fg);
+}
+
+/* Hidden overflow on <html> alone carries over to the window, so the window
+   is what scrolls. On <body> too, it would make body its own scroll box and
+   window.scrollY / scrollTo would stop doing anything. */
+html {
+  height: 100%;
   overflow-x: hidden;
+}
+
+body {
+  min-height: 100%;
 }
 
 * {
@@ -24,20 +63,122 @@ body {
   display: none;
 }
 
-input::placeholder {
-  opacity: 0.6;
+::selection {
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
-button:focus:not(:focus-visible) {
-  outline: none;
+input::placeholder {
+  color: inherit;
+  opacity: 0.55;
 }
+
+/* Metro focus: a plain solid rectangle, no glow. In the base layer so a
+   component can swap it for its own marker with a utility class. */
+@layer base {
+  button:focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--fg);
+    outline-offset: 2px;
+  }
+
+  /* The arrow everywhere, links included, as in Windows apps: no hand cursor. */
+  a[href] {
+    cursor: default;
+  }
+}
+
+/* ---------- Motion ----------
+   Metro motion is quick and directional: content slides in from the right
+   along one easing curve, panels dock in from the edge, nothing bounces. */
 
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
-.animate-fade-in { animation: fadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) both; }
-.animate-fade-out { animation: fadeOut 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.animate-fade-in { animation: fadeIn 0.3s var(--ease-metro) both; }
+.animate-fade-out { animation: fadeOut 0.2s ease-out forwards; }
+
+/* Content entrance. --enter-x flips the direction (pivot going back). */
+@keyframes metro-enter {
+  from { opacity: 0; transform: translateX(var(--enter-x, 40px)); }
+  to { opacity: 1; transform: none; }
+}
+/* Fill "backwards", not "both": a filled end state would override the inline
+   transform that the press tilt (src/lib/tilt.ts) writes. */
+.metro-enter { animation: metro-enter 0.5s var(--ease-metro) backwards; }
+
+@keyframes metro-rise {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: none; }
+}
+.metro-rise { animation: metro-rise 0.45s var(--ease-metro) backwards; }
+
+@keyframes flyout-in { from { transform: translateX(100%); } to { transform: none; } }
+@keyframes flyout-out { from { transform: none; } to { transform: translateX(100%); } }
+@keyframes band-in { from { opacity: 0; transform: translateY(-16px); } to { opacity: 1; transform: none; } }
+@keyframes band-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes toast-in { from { transform: translateX(calc(100% + 2rem)); } to { transform: none; } }
+
+/* Indeterminate progress: the five "flying dots". */
+.metro-dots {
+  position: relative;
+  height: 4px;
+  width: 100%;
+  overflow: hidden;
+}
+.metro-dots > i {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 4px;
+  height: 4px;
+  background: var(--accent);
+  opacity: 0;
+  animation: metro-dot 3.2s infinite;
+}
+.metro-dots > i:nth-child(2) { animation-delay: 0.16s; }
+.metro-dots > i:nth-child(3) { animation-delay: 0.32s; }
+.metro-dots > i:nth-child(4) { animation-delay: 0.48s; }
+.metro-dots > i:nth-child(5) { animation-delay: 0.64s; }
+@keyframes metro-dot {
+  0% { left: 0%; opacity: 0; animation-timing-function: cubic-bezier(0.2, 0.7, 0.4, 1); }
+  6% { opacity: 1; }
+  32% { left: 44%; animation-timing-function: linear; }
+  62% { left: 56%; animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.3); }
+  90% { opacity: 1; }
+  100% { left: 100%; opacity: 0; }
+}
+
+/* Library tiles: a rule around the tile on hover, as on the Start screen, and
+   while a first tap has selected it on touch. Drawn over the box art. A
+   .tile-press wrapper (art plus caption) lights its .tile-frame the same way. */
+.tile-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid transparent;
+  pointer-events: none;
+  transition: border-color 0.15s;
+}
+.tile-frame:hover::after,
+.tile-frame[data-selected]::after,
+.tile-press:hover .tile-frame::after,
+.tile-press[data-selected] .tile-frame::after {
+  border-color: color-mix(in srgb, var(--fg) 80%, transparent);
+}
+
+/* Live tiles ("jump back in"): the next face slides up from below as the
+   current one slides out the top. */
+@keyframes live-in { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes live-out { from { transform: none; } to { transform: translateY(-100%); } }
+
+/* Flying dots on an accent fill (the splash screen). */
+.metro-dots.on-accent > i { background: var(--on-accent); }
+
 /* Browser autofill paints its own light background and dark text over
-   inputs. Repaint with the field's theme colours, which each input exposes
+   inputs. Repaint with the field's colours, which each input exposes
    as --field-bg / --field-fg (an inset shadow is the only thing that covers
    Chrome's autofill background; the transition delays its colour forever). */
 input:-webkit-autofill,
@@ -73,4 +214,5 @@ input:autofill {
 
 @media (prefers-reduced-motion: reduce) {
   .pixel-duck * { animation: none !important; }
+  .metro-enter, .metro-rise { animation-duration: 0.01ms; }
 }

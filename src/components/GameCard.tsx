@@ -1,166 +1,103 @@
 'use client';
 
-import { memo, useRef, useEffect, useState } from 'react';
+import { memo, useState } from 'react';
 import Image from 'next/image';
-import { Game, ThemeColors, getGradientStyle } from '@/types';
-import { GameContextMenu } from './GameContextMenu';
-import { getSystemAspectRatio, SHADOW_CARD } from '@/lib/constants';
-import { gameSaveName } from '@/lib/utils';
-import { consoleIdFor } from '@/lib/cheevos/consoles';
-import { TOUCH_QUERY } from '@/hooks/useIsTouch';
-import { useTimer } from '@/hooks/useTimer';
+import { Game } from '@/types';
+import { getSystemAspectRatio } from '@/lib/constants';
+import { tilt } from '@/lib/tilt';
+import type { GameTab } from '@/hooks/useGameRoute';
+import { useTilePress } from '@/hooks/useTilePress';
 import { useCoverSrc } from '@/lib/cover-storage';
+import { FlyingDots, ProgressBar } from '@/components/emulator/shared';
 
-interface GameCardProps {
-    game: Game;
+export interface GameTileHandlers {
+    /** Open the game's page, optionally on one of its pivots. */
+    onOpen: (game: Game, tab?: GameTab) => void;
     onPlay: (game: Game) => void;
-    onEdit: (game: Game) => void;
-    onDelete: (game: Game) => void;
-    onUploadCover: (gameId: number, image: File) => void;
-    onResetCover: (gameId: number) => void;
-    onSaveStates: (title: string, name: string) => void;
-    /** Omitted when RetroAchievements is turned off. */
-    onAchievements?: (game: Game) => void;
-    colors: ThemeColors;
+}
+
+interface GameCardProps extends GameTileHandlers {
+    game: Game;
     priority?: boolean;
 }
 
-/** Hold duration that opens the context menu on touch. */
-const LONG_PRESS_MS = 400;
-
-const UploadOverlay = memo(({ progress, isComplete, colors }: { progress?: number; isComplete?: boolean; colors: ThemeColors }) => {
+const UploadOverlay = memo(({ progress, isComplete }: { progress?: number; isComplete?: boolean }) => {
     const pct = Math.round(progress ?? 0);
     return (
-        <div className={`absolute inset-x-0 bottom-0 z-10 px-3 py-2.5 transition-opacity duration-300 ${isComplete ? 'opacity-0' : 'opacity-100'}`}
-            style={{ backgroundColor: colors.midDark }}>
-            <div className="flex items-center justify-between gap-2 mb-1.5">
-                <span className="text-[10px] font-bold uppercase tracking-[0.2em]" style={{ color: colors.highlight }}>
-                    Uploading
-                </span>
-                <span className="text-xs font-extrabold tabular-nums" style={{ color: colors.softLight }}>
-                    {pct}%
-                </span>
+        <div className={`absolute inset-x-0 bottom-0 z-10 px-3 pt-2.5 pb-3 bg-page/90 transition-opacity duration-300 ${isComplete ? 'opacity-0' : 'opacity-100'}`}>
+            <div className="flex items-baseline justify-between gap-2 mb-2 text-sm">
+                <span className="lowercase">uploading</span>
+                <span className="tabular-nums text-subtle">{pct}%</span>
             </div>
-            <div className="h-1 rounded-full overflow-hidden" style={{ backgroundColor: `${colors.highlight}30` }}>
-                <div className="h-full rounded-full transition-all duration-200"
-                    style={{ width: `${pct}%`, backgroundColor: colors.highlight }} />
-            </div>
+            <ProgressBar value={pct} />
         </div>
     );
 });
 UploadOverlay.displayName = 'UploadOverlay';
 
-export const GameCard = memo(({
-    game, onPlay, onEdit, onDelete, onUploadCover, onResetCover, onSaveStates, onAchievements, colors, priority = false
-}: GameCardProps) => {
-    const longPress = useTimer();
-    const didOpenMenu = useRef(false);
-    const cardRef = useRef<HTMLDivElement>(null);
+/**
+ * A game as a tile: just its box art, as in the original library. A game
+ * without art is a plain accent tile with its name. Clicking plays;
+ * right-click (or a long press) opens the game's page.
+ */
+export const GameCard = memo(({ game, onOpen, onPlay, priority = false }: GameCardProps) => {
     const isUploading = typeof game.progress === 'number';
-    const [menuPos, setMenuPos] = useState({ x: 0, y: 0 });
-    const [menuOpen, setMenuOpen] = useState(false);
-    const [mobileHovered, setMobileHovered] = useState(false);
     const [erroredSrc, setErroredSrc] = useState<string>();
     const coverSrc = useCoverSrc(game.coverArt);
     // A custom cover's object URL resolves asynchronously; render nothing until
     // it does, as while an auto cover is loading.
     const coverPending = game.coverLoading || coverSrc === undefined;
     const imgError = !!coverSrc && erroredSrc === coverSrc;
-
-    useEffect(() => {
-        if (!mobileHovered) return;
-        const dismiss = (e: Event) => {
-            if (!cardRef.current?.contains(e.target as Node)) setMobileHovered(false);
-        };
-        const events = ['touchstart', 'mousedown'] as const;
-        events.forEach(ev => document.addEventListener(ev, dismiss));
-        return () => events.forEach(ev => document.removeEventListener(ev, dismiss));
-    }, [mobileHovered]);
-
-    const openMenu = (x: number, y: number) => {
-        setMenuPos({ x, y });
-        setMenuOpen(true);
-    };
-
-    const handleTouchStart = (e: React.TouchEvent) => {
-        didOpenMenu.current = false;
-        const { clientX, clientY } = e.touches[0];
-        longPress.set(() => {
-            openMenu(clientX, clientY);
-            didOpenMenu.current = true;
-        }, LONG_PRESS_MS);
-    };
-
-    const handleTouchEnd = (e: React.TouchEvent) => {
-        longPress.clear();
-        if (didOpenMenu.current && e.cancelable) {
-            e.preventDefault();
-            didOpenMenu.current = false;
-        }
-    };
-
-    const handleClick = () => {
-        if (menuOpen) return;
-        const isTouch = window.matchMedia(TOUCH_QUERY).matches;
-        if (isTouch && !mobileHovered) { setMobileHovered(true); return; }
-        onPlay(game);
-    };
+    const hasArt = !coverPending && !!coverSrc && !imgError;
+    const press = useTilePress(() => onPlay(game), () => onOpen(game, 'details'));
 
     return (
         <div
-            ref={cardRef}
-            className={`group relative overflow-hidden w-full rounded-xl border-[0.125rem] transition-all duration-300
-                ${isUploading ? 'cursor-default pointer-events-none' : 'cursor-pointer'}
-                ${mobileHovered ? 'shadow-lg scale-[1.025]' : 'hover:shadow-lg hover:scale-[1.025]'}`}
-            style={{ aspectRatio: getSystemAspectRatio(game.genre), backgroundColor: colors.midDark, boxShadow: SHADOW_CARD, borderColor: colors.midDark }}
-            onClick={handleClick}
-            onContextMenu={e => { e.preventDefault(); openMenu(e.clientX, e.clientY); }}
-            onTouchStart={handleTouchStart}
-            onTouchEnd={handleTouchEnd}
+            {...press.props}
+            role="button"
+            tabIndex={isUploading ? -1 : 0}
+            aria-label={`Play ${game.title}`}
+            aria-keyshortcuts="Shift+F10"
+            data-selected={press.selected || undefined}
+            {...(isUploading ? {} : tilt)}
+            className={`tile-frame relative overflow-hidden w-full select-none [-webkit-touch-callout:none] ${isUploading ? 'pointer-events-none' : ''} ${hasArt || coverPending ? 'bg-surface' : 'bg-accent text-on-accent'}`}
+            style={{ aspectRatio: getSystemAspectRatio(game.genre) }}
         >
-            {isUploading && <UploadOverlay progress={game.progress} isComplete={game.isComplete} colors={colors} />}
+            {isUploading && <UploadOverlay progress={game.progress} isComplete={game.isComplete} />}
 
-            <div className="h-full w-full relative flex items-center justify-center transition-transform duration-500 overflow-hidden"
-                style={!coverPending && (!coverSrc || imgError) ? getGradientStyle(colors) : undefined}>
-                {coverPending ? null : coverSrc && !imgError ? (
-                    <Image
-                        src={coverSrc}
-                        alt={game.title}
-                        fill
-                        sizes="320px"
-                        loading="eager"
-                        priority={priority}
-                        draggable={false}
-                        onError={() => setErroredSrc(coverSrc)}
-                        style={{ objectFit: game.coverArtFit || 'cover', objectPosition: 'center', userSelect: 'none' }}
-                    />
-                ) : (
-                    <div className="flex items-center justify-center h-full w-full px-2 sm:px-4" style={{ color: colors.darkBg }}>
-                        <span className="block w-full text-lg sm:text-xl md:text-2xl font-bold tracking-wide text-center break-words select-none line-clamp-4 pointer-events-none" style={{ textShadow: '0 2px 4px rgba(0,0,0,0.2)', hyphens: 'auto' }}>
-                            {game.title}
-                        </span>
-                    </div>
-                )}
-            </div>
-
-            <GameContextMenu
-                isOpen={menuOpen}
-                position={menuPos}
-                onClose={() => setMenuOpen(false)}
-                onEdit={() => onEdit(game)}
-                onDelete={() => onDelete(game)}
-                onUploadCover={(image) => onUploadCover(game.id, image)}
-                onResetCover={() => onResetCover(game.id)}
-                onSaveStates={() => onSaveStates(game.title, gameSaveName(game))}
-                onAchievements={onAchievements && game.core && consoleIdFor(game.core, game.fileName ?? '') != null
-                    ? () => onAchievements(game)
-                    : undefined}
-                gameTitle={game.title}
-                colors={colors}
-                hasCustomCover={!!game.autoCoverArt && !!game.coverArt && game.coverArt !== game.autoCoverArt}
-            />
+            {coverPending ? (
+                !isUploading && <FlyingDots className="absolute inset-x-0 bottom-4" />
+            ) : hasArt ? (
+                <Image
+                    src={coverSrc}
+                    alt=""
+                    fill
+                    sizes="(min-width: 768px) 260px, 50vw"
+                    loading="eager"
+                    priority={priority}
+                    draggable={false}
+                    onError={() => setErroredSrc(coverSrc)}
+                    style={{ objectFit: game.coverArtFit || 'cover', objectPosition: 'center', userSelect: 'none' }}
+                />
+            ) : (
+                <div className="@container absolute inset-0 p-3 flex items-end">
+                    <span className={`${tileTitleSize(game.title)} font-light leading-tight break-words`}>
+                        {game.title}
+                    </span>
+                </div>
+            )}
         </div>
     );
 });
 
 GameCard.displayName = 'GameCard';
+
+/**
+ * Title size for a tile without art: from the tile's width (narrow portrait
+ * tiles get smaller type) and the title's length, so the whole name fits.
+ */
+function tileTitleSize(title: string) {
+    if (title.length <= 14) return 'text-[clamp(1.05rem,15cqi,1.6rem)]';
+    if (title.length <= 28) return 'text-[clamp(0.95rem,12cqi,1.3rem)]';
+    return 'text-[clamp(0.8125rem,9.5cqi,1.05rem)]';
+}

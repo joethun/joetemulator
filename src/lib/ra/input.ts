@@ -118,6 +118,9 @@ export interface InputBindings {
     fastForwardGamepad?: number;
     saveStateGamepad?: number;
     loadStateGamepad?: number;
+    /** Opens and closes the pause menu. */
+    menuKey?: string;
+    menuGamepad?: number;
 }
 
 export const DEFAULT_BINDINGS: Required<InputBindings> = {
@@ -130,6 +133,9 @@ export const DEFAULT_BINDINGS: Required<InputBindings> = {
     fastForwardGamepad: -1,
     saveStateGamepad: -1,
     loadStateGamepad: -1,
+    menuKey: 'Escape',
+    // The standard mapping's centre (Home / Guide) button.
+    menuGamepad: 16,
 };
 
 /**
@@ -165,6 +171,7 @@ export function filterBindingsToButtons(
 export interface InputHandlers {
     onSaveState?: () => void;
     onLoadState?: () => void;
+    onMenu?: () => void;
 }
 
 export const isPressed = (pad: Gamepad, idx: number): boolean => {
@@ -197,7 +204,9 @@ export class InputController {
     private rafId: number | null = null;
     private attached = false;
     private ffActive = false;
-    private hkPrev = { fast: false, save: false, load: false };
+    /** While the game is paused, keys and pads stop reaching it (so menus can use them). */
+    private suspended = false;
+    private hkPrev = { fast: false, save: false, load: false, menu: false };
 
     constructor(
         private readonly gc: GameController,
@@ -206,6 +215,18 @@ export class InputController {
     ) {}
 
     setBindings(bindings: InputBindings): void { this.bindings = bindings; }
+
+    /** Stop (or restart) passing input to the game. Hotkeys keep working. */
+    setSuspended(on: boolean): void {
+        if (this.suspended === on) return;
+        if (on) {
+            // Let go of anything held so the game doesn't resume with a stuck button.
+            const menuHeld = this.hkPrev.menu;
+            this.releaseAll();
+            this.hkPrev.menu = menuHeld;
+        }
+        this.suspended = on;
+    }
 
     attach(): void {
         if (this.attached) return;
@@ -238,9 +259,13 @@ export class InputController {
         const code = e.code;
         const b = this.bindings;
 
-        if (code === b.fastForwardKey) { e.preventDefault(); this.setFastForward(true);  return; }
+        // A key the page already handled (Esc closing a panel or the menu itself) isn't also a toggle.
+        if (code === b.menuKey)        { if (!e.defaultPrevented) { e.preventDefault(); this.handlers.onMenu?.(); } return; }
         if (code === b.saveStateKey)   { e.preventDefault(); this.handlers.onSaveState?.(); return; }
         if (code === b.loadStateKey)   { e.preventDefault(); this.handlers.onLoadState?.(); return; }
+        // Paused: leave every other key to the page (Enter on a button, arrows in a list).
+        if (this.suspended) return;
+        if (code === b.fastForwardKey) { e.preventDefault(); this.setFastForward(true);  return; }
 
         const bind = b.keyMap[code];
         if (!bind || this.pressed.has(code)) return;
@@ -287,7 +312,7 @@ export class InputController {
         this.flush(this.gpAnalogDesired, this.gpAnalogCurrent, NUM_ANALOG, ANALOG_BASE);
 
         this.setFastForward(false);
-        this.hkPrev = { fast: false, save: false, load: false };
+        this.hkPrev = { fast: false, save: false, load: false, menu: false };
     };
 
     private gamepadTick = (): void => {
@@ -302,7 +327,8 @@ export class InputController {
         desired.fill(0);
         analogDesired.fill(0);
 
-        for (let player = 0; player < NUM_PLAYERS; player++) {
+        // Suspended: everything stays released (only the hotkeys below are read).
+        for (let player = 0; !this.suspended && player < NUM_PLAYERS; player++) {
             const pad = pads[assignment?.[player] ?? player];
             if (!pad) continue;
             const binding = gpBindings?.[player] ?? DEFAULT_GAMEPAD_BINDING;
@@ -336,14 +362,16 @@ export class InputController {
         this.flush(analogDesired, analogCurrent, NUM_ANALOG, ANALOG_BASE);
 
         // System hotkey buttons — fire on any pad.
-        const fast   = anyPressed(pads, b.fastForwardGamepad ?? -1);
+        const fast   = !this.suspended && anyPressed(pads, b.fastForwardGamepad ?? -1);
         const save   = anyPressed(pads, b.saveStateGamepad   ?? -1);
         const load   = anyPressed(pads, b.loadStateGamepad   ?? -1);
+        const menu   = anyPressed(pads, b.menuGamepad        ?? -1);
         const hk = this.hkPrev;
         if (fast   !== hk.fast)          this.setFastForward(fast);
         if (save   && !hk.save)          this.handlers.onSaveState?.();
         if (load   && !hk.load)          this.handlers.onLoadState?.();
-        hk.fast = fast; hk.save = save; hk.load = load;
+        if (menu   && !hk.menu)          this.handlers.onMenu?.();
+        hk.fast = fast; hk.save = save; hk.load = load; hk.menu = menu;
 
         this.rafId = requestAnimationFrame(this.gamepadTick);
     };

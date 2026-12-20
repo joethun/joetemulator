@@ -1,29 +1,30 @@
 'use client';
 
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import type { ThemeColors } from '@/types';
 import {
-    ANALOG_BASE, NUM_PLAYERS, isPressed, sourceKey,
+    NUM_PLAYERS, isPressed, sourceKey,
     type GamepadSource, type InputBindings, type KeyMap,
 } from '@/lib/ra/input';
 import { getButtonsForCore } from '@/lib/ra/control-schemes';
 import { getMaxPlayers } from '@/lib/ra/cores';
 import type { ControllerPort } from '@/lib/ra/controllers';
-import { groupBy } from '@/lib/utils';
-import { SectionHeader } from '@/components/emulator/shared';
-import { BindingRow, BindingChip } from '@/components/emulator/BindingRow';
+import { Pivot } from '@/components/Pivot';
+import { ChipButton } from '@/components/SettingsCard';
+import { BindingChip } from '@/components/emulator/BindingRow';
+import {
+    BindingCard, ControllerLayout, compactKey, padButtonName, padName, type PadButton,
+} from '@/components/emulator/ControllerLayout';
 
 interface ControlsPanelProps {
     bindings: InputBindings;
     onChange: (next: InputBindings) => void;
-    colors: ThemeColors;
     core: string;
     controllerPorts?: readonly ControllerPort[];
     onControllerDeviceChange?: (port: number, deviceId: number) => void;
 }
 
-type HotkeyKey = 'fastForwardKey' | 'saveStateKey' | 'loadStateKey';
-type HotkeyGamepadKey = 'fastForwardGamepad' | 'saveStateGamepad' | 'loadStateGamepad';
+type HotkeyKey = 'menuKey' | 'fastForwardKey' | 'saveStateKey' | 'loadStateKey';
+type HotkeyGamepadKey = 'menuGamepad' | 'fastForwardGamepad' | 'saveStateGamepad' | 'loadStateGamepad';
 
 interface SystemHotkey {
     keyboard: HotkeyKey;
@@ -32,27 +33,21 @@ interface SystemHotkey {
 }
 
 const SYSTEM_HOTKEYS: SystemHotkey[] = [
-    { keyboard: 'fastForwardKey', gamepad: 'fastForwardGamepad', label: 'Fast-Forward' },
-    { keyboard: 'saveStateKey',   gamepad: 'saveStateGamepad',   label: 'Save State' },
-    { keyboard: 'loadStateKey',   gamepad: 'loadStateGamepad',   label: 'Load State' },
+    { keyboard: 'menuKey',        gamepad: 'menuGamepad',        label: 'pause menu' },
+    { keyboard: 'fastForwardKey', gamepad: 'fastForwardGamepad', label: 'fast-forward' },
+    { keyboard: 'saveStateKey',   gamepad: 'saveStateGamepad',   label: 'save state' },
+    { keyboard: 'loadStateKey',   gamepad: 'loadStateGamepad',   label: 'load state' },
+];
+
+type Mode = 'keyboard' | 'controller' | 'hotkeys';
+const MODES: { key: Mode; label: string }[] = [
+    { key: 'keyboard', label: 'keyboard' },
+    { key: 'controller', label: 'controller' },
+    { key: 'hotkeys', label: 'hotkeys' },
 ];
 
 /** Threshold a stick axis must cross (from its capture baseline) to be added to a binding. */
 const CAPTURE_AXIS_TRIGGER = 0.6;
-
-function formatKeyCode(code: string | undefined): string {
-    if (!code) return '—';
-    if (code.startsWith('Key'))   return code.slice(3);
-    if (code.startsWith('Digit')) return code.slice(5);
-    if (code.startsWith('Arrow')) return code.slice(5) + ' Arrow';
-    return code;
-}
-
-function formatSource(s: GamepadSource): string {
-    return s.kind === 'button'
-        ? `Button ${s.index}`
-        : `Axis ${s.axis}${s.sign > 0 ? '+' : '−'}`;
-}
 
 function findKeyForButton(keyMap: KeyMap, retroId: number, player: number): string | null {
     for (const [code, bind] of Object.entries(keyMap)) {
@@ -78,16 +73,6 @@ function withGamepadSources(
     if (sources) inner[retroId] = sources;
     else delete inner[retroId];
     return { ...bindings, gamepadBindings: { ...(bindings.gamepadBindings ?? {}), [player]: inner } };
-}
-
-function groupForButton(button: { id: number; group?: string }): string {
-    if (button.group) return button.group;
-    const id = button.id;
-    if (id >= 4  && id <= 7)  return 'D-Pad';
-    if (id >= 10 && id <= 15) return 'Shoulder';
-    if (id === 2 || id === 3) return 'System';
-    if (id >= ANALOG_BASE)    return 'Analog';
-    return 'Buttons';
 }
 
 function shortenGamepadId(id: string): string {
@@ -127,9 +112,10 @@ function applyAssignmentSwap(
 }
 
 export const ControlsPanel = memo(({
-    bindings, onChange, colors, core, controllerPorts, onControllerDeviceChange,
+    bindings, onChange, core, controllerPorts, onControllerDeviceChange,
 }: ControlsPanelProps) => {
     const [selectedPlayer, setSelectedPlayer] = useState(0);
+    const [mode, setMode] = useState<Mode>('keyboard');
 
     const [gamepads, setGamepads] = useState<(Gamepad | null)[]>([]);
     useEffect(() => {
@@ -162,11 +148,6 @@ export const ControlsPanel = memo(({
     const availableButtons = useMemo(
         () => getButtonsForCore(core),
         [core],
-    );
-
-    const groups = useMemo(
-        () => [...groupBy(availableButtons, groupForButton)],
-        [availableButtons],
     );
 
     const handleClearAssignment = useCallback((player: number) => {
@@ -319,165 +300,132 @@ export const ControlsPanel = memo(({
         setDeviceOverride(prev => ({ ...prev, [port]: nextId }));
     };
 
+    const changeMode = (m: Mode) => {
+        setMode(m);
+        setListening(null);
+    };
+
+    // One button's tile, for whichever of keyboard and controller is showing.
+    const tileFor = (b: PadButton) => {
+        if (mode === 'keyboard') {
+            const listeningHere = listening?.kind === 'pad' && listening.retroId === b.id && listening.player === selectedPlayer;
+            return {
+                binding: compactKey(findKeyForButton(bindings.keyMap, b.id, selectedPlayer) ?? undefined),
+                listening: listeningHere,
+                onListen: () => setListening({ kind: 'pad', retroId: b.id, player: selectedPlayer }),
+                onClear: () => onChange({ ...bindings, keyMap: unbindKey(bindings.keyMap, selectedPlayer, b.id) }),
+            };
+        }
+        const sources = bindings.gamepadBindings?.[selectedPlayer]?.[b.id] ?? [];
+        const listeningHere = listening?.kind === 'gamepad' && listening.retroId === b.id && listening.player === selectedPlayer;
+        return {
+            binding: sources.length ? sources.map(padName).join('+') : null,
+            listening: listeningHere,
+            onListen: () => setListening({ kind: 'gamepad', retroId: b.id, player: selectedPlayer }),
+            onClear: () => onChange(withGamepadSources(bindings, selectedPlayer, b.id, null)),
+        };
+    };
+
+    const listeningLabel = (() => {
+        if (!listening) return null;
+        if (listening.kind === 'pad' || listening.kind === 'gamepad') {
+            const name = availableButtons.find(b => b.id === listening.retroId)?.label ?? 'that button';
+            return listening.kind === 'pad'
+                ? `Press the key for ${name}. Esc cancels.`
+                : `Press the controller button for ${name}, or move a stick. Esc cancels.`;
+        }
+        if (listening.kind === 'assign') return 'Press any button on the controller to use. Esc goes back to automatic.';
+        return 'Press the key or button to use. Esc cancels.';
+    })();
+
     return (
         <div className="flex flex-col gap-6 min-w-0">
-            {maxPlayers > 1 && (
-                <div className="flex items-center gap-2">
-                    {Array.from({ length: maxPlayers }, (_, p) => (
-                        <button
-                            key={p}
-                            onClick={() => selectPlayer(p)}
-                            aria-pressed={selectedPlayer === p}
-                            className="px-4 py-1 rounded-xl h-9 text-sm font-medium flex-1 flex items-center justify-center transition-all active:scale-95 cursor-pointer"
-                            style={{
-                                backgroundColor: selectedPlayer === p ? colors.highlight : colors.midDark,
-                                color: selectedPlayer === p ? colors.darkBg : colors.softLight,
-                            }}
-                        >
-                            Player {p + 1}
-                        </button>
-                    ))}
-                </div>
-            )}
+            <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+                <Pivot items={MODES} active={mode} onSelect={changeMode} ariaLabel="Bindings" />
+                {maxPlayers > 1 && mode !== 'hotkeys' && (
+                    <div className="flex items-center gap-2" role="group" aria-label="Player">
+                        <span className="text-sm text-subtle mr-1">player</span>
+                        {Array.from({ length: maxPlayers }, (_, p) => (
+                            <ChipButton key={p} onClick={() => selectPlayer(p)} active={selectedPlayer === p} aria-pressed={selectedPlayer === p} className="w-9">
+                                {p + 1}
+                            </ChipButton>
+                        ))}
+                    </div>
+                )}
+            </div>
 
-            <div>
-                <SectionHeader title="Controller" colors={colors} />
-                <div className="flex flex-col gap-2.5">
-                    <BindingRow label="Active Controller" active={assignListening} colors={colors}>
+            <p className={`text-sm min-h-5 ${listeningLabel ? 'text-fg' : 'text-subtle'}`} aria-live="polite">
+                {listeningLabel ?? (mode === 'hotkeys'
+                    ? 'Shortcuts that work in any game. Click one to change it; right-click to clear it.'
+                    : 'Click a button, then press what you want for it. Right-click to clear it.')}
+            </p>
+
+            {mode === 'controller' && (
+                <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
+                    <div className="flex items-center gap-3">
+                        <span className="text-sm text-subtle">using</span>
                         <BindingChip
-                            label={
-                                assignListening
-                                    ? 'Press button (Esc to reset)'
-                                    : gamepadAssignmentLabel(bindings.gamepadAssignment, selectedPlayer, gamepads)
-                            }
+                            label={assignListening
+                                ? 'press a button…'
+                                : gamepadAssignmentLabel(bindings.gamepadAssignment, selectedPlayer, gamepads)}
                             active={assignListening}
-                            colors={colors}
                             onClick={() => setListening({ kind: 'assign', player: selectedPlayer })}
                             onContextMenu={e => { e.preventDefault(); handleClearAssignment(selectedPlayer); }}
                         />
-                    </BindingRow>
+                    </div>
                     {portForPlayer && portForPlayer.devices.length > 1 && core === 'psx' && (
-                        <BindingRow label="Controller Type" active={false} colors={colors}>
+                        <div className="flex items-center gap-3">
+                            <span className="text-sm text-subtle">type</span>
                             <BindingChip
                                 label={currentDevice?.name ?? 'Standard'}
                                 active={false}
-                                colors={colors}
                                 onClick={() => cycleDevice(1)}
                                 onContextMenu={e => { e.preventDefault(); cycleDevice(-1); }}
                             />
-                        </BindingRow>
+                        </div>
                     )}
                 </div>
-            </div>
+            )}
 
-            {groups.map(([groupName, items]) => (
-                <div key={groupName}>
-                    <SectionHeader title={groupName} colors={colors} />
-                    <div className="flex flex-col gap-2.5">
-                        {items.map((item, idx) => {
-                            const code  = findKeyForButton(bindings.keyMap, item.id, selectedPlayer);
-                            const sources = bindings.gamepadBindings?.[selectedPlayer]?.[item.id] ?? [];
-                            const kbListening = listening?.kind === 'pad'
-                                && listening.retroId === item.id
-                                && listening.player === selectedPlayer;
-                            const gpListening = listening?.kind === 'gamepad'
-                                && listening.retroId === item.id
-                                && listening.player === selectedPlayer;
-                            return (
-                                <DualBindingRow
-                                    key={item.id}
-                                    label={item.label}
-                                    colors={colors}
-                                    idx={idx}
-                                    keyboard={{
-                                        label: kbListening ? 'Press key…' : (code ? formatKeyCode(code) : 'Unbound'),
-                                        active: kbListening,
-                                        onListen: () => setListening({ kind: 'pad', retroId: item.id, player: selectedPlayer }),
-                                        onClear: () => onChange({ ...bindings, keyMap: unbindKey(bindings.keyMap, selectedPlayer, item.id) }),
-                                    }}
-                                    gamepad={{
-                                        label: gpListening
-                                            ? 'Press button or move stick…'
-                                            : sources.length ? sources.map(formatSource).join(' + ') : 'Unbound',
-                                        active: gpListening,
-                                        onListen: () => setListening({ kind: 'gamepad', retroId: item.id, player: selectedPlayer }),
-                                        onClear: () => onChange(withGamepadSources(bindings, selectedPlayer, item.id, null)),
-                                    }}
-                                />
-                            );
-                        })}
-                    </div>
-                </div>
-            ))}
-
-            <div>
-                <SectionHeader title="Hotkeys" colors={colors} />
-                <div className="flex flex-col gap-2.5">
+            {mode === 'hotkeys' ? (
+                <div key="hotkeys" className="grid sm:grid-cols-2 gap-2 max-w-[38rem]">
                     {SYSTEM_HOTKEYS.map((hk, idx) => {
                         const kbActive = listening?.kind === 'hotkey' && listening.key === hk.keyboard;
                         const gpActive = listening?.kind === 'hotkey-gamepad' && listening.key === hk.gamepad;
-                        const kbCode = bindings[hk.keyboard];
-                        const gpBtn = bindings[hk.gamepad];
                         return (
-                            <DualBindingRow
-                                key={hk.keyboard}
-                                label={hk.label}
-                                colors={colors}
-                                idx={idx}
-                                keyboard={{
-                                    label: kbActive ? 'Press key…' : (kbCode ? formatKeyCode(kbCode) : 'Unbound'),
-                                    active: kbActive,
-                                    onListen: () => setListening({ kind: 'hotkey', key: hk.keyboard }),
-                                    // Store the cleared state as '' rather than deleting the key:
-                                    // loadStoredBindings falls back to the default for a missing key,
-                                    // so a deleted hotkey would come back as F1/F2 on the next reload.
-                                    // No KeyboardEvent.code equals '', so '' reads as unbound everywhere.
-                                    onClear: () => onChange({ ...bindings, [hk.keyboard]: '' }),
-                                }}
-                                gamepad={{
-                                    label: gpActive
-                                        ? 'Press button…'
-                                        : (typeof gpBtn === 'number' && gpBtn >= 0 ? `Button ${gpBtn}` : 'Unbound'),
-                                    active: gpActive,
-                                    onListen: () => setListening({ kind: 'hotkey-gamepad', key: hk.gamepad }),
-                                    onClear: () => onChange({ ...bindings, [hk.gamepad]: -1 }),
-                                }}
-                            />
+                            <BindingCard key={hk.keyboard} title={hk.label} idx={idx}>
+                                <div className="flex flex-wrap gap-x-6 gap-y-2">
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-xs text-subtle w-16">keyboard</span>
+                                        <BindingChip
+                                            label={kbActive ? 'press…' : compactKey(bindings[hk.keyboard]) ?? 'none'}
+                                            active={kbActive}
+                                            onClick={() => setListening({ kind: 'hotkey', key: hk.keyboard })}
+                                            // Store the cleared state as '' rather than deleting the key:
+                                            // loadStoredBindings falls back to the default for a missing key,
+                                            // so a deleted hotkey would come back on the next reload.
+                                            onContextMenu={e => { e.preventDefault(); onChange({ ...bindings, [hk.keyboard]: '' }); }}
+                                        />
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-xs text-subtle w-16">controller</span>
+                                        <BindingChip
+                                            label={gpActive ? 'press…' : padButtonName(bindings[hk.gamepad]) ?? 'none'}
+                                            active={gpActive}
+                                            onClick={() => setListening({ kind: 'hotkey-gamepad', key: hk.gamepad })}
+                                            onContextMenu={e => { e.preventDefault(); onChange({ ...bindings, [hk.gamepad]: -1 }); }}
+                                        />
+                                    </div>
+                                </div>
+                            </BindingCard>
                         );
                     })}
                 </div>
-            </div>
+            ) : (
+                <ControllerLayout key={`${mode}-${selectedPlayer}`} buttons={availableButtons} tile={tileFor} />
+            )}
         </div>
     );
 });
 
 ControlsPanel.displayName = 'ControlsPanel';
-
-interface ChipSpec {
-    label: string;
-    active: boolean;
-    onListen: () => void;
-    onClear: () => void;
-}
-
-/** A binding row with a keyboard chip and a gamepad chip. Click listens, right-click clears. */
-function DualBindingRow({ label, colors, idx, keyboard, gamepad }: {
-    label: string; colors: ThemeColors; idx: number; keyboard: ChipSpec; gamepad: ChipSpec;
-}) {
-    const chip = (spec: ChipSpec) => (
-        <BindingChip
-            label={spec.label}
-            active={spec.active}
-            colors={colors}
-            onClick={spec.onListen}
-            onContextMenu={e => { e.preventDefault(); spec.onClear(); }}
-        />
-    );
-    return (
-        <BindingRow label={label} active={keyboard.active || gamepad.active} colors={colors} idx={idx}>
-            {chip(keyboard)}
-            <span style={{ color: colors.highlight, opacity: 0.6 }}>/</span>
-            {chip(gamepad)}
-        </BindingRow>
-    );
-}

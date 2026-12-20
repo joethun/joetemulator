@@ -1,17 +1,17 @@
 'use client';
 
 import { memo, useState } from 'react';
-import type { ThemeColors } from '@/types';
 import type { DiscInfo } from '@/lib/ra/runtime';
-import { OptionButton, OPTION_GRID_CLASS } from '@/components/emulator/shared';
+import { Check } from 'lucide-react';
+import { stagger } from '@/components/emulator/shared';
 
 interface DiscsPanelProps {
-    colors: ThemeColors;
     getDiscInfo: () => DiscInfo;
     onSetDisc: (index: number) => void;
 }
 
-export const DiscsPanel = memo(({ colors, getDiscInfo, onSetDisc }: DiscsPanelProps) => {
+/** The game's discs as big numbered tiles; the one in the drive is lit. */
+export const DiscsPanel = memo(({ getDiscInfo, onSetDisc }: DiscsPanelProps) => {
     const [info, setInfo] = useState(getDiscInfo);
 
     const handleSelect = (index: number) => {
@@ -23,17 +23,25 @@ export const DiscsPanel = memo(({ colors, getDiscInfo, onSetDisc }: DiscsPanelPr
     };
 
     return (
-        <div className={OPTION_GRID_CLASS}>
-            {Array.from({ length: info.count }, (_, i) => (
-                <OptionButton
-                    key={i}
-                    label={`Disc ${i + 1}`}
-                    active={i === info.current}
-                    idx={i}
-                    colors={colors}
-                    onClick={() => handleSelect(i)}
-                />
-            ))}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-w-[40rem]">
+            {Array.from({ length: info.count }, (_, i) => {
+                const active = i === info.current;
+                return (
+                    <button
+                        key={i}
+                        type="button"
+                        onClick={() => handleSelect(i)}
+                        aria-pressed={active}
+                        aria-label={`Disc ${i + 1}${active ? ', in the drive' : ''}`}
+                        className={`relative aspect-square p-3 flex flex-col justify-between text-left transition-colors metro-enter ${active ? 'bg-accent text-on-accent' : 'bg-surface hover:bg-hover'}`}
+                        style={{ animationDelay: stagger(i) }}
+                    >
+                        <span className="text-xs font-semibold uppercase tracking-[0.08em] opacity-80">{active ? 'in the drive' : 'disc'}</span>
+                        {active && <Check className="absolute top-3 right-3 w-5 h-5" strokeWidth={2.5} />}
+                        <span className="text-6xl font-light leading-none">{i + 1}</span>
+                    </button>
+                );
+            })}
         </div>
     );
 });

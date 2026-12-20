@@ -1,34 +1,40 @@
 'use client';
 
-import { memo, useState, useEffect, useCallback } from 'react';
-import { Trash2, Download, Upload, Save, HardDrive, type LucideIcon } from 'lucide-react';
-import type { ThemeColors } from '@/types';
+import { memo, useState, useEffect, useCallback, type ReactNode } from 'react';
+import { Trash2, Download, Play, Save, HardDrive, type LucideIcon } from 'lucide-react';
 import {
     fetchStates, removeState, importState, downloadState,
     fmtTime, groupByDay, stampCoverAspect, DEFAULT_COVER_ASPECT,
     SAVE_STATE_THUMBNAIL_EVENT, parseSaveStateThumbnailEvent,
     type SaveState, type SaveKind, type SlotRef,
 } from '@/lib/savestates';
-import { DANGER_BG, DANGER_FG, SHADOW_CARD } from '@/lib/constants';
-import { EmptyState, SectionHeader } from '@/components/emulator/shared';
-import { ChipButton } from '@/components/SettingsCard';
+import { EmptyState, SectionHeader, stagger } from '@/components/emulator/shared';
+import { Pivot } from '@/components/Pivot';
 import { SaveStateCover } from '@/components/emulator/SaveStateCover';
+import { tilt } from '@/lib/tilt';
 
 interface SaveStatesPanelProps {
-    colors: ThemeColors;
     gameName: string;
     gameTitle: string;
     onDuplicateError: (msg: string) => void;
-    /** Load a slot into the running game. Omitted in the library. */
+    /** Load a slot: into the running game, or (on a game's page) start the game from it. */
     onLoad?: (slot: SlotRef) => void;
+    /** Label on the load action. */
+    loadLabel?: string;
     /** Ref forwarded so the parent (menu footer) can trigger the file picker. */
     importRef: React.RefObject<HTMLInputElement | null>;
     /** Tab shown on open. */
     initialTab: SaveKind;
+    /** Extra classes for the horizontal padding of the tabs and list. */
+    inset?: string;
+    /** Shown at the end of the tab row (an import button, say). */
+    toolbar?: ReactNode;
+    /** Change it to read the list again (after a save is made elsewhere). */
+    refreshKey?: number;
 }
 
 export const SaveStatesPanel = memo(({
-    colors, gameName, gameTitle, onDuplicateError, onLoad, importRef, initialTab,
+    gameName, gameTitle, onDuplicateError, onLoad, loadLabel = 'Load', importRef, initialTab, inset = '', toolbar, refreshKey = 0,
 }: SaveStatesPanelProps) => {
     const [states, setStates] = useState<SaveState[]>([]);
     const [loadedGame, setLoadedGame] = useState<string | null>(null);
@@ -49,7 +55,7 @@ export const SaveStatesPanel = memo(({
             if (active) { setStates(next); setLoadedGame(gameName); }
         })();
         return () => { active = false; };
-    }, [gameName, reloadKey]);
+    }, [gameName, reloadKey, refreshKey]);
 
     useEffect(() => {
         const onThumbnail = (e: Event) => {
@@ -107,44 +113,38 @@ export const SaveStatesPanel = memo(({
         <div className="flex flex-col gap-6 flex-1 min-h-0 min-w-0">
             <input ref={importRef} type="file" className="hidden" onChange={handleImport} />
 
-            <div className="flex items-center gap-2 shrink-0">
-                {KINDS.map(kind => (
-                    <ChipButton
-                        key={kind}
-                        colors={colors}
-                        className="flex-1"
-                        active={tab === kind}
-                        aria-pressed={tab === kind}
-                        onClick={() => setTab(kind)}
-                    >
-                        {KIND_UI[kind].label}
-                    </ChipButton>
-                ))}
+            <div className={`flex items-center justify-between gap-4 shrink-0 ${inset}`}>
+                <Pivot
+                    items={KINDS.map(kind => ({ key: kind, label: KIND_UI[kind].label }))}
+                    active={tab}
+                    onSelect={setTab}
+                    ariaLabel="Kind of save"
+                    className="min-w-0"
+                />
+                {toolbar}
             </div>
 
-            <div className="flex-1 overflow-y-auto min-h-0" style={{ padding: '2px', margin: '-2px' }}>
-                <div className="flex flex-col min-w-0 h-full" style={{ minHeight: '260px' }}>
+            <div className={`flex-1 overflow-y-auto min-h-0 ${inset}`}>
+                <div className="flex flex-col min-w-0 h-full" style={{ minHeight: '240px' }}>
                     {loading ? null : shown.length === 0 ? (
-                        <div className="flex-1 flex items-center justify-center">
-                            <EmptyState icon={KIND_UI[tab].icon} colors={colors} title={KIND_UI[tab].emptyTitle} text={KIND_UI[tab].emptyText} />
-                        </div>
+                        <EmptyState icon={KIND_UI[tab].icon} title={KIND_UI[tab].emptyTitle} text={KIND_UI[tab].emptyText} className="py-6" />
                     ) : (
-                        <div className="flex flex-col gap-6">
+                        <div key={tab} className="flex flex-col gap-8 pb-2">
                             {groupByDay(shown).map(({ label, items }) => (
                                 <div key={label}>
-                                    <SectionHeader title={label} colors={colors} />
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-start">
+                                    <SectionHeader title={label} detail={String(items.length)} />
+                                    <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-2 items-start">
                                         {items.map((s, idx) => (
                                             <StateCard
                                                 key={s.key}
                                                 s={s}
                                                 idx={idx}
-                                                colors={colors}
                                                 gameName={gameName}
                                                 fallbackAspect={s.coverAspect ?? gameCoverAspect}
                                                 coverPending={pendingCovers.has(s.key)}
                                                 onDelete={handleDelete}
                                                 onLoad={onLoad}
+                                                loadLabel={loadLabel}
                                             />
                                         ))}
                                     </div>
@@ -163,12 +163,12 @@ SaveStatesPanel.displayName = 'SaveStatesPanel';
 interface StateCardProps {
     s: SaveState;
     idx: number;
-    colors: ThemeColors;
     gameName: string;
     fallbackAspect: number;
     coverPending: boolean;
     onDelete: (s: SaveState) => void;
     onLoad?: (s: SaveState) => void;
+    loadLabel: string;
 }
 
 /** Tab order. */
@@ -176,65 +176,58 @@ const KINDS: SaveKind[] = ['state', 'save'];
 
 const KIND_UI: Record<SaveKind, { label: string; noun: string; icon: LucideIcon; emptyTitle: string; emptyText: string }> = {
     state: {
-        label: 'Save States', noun: 'save state', icon: Save, emptyTitle: 'No save states',
-        emptyText: 'Save a state with the hotkey or button, or import one.',
+        label: 'states', noun: 'save state', icon: Save, emptyTitle: 'no save states',
+        emptyText: 'Save a state with the hotkey or the save button while you play, or import one.',
     },
     save: {
-        label: 'In-Game Saves', noun: 'in-game save', icon: HardDrive, emptyTitle: 'No in-game saves',
+        label: 'in-game', noun: 'in-game save', icon: HardDrive, emptyTitle: 'no in-game saves',
         emptyText: "Save from the game's own menu, or import a .sav or .srm file.",
     },
 };
 
+/** A save as a tile: its screenshot (click to load), the time, and download / delete along the bottom. */
 const StateCard = memo(({
-    s, idx, colors, gameName, fallbackAspect, coverPending, onDelete, onLoad,
+    s, idx, gameName, fallbackAspect, coverPending, onDelete, onLoad, loadLabel,
 }: StateCardProps) => (
-    <article
-        className="rounded-xl border-[0.125rem] overflow-hidden flex flex-col w-full min-w-0"
-        style={{
-            backgroundColor: colors.darkBg,
-            borderColor: colors.midDark,
-            boxShadow: SHADOW_CARD,
-            animation: `fadeIn 0.4s ease-out ${idx * 0.03}s both`,
-        }}
-    >
-        <SaveStateCover
-            src={s.thumbnail}
-            fallbackAspect={fallbackAspect}
-            colors={colors}
-            showNoImage={!s.thumbnail && !coverPending}
-            onAspectKnown={aspect => {
-                if (!s.coverAspect) stampCoverAspect(s.key, aspect);
-            }}
-        />
-        <div
-            className="h-12 px-3 flex items-center gap-2 border-t-[0.125rem] shrink-0"
-            style={{ borderColor: colors.midDark }}
-        >
-            <span className="text-sm font-medium truncate flex-1 min-w-0" style={{ color: colors.softLight }}>
-                {fmtTime(s.savedAt)}
-            </span>
-            <div className="flex items-center gap-1.5 shrink-0">
-                {onLoad && <IconButton icon={Upload} label="Load" colors={colors} onClick={() => onLoad(s)} />}
-                <IconButton icon={Download} label="Download" colors={colors}
-                    onClick={() => void downloadState(gameName, s.key, s.savedAt, s.kind)} />
-                <IconButton icon={Trash2} label="Delete" colors={colors} danger
-                    onClick={() => onDelete(s)} />
-            </div>
+    <article className="group relative flex flex-col w-full min-w-0 bg-surface metro-enter" style={{ animationDelay: stagger(idx) }}>
+        {onLoad ? (
+            <button type="button" onClick={() => onLoad(s)} aria-label={`${loadLabel} save from ${fmtTime(s.savedAt)}`} {...tilt} className="relative block">
+                <SaveStateCover
+                    src={s.thumbnail}
+                    fallbackAspect={fallbackAspect}
+                    showNoImage={!s.thumbnail && !coverPending}
+                    onAspectKnown={aspect => { if (!s.coverAspect) stampCoverAspect(s.key, aspect); }}
+                />
+                <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                    <span className="w-11 h-11 rounded-full border-2 border-current flex items-center justify-center">
+                        <Play className="w-5 h-5 ml-0.5" fill="currentColor" strokeWidth={0} />
+                    </span>
+                </span>
+            </button>
+        ) : (
+            <SaveStateCover
+                src={s.thumbnail}
+                fallbackAspect={fallbackAspect}
+                showNoImage={!s.thumbnail && !coverPending}
+                onAspectKnown={aspect => { if (!s.coverAspect) stampCoverAspect(s.key, aspect); }}
+            />
+        )}
+        <div className="min-h-11 pl-3 flex items-center gap-0.5 shrink-0">
+            <span className="text-sm sm:text-[15px] leading-tight whitespace-nowrap flex-1 min-w-0">{fmtTime(s.savedAt)}</span>
+            <IconButton icon={Download} label="Download" onClick={() => void downloadState(gameName, s.key, s.savedAt, s.kind)} />
+            <IconButton icon={Trash2} label="Delete" danger onClick={() => onDelete(s)} />
         </div>
     </article>
 ));
 StateCard.displayName = 'StateCard';
 
-function IconButton({ icon: Icon, label, colors, danger, onClick }: {
-    icon: LucideIcon; label: string; colors: ThemeColors; danger?: boolean; onClick: () => void;
+function IconButton({ icon: Icon, label, danger, onClick }: {
+    icon: LucideIcon; label: string; danger?: boolean; onClick: () => void;
 }) {
     return (
-        <button onClick={onClick} aria-label={label}
-            className="w-8 h-8 rounded-lg flex items-center justify-center transition-all active:scale-95 cursor-pointer"
-            style={danger
-                ? { backgroundColor: DANGER_BG, color: DANGER_FG }
-                : { backgroundColor: colors.midDark, color: colors.softLight }}>
-            <Icon className="w-4 h-4" />
+        <button onClick={onClick} aria-label={label} title={label}
+            className={`w-9 sm:w-10 h-11 shrink-0 flex items-center justify-center transition-colors ${danger ? 'hover:bg-danger hover:text-white' : 'hover:bg-hover'}`}>
+            <Icon className="w-4 h-4" strokeWidth={1.75} />
         </button>
     );
 }

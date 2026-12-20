@@ -1,12 +1,9 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
-import type { ThemeColors } from '@/types';
-import { focusRingStyle } from '@/lib/utils';
 
 interface TextInputProps {
-    colors: ThemeColors;
     value: string;
     onChange: (value: string) => void;
     onClear?: () => void;
@@ -19,25 +16,20 @@ interface TextInputProps {
     autoComplete?: string;
 }
 
+/**
+ * Metro text box: a flat field that turns white with black text while it has
+ * focus, so the one you're typing in always stands out.
+ */
 export function TextInput({
-    colors, value, onChange, onClear, leftIcon,
+    value, onChange, onClear, leftIcon,
     placeholder, ariaLabel, id, onKeyDown, type = 'text', autoComplete,
 }: TextInputProps) {
-    const [isFocused, setIsFocused] = useState(false);
-
     return (
         <div
-            className="flex items-center rounded-xl border-[0.125rem] w-full min-w-0 shrink-0 transition-all h-12 overflow-hidden"
-            style={{
-                backgroundColor: colors.darkBg,
-                ...focusRingStyle(isFocused, colors),
-            }}
+            className="group flex items-center h-11 w-full min-w-0 shrink-0 border-2 border-transparent bg-surface text-fg transition-colors duration-150 hover:border-line focus-within:!border-accent focus-within:bg-white focus-within:text-black [--field-bg:var(--surface)] [--field-fg:var(--fg)] focus-within:[--field-bg:#fff] focus-within:[--field-fg:#000]"
         >
             {leftIcon && (
-                <div
-                    className="w-12 h-full flex items-center justify-center shrink-0"
-                    style={{ color: colors.softLight }}
-                >
+                <div className="w-10 h-full flex items-center justify-center shrink-0 opacity-70">
                     {leftIcon}
                 </div>
             )}
@@ -48,24 +40,15 @@ export function TextInput({
                 placeholder={placeholder}
                 value={value}
                 onChange={e => onChange(e.target.value)}
-                onFocus={() => setIsFocused(true)}
-                onBlur={() => setIsFocused(false)}
                 onKeyDown={onKeyDown}
                 aria-label={ariaLabel}
-                className="bg-transparent h-full flex-1 min-w-0 pr-2 focus:outline-none text-sm"
-                style={{
-                    color: colors.softLight,
-                    // Read by the autofill override in globals.css.
-                    '--field-bg': colors.darkBg,
-                    '--field-fg': colors.softLight,
-                } as React.CSSProperties}
+                className={`bg-transparent h-full flex-1 min-w-0 pr-2 focus:outline-none text-[15px] ${leftIcon ? '' : 'pl-3'}`}
             />
             {onClear && value && (
                 <button
                     type="button"
                     onClick={onClear}
-                    className="w-10 h-full flex items-center justify-center shrink-0 opacity-60 hover:opacity-100 transition-opacity"
-                    style={{ color: colors.softLight }}
+                    className="w-10 h-full flex items-center justify-center shrink-0 opacity-60 hover:opacity-100"
                     aria-label="Clear"
                 >
                     <X className="w-4 h-4" />

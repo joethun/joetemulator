@@ -1,10 +1,11 @@
 import { useLocalStorage, useHydrated } from '@/hooks/useLocalStorage';
-import { THEMES, getGradientStyle } from '@/types';
+import { DEFAULT_ACCENT, resolveAccent } from '@/types';
 
 export type AppSettings = ReturnType<typeof useAppSettings>;
 
 export function useAppSettings() {
-    const [selectedTheme, setSelectedTheme] = useLocalStorage('theme', 'blue');
+    // Stored under 'theme' so a colour picked before the Metro palette carries over.
+    const [storedAccent, setAccent] = useLocalStorage('theme', DEFAULT_ACCENT);
     const [autoLoadState, setAutoLoadState] = useLocalStorage('autoLoadState', true);
     const [autoLoadIcon, setAutoLoadIcon] = useLocalStorage('autoLoadIcon', true);
     const [autoSaveState, setAutoSaveState] = useLocalStorage('autoSaveState', true);
@@ -16,11 +17,8 @@ export function useAppSettings() {
     const [raEnabled, setRaEnabled] = useLocalStorage('raEnabled', false);
     const [raHardcore, setRaHardcore] = useLocalStorage('raHardcore', false);
 
-    const currentColors = THEMES[selectedTheme] || THEMES.blue;
-    const gradientStyle = getGradientStyle(currentColors);
-
     return {
-        selectedTheme, setSelectedTheme,
+        accent: resolveAccent(storedAccent), setAccent,
         autoLoadState, setAutoLoadState,
         autoLoadIcon, setAutoLoadIcon,
         autoSaveState, setAutoSaveState,
@@ -31,7 +29,6 @@ export function useAppSettings() {
         saveFilesEnabled, setSaveFilesEnabled,
         raEnabled, setRaEnabled,
         raHardcore, setRaHardcore,
-        currentColors, gradientStyle,
         isHydrated: useHydrated(),
     };
 }

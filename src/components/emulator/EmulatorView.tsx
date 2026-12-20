@@ -2,11 +2,9 @@
 
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
-import type { ThemeColors, GradientStyle } from '@/types';
-import type { EmulatorSession } from '@/hooks/useEmulator';
+import { EMULATOR_MENU_EVENT, type EmulatorSession } from '@/hooks/useEmulator';
 import { EmulatorMenu } from '@/components/emulator/EmulatorMenu';
-import { EmulatorControlsBar } from '@/components/emulator/EmulatorControlsBar';
-import { SaveStateManager } from '@/components/SaveStateManager';
+import { PauseButton, PauseMenu, type PauseTab } from '@/components/emulator/PauseMenu';
 import { useIsTouch } from '@/hooks/useIsTouch';
 import { useUnloadWarning } from '@/hooks/useUnloadWarning';
 import { useDelayedUnmount } from '@/hooks/useDelayedUnmount';
@@ -15,12 +13,12 @@ import { EMULATOR_NOTIFICATION_EVENT, parseEmulatorNotificationEvent, type SlotR
 import { CheevosOverlay } from '@/components/cheevos/CheevosOverlay';
 import { isHardcoreLocked, useCheevosSelector } from '@/lib/cheevos/store';
 import { useCoverSrc } from '@/lib/cover-storage';
-import { getSystemAspectRatio, SHADOW_CARD } from '@/lib/constants';
+import { getSystemAspectRatio } from '@/lib/constants';
+import { Button } from '@/components/Button';
+import { FlyingDots } from '@/components/emulator/shared';
 
 interface EmulatorViewProps {
     session: EmulatorSession;
-    colors: ThemeColors;
-    gradient: GradientStyle;
     onDuplicateError: (msg: string) => void;
     /** Game-friendly title for the loading splash (falls back to baseName). */
     loadingTitle?: string;
@@ -34,31 +32,32 @@ interface EmulatorViewProps {
     loadingGenre?: string;
 }
 
-const BAR_VISIBLE_MS = 2000;
-// Touch has no continuous pointer movement to keep the bar alive, so give the
-// tapped-open bar a slightly longer idle window before it auto-hides.
-const TOUCH_BAR_VISIBLE_MS = 4000;
+const BUTTON_VISIBLE_MS = 2000;
+// Touch has no continuous pointer movement to keep the button alive, so give the
+// tapped-open button a slightly longer idle window before it auto-hides.
+const TOUCH_BUTTON_VISIBLE_MS = 4000;
 
 export const EmulatorView = memo(({
-    session, colors, gradient, onDuplicateError,
+    session, onDuplicateError,
     loadingTitle, loadingSystemName, loadingCoverArt, loadingCoverFit, loadingGenre,
 }: EmulatorViewProps) => {
     const isVisible = session.phase !== 'idle';
     const isLoading = session.phase === 'loading-core' || session.phase === 'booting';
 
+    // The pause menu; game settings open as a panel over it.
+    const [menuOpen, setMenuOpen] = useState(false);
+    const menu = useDelayedUnmount(menuOpen, 150);
+    const [menuTab, setMenuTab] = useState<PauseTab>('saves');
     const [settingsOpen, setSettingsOpen] = useState(false);
     // Achievement a toast opened the menu to; null for a plain open.
     const [focusAchievementId, setFocusAchievementId] = useState<number | null>(null);
-    const [saveStatesOpen, setSaveStatesOpen] = useState(false);
-    const saveStates = useDelayedUnmount(saveStatesOpen);
-    const [userPaused, setUserPaused] = useState(false);
-    const anyPanelOpen = settingsOpen || saveStatesOpen;
-    const [showBar, setShowBar] = useState(false);
+    // Bumped on each save so the menu's list picks it up.
+    const [savesVersion, setSavesVersion] = useState(0);
+    const anyPanelOpen = menuOpen || settingsOpen;
+    const [showButton, setShowButton] = useState(false);
     const [pointerLocked, setPointerLocked] = useState(false);
     const hideTimer = useTimer();
     const isTouch = useIsTouch();
-    // Bumped on each tap within the controls bar to restart the touch auto-hide timer.
-    const [barActivity, setBarActivity] = useState(0);
     const canvasWrapRef = useRef<HTMLDivElement>(null);
     // Set by handleExit so its intentional reload skips the close-page prompt.
     const exitingRef = useRef(false);
@@ -84,44 +83,44 @@ export const EmulatorView = memo(({
     useEffect(() => {
         if (isVisible) return;
         setSettingsOpen(false);
-        setSaveStatesOpen(false);
-        setUserPaused(false);
-        setShowBar(false);
+        setMenuOpen(false);
+        setShowButton(false);
         hideTimer.clear();
     }, [isVisible, hideTimer]);
 
-    // Any successful load (bar, menu, hotkey, external dialog) resumes gameplay.
+    // Any successful load (menu, hotkey, external dialog) resumes gameplay; a
+    // save shows up in the menu's list.
     useEffect(() => {
         const onNotify = (e: Event) => {
-            if (parseEmulatorNotificationEvent(e)?.type === 'load') setUserPaused(false);
+            const type = parseEmulatorNotificationEvent(e)?.type;
+            if (type === 'load') { setSettingsOpen(false); setMenuOpen(false); }
+            if (type === 'save') setSavesVersion(v => v + 1);
         };
         window.addEventListener(EMULATOR_NOTIFICATION_EVENT, onNotify);
         return () => window.removeEventListener(EMULATOR_NOTIFICATION_EVENT, onNotify);
     }, []);
 
-    // Show the bottom bar on mouse movement, hide after idle. Suppressed while the
-    // cursor is pointer-locked or the core is still loading (otherwise the bar flashes
-    // in during the boot sequence).
+    // Show the pause button on mouse movement, hide after idle. Suppressed while the
+    // cursor is pointer-locked or the core is still loading (otherwise the button
+    // flashes in during the boot sequence).
     useEffect(() => {
         const hide = () => {
-            setShowBar(false);
+            setShowButton(false);
             hideTimer.clear();
         };
-        // Force-hidden states, regardless of input type. `anyPanelOpen` is deliberately
-        // NOT here: the render gate (visible={showBar && !anyPanelOpen}) already hides
-        // the bar while a panel is open, so clearing showBar would drop the touch
-        // tap-toggle state across a panel round-trip (open Settings → Back would lose the bar).
+        // Force-hidden states, regardless of input type.
         if (!isVisible || pointerLocked || isLoading) { hide(); return; }
-        // Touch devices emit no mousemove, so they reveal the bar with an explicit tap
-        // (handleCanvasClick); auto-hide is handled by the touch effect below. No
-        // panel-driven clearing here, so closing a panel reveals the still-open bar.
+        // Touch devices emit no mousemove, so they reveal the button with an explicit
+        // tap (the touch listener below), which also handles auto-hide.
         if (isTouch) return;
         // Non-touch: hide under a panel modal; the next mousemove re-reveals it.
         if (anyPanelOpen) { hide(); return; }
 
-        const onMove = () => {
-            setShowBar(true);
-            hideTimer.set(() => setShowBar(false), BAR_VISIBLE_MS);
+        const onMove = (e: MouseEvent) => {
+            setShowButton(true);
+            // Stay up while the pointer rests on the button; hide after idle elsewhere.
+            if (e.target instanceof Element && e.target.closest('[data-app-bar]')) hideTimer.clear();
+            else hideTimer.set(() => setShowButton(false), BUTTON_VISIBLE_MS);
         };
         window.addEventListener('mousemove', onMove);
         return () => {
@@ -130,22 +129,21 @@ export const EmulatorView = memo(({
         };
     }, [isVisible, anyPanelOpen, pointerLocked, isLoading, isTouch, hideTimer]);
 
-    // Touch auto-hide: the tapped-open bar fades out after an idle window (there's no
-    // mousemove to drive the desktop timer). Each tap on the bar bumps barActivity,
-    // restarting the countdown; a tap on the game (the touch listener below) toggles
-    // it off, so tapping outside the bar dismisses it the same way.
+    // Touch auto-hide: the tapped-open button fades out after an idle window (there's
+    // no mousemove to drive the desktop timer); a tap on the game (the touch listener
+    // below) toggles it off sooner.
     useEffect(() => {
-        if (!isTouch || !isVisible || !showBar || anyPanelOpen) return;
-        const t = setTimeout(() => setShowBar(false), TOUCH_BAR_VISIBLE_MS);
+        if (!isTouch || !isVisible || !showButton || anyPanelOpen) return;
+        const t = setTimeout(() => setShowButton(false), TOUCH_BUTTON_VISIBLE_MS);
         return () => clearTimeout(t);
-    }, [isTouch, isVisible, showBar, anyPanelOpen, barActivity]);
+    }, [isTouch, isVisible, showButton, anyPanelOpen]);
 
-    // Touch tap → toggle the controls bar. We listen in the CAPTURE phase on the canvas
+    // Touch tap → toggle the pause button. We listen in the CAPTURE phase on the canvas
     // wrapper instead of using the canvas's onClick: the core registers its own canvas
     // pointer/touch listeners that call preventDefault, which swallows the synthetic
     // click on touch devices (so onClick never fires). Capture phase runs before the
-    // core's handlers, and the bar is a sibling of this wrapper — taps on the bar never
-    // reach here, so tapping the game toggles the bar and tapping it again dismisses.
+    // core's handlers, and the button is a sibling of this wrapper — taps on it never
+    // reach here, so tapping the game toggles it and tapping again dismisses.
     useEffect(() => {
         if (!isTouch || !isVisible) return;
         const el = canvasWrapRef.current;
@@ -165,7 +163,7 @@ export const EmulatorView = memo(({
             // Only a quick, near-stationary tap toggles — ignore swipes and long presses.
             if (Math.hypot(t.clientX - sx, t.clientY - sy) > 12) return;
             if (e.timeStamp - st > 600) return;
-            setShowBar(v => !v);
+            setShowButton(v => !v);
         };
         el.addEventListener('touchstart', onStart, { capture: true, passive: true });
         el.addEventListener('touchend', onEnd, { capture: true, passive: true });
@@ -176,21 +174,57 @@ export const EmulatorView = memo(({
     }, [isTouch, isVisible, isLoading, anyPanelOpen]);
 
     // why: session.paused is intentionally excluded from deps — including it would loop the
-    // pause/resume cycle when the user manually toggles pause from the in-game bar.
+    // pause/resume cycle.
     useEffect(() => {
         if (!isVisible) return;
-        const needsPause = settingsOpen || saveStatesOpen || userPaused;
-        if (needsPause) {
+        if (anyPanelOpen) {
             if (!session.paused) session.actions.pause();
         } else if (session.phase === 'running') {
             session.actions.resume();
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [settingsOpen, saveStatesOpen, userPaused, isVisible, session.phase]);
+    }, [anyPanelOpen, isVisible, session.phase]);
+
+    const canOpenMenu = isVisible && !isLoading && !session.error;
+
+    const openMenu = (tab: PauseTab = 'saves', focusId: number | null = null) => {
+        if (!canOpenMenu) return;
+        setMenuTab(tab);
+        setFocusAchievementId(focusId);
+        if (menuOpen) return;
+        // Hardcore throttles pausing; a refusal is explained in a toast.
+        if (!requestPause()) return;
+        // The menu needs the cursor back from a mouse-driven game.
+        if (document.pointerLockElement) document.exitPointerLock();
+        setShowButton(false);
+        setMenuOpen(true);
+    };
+    const closeMenu = () => {
+        setSettingsOpen(false);
+        setMenuOpen(false);
+    };
+
+    // The pause-menu hotkey (Esc, or a pad's Home button) opens and closes it.
+    // With game settings open over the menu, Esc closes those instead.
+    useEffect(() => {
+        if (!canOpenMenu) return;
+        const onMenu = () => {
+            if (settingsOpen) return;
+            if (menuOpen) { setMenuOpen(false); return; }
+            if (!requestPause()) return;
+            if (document.pointerLockElement) document.exitPointerLock();
+            setMenuTab('saves');
+            setFocusAchievementId(null);
+            setShowButton(false);
+            setMenuOpen(true);
+        };
+        window.addEventListener(EMULATOR_MENU_EVENT, onMenu);
+        return () => window.removeEventListener(EMULATOR_MENU_EVENT, onMenu);
+    }, [canOpenMenu, menuOpen, settingsOpen, requestPause]);
 
     const handleLoadState = (slot?: SlotRef) => {
         session.actions.loadState(slot);
-        setSaveStatesOpen(false);
+        closeMenu();
     };
 
     const handleExit = async () => {
@@ -211,7 +245,7 @@ export const EmulatorView = memo(({
     // synthetic click (if the browser fires one) can't double-toggle the bar.
     const handleCanvasClick = () => {
         const canvas = session.canvasRef.current;
-        if (!canvas || isLoading || settingsOpen || isTouch) return;
+        if (!canvas || isLoading || anyPanelOpen || isTouch) return;
         if (document.pointerLockElement === canvas) return;
         // why: rejection (browser refusal, sandbox restriction) is non-fatal — keep gameplay going.
         const result = canvas.requestPointerLock();
@@ -251,20 +285,17 @@ export const EmulatorView = memo(({
             </div>
 
             {isLoading && (
+                // A Windows 8 splash screen: the accent edge to edge, the game in the middle.
                 <div
-                    className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none gap-6"
-                    style={{ backgroundColor: '#000000' }}
+                    className="absolute inset-0 flex flex-col items-center justify-center gap-8 px-6 pointer-events-none bg-accent text-on-accent"
+                    style={{ animation: 'fadeIn 0.2s ease-out both' }}
                 >
                     {loadingCoverSrc && (
-                        // Matches GameCard: system aspect ratio, midDark border and fill, card shadow.
                         <div
-                            className="relative overflow-hidden rounded-xl border-[0.125rem]"
+                            className="relative overflow-hidden metro-rise"
                             style={{
                                 aspectRatio: loadingAspect,
-                                width: `min(240px, 50vw, calc(50vh * ${loadingAspect}))`,
-                                backgroundColor: colors.midDark,
-                                borderColor: colors.midDark,
-                                boxShadow: SHADOW_CARD,
+                                width: `min(220px, 45vw, calc(40vh * ${loadingAspect}))`,
                             }}
                         >
                             <Image
@@ -277,81 +308,73 @@ export const EmulatorView = memo(({
                             />
                         </div>
                     )}
-                    <div
-                        className="px-5 py-3 rounded-xl text-sm border-[0.125rem] text-center max-w-[80vw]"
-                        style={{
-                            backgroundColor: colors.midDark,
-                            borderColor: colors.midDark,
-                            color: colors.softLight,
-                        }}
-                    >
-                        {loadingTitle && loadingSystemName
-                            ? `Loading ${loadingTitle} for ${loadingSystemName}…`
-                            : (session.message || (session.phase === 'booting' ? 'Booting…' : 'Loading…'))}
+                    <div className="text-center max-w-[80vw] metro-rise" style={{ animationDelay: '0.05s' }}>
+                        {loadingSystemName && (
+                            <p className="text-xs font-semibold uppercase tracking-[0.1em] opacity-80">{loadingSystemName}</p>
+                        )}
+                        <p className="text-3xl sm:text-4xl font-light leading-tight mt-1">{loadingTitle ?? 'Loading'}</p>
+                        <p className="text-sm opacity-80 mt-3 lowercase">
+                            {session.message || (session.phase === 'booting' ? 'starting…' : 'loading…')}
+                        </p>
                     </div>
+                    <FlyingDots className="on-accent w-[min(28rem,80vw)]" />
                 </div>
             )}
 
             {session.error && (
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                    <div
-                        className="px-4 py-3 rounded-xl text-sm pointer-events-auto border-[0.125rem]"
-                        style={{
-                            backgroundColor: colors.midDark,
-                            borderColor: 'rgba(239,68,68,0.5)',
-                            color: colors.softLight,
-                        }}
-                    >
-                        Error: {session.error}
+                // A Metro message dialog: a band across the middle of the screen.
+                <div className="absolute inset-0 flex items-center bg-black/60">
+                    <div role="alertdialog" aria-labelledby="emu-error-title" className="w-full bg-surface text-fg py-8" style={{ animation: 'band-in 0.4s var(--ease-metro) both' }}>
+                        <div className="max-w-xl mx-auto px-6">
+                            <h2 id="emu-error-title" className="text-3xl font-light lowercase">this game couldn&apos;t start</h2>
+                            <p className="text-subtle mt-3 break-words">{session.error}</p>
+                            <div className="mt-6 flex justify-end">
+                                <Button variant="primary" onClick={handleExit}>back to library</Button>
+                            </div>
+                        </div>
                     </div>
                 </div>
             )}
 
-            <EmulatorControlsBar
-                visible={showBar && !anyPanelOpen}
-                colors={colors}
-                paused={userPaused}
-                gameLoaded={session.phase === 'running'}
-                canLoadState={!hardcoreLocked}
-                statesEnabled={session.statesEnabled}
-                onTogglePause={() => { if (userPaused || requestPause()) setUserPaused(p => !p); }}
-                onSaveState={() => session.actions.saveState('manual')}
-                onLoadState={() => handleLoadState()}
-                onOpenSettings={() => { if (requestPause()) { setFocusAchievementId(null); setSettingsOpen(true); } }}
-                onOpenSaveStates={() => { if (requestPause()) setSaveStatesOpen(true); }}
-                onExit={handleExit}
-                onActivity={() => setBarActivity(n => n + 1)}
-            />
+            {canOpenMenu && (
+                <PauseButton
+                    visible={showButton && !anyPanelOpen}
+                    hotkey={isTouch ? undefined : session.bindings.menuKey}
+                    onClick={() => openMenu()}
+                />
+            )}
 
             {isVisible && !isLoading && (
-                <CheevosOverlay
-                    colors={colors}
-                    onOpenAchievement={id => { if (requestPause()) { setFocusAchievementId(id); setSettingsOpen(true); } }}
+                <CheevosOverlay onOpenAchievement={id => openMenu('achievements', id)} />
+            )}
+
+            {menu.shouldRender && session.currentGame && (
+                <PauseMenu
+                    isClosing={menu.isClosing}
+                    title={loadingTitle ?? session.currentTitle ?? session.currentGame}
+                    systemName={loadingSystemName}
+                    gameName={session.currentGame}
+                    statesEnabled={session.statesEnabled}
+                    canLoadState={!hardcoreLocked}
+                    tab={menuTab}
+                    onTab={setMenuTab}
+                    focusAchievementId={focusAchievementId}
+                    savesVersion={savesVersion}
+                    onResume={closeMenu}
+                    onSaveState={() => session.actions.saveState('manual')}
+                    onLoadLatest={() => handleLoadState()}
+                    onLoadSlot={handleLoadState}
+                    onOpenSettings={() => setSettingsOpen(true)}
+                    onExit={handleExit}
+                    onDuplicateError={onDuplicateError}
                 />
             )}
 
             <EmulatorMenu
                 open={settingsOpen}
                 onClose={() => setSettingsOpen(false)}
-                colors={colors}
-                gradient={gradient}
                 session={session}
-                focusAchievementId={focusAchievementId}
             />
-
-            {saveStates.shouldRender && session.currentGame && (
-                <SaveStateManager
-                    isClosing={saveStates.isClosing}
-                    colors={colors}
-                    gradient={gradient}
-                    gameTitle={session.currentTitle ?? session.currentGame}
-                    gameName={session.currentGame}
-                    onClose={() => setSaveStatesOpen(false)}
-                    onDuplicateError={onDuplicateError}
-                    onLoadState={handleLoadState}
-                    statesEnabled={session.statesEnabled}
-                />
-            )}
         </div>
     );
 });

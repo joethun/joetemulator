@@ -1,19 +1,23 @@
 import { memo } from 'react';
-import { XCircle } from 'lucide-react';
 
 interface AlertProps {
     message: string;
     isVisible: boolean;
 }
 
+/** A Metro toast: a solid rectangle that slides in from the right edge. */
 export const Alert = memo(({ message, isVisible }: AlertProps) => (
     <div
-        className="fixed bottom-12 left-1/2 -translate-x-1/2 z-[100] px-6 py-4 rounded-xl shadow-2xl bg-red-500 text-white flex items-center gap-2 transition-opacity duration-300"
-        style={{ opacity: isVisible ? 1 : 0, pointerEvents: isVisible ? 'auto' : 'none' }}
+        className="fixed top-4 right-4 left-4 sm:left-auto z-[100] sm:w-[22rem] bg-danger text-white px-5 py-4 transition-opacity duration-300"
+        style={{
+            opacity: isVisible ? 1 : 0,
+            pointerEvents: isVisible ? 'auto' : 'none',
+            animation: 'toast-in 0.45s var(--ease-metro) both',
+        }}
         role="alert"
     >
-        <XCircle className="w-5 h-5" />
-        <span className="font-semibold">{message}</span>
+        <p className="text-xs font-semibold uppercase tracking-[0.08em] opacity-80">Joe T Emulator</p>
+        <p className="text-[15px] mt-0.5">{message}</p>
     </div>
 ));
 

@@ -1,19 +1,21 @@
 'use client';
 
 import { memo, useMemo } from 'react';
+import { SearchX } from 'lucide-react';
 import { SYSTEM_PICKER } from '@/lib/constants';
 import { pendingFileNames, stripExt } from '@/lib/utils';
 import { SearchBar } from '@/components/SearchBar';
-import { Modal, ModalHeader, ModalFooter, ModalButton } from '@/components/Modal';
-import { OptionButton, SectionHeader, OPTION_GRID_CLASS } from '@/components/emulator/shared';
-import { Game, PendingFile, ThemeColors, GradientStyle } from '@/types';
+import { Button } from '@/components/Button';
+import { Modal, ModalHeader, ModalBody, ModalFooter } from '@/components/Modal';
+import { EmptyState, OptionButton, SectionHeader, OPTION_GRID_CLASS } from '@/components/emulator/shared';
+import { Game, PendingFile } from '@/types';
 
 interface SystemPickerProps {
     isClosing: boolean;
-    colors: ThemeColors;
-    gradient: GradientStyle;
     pendingGame: Partial<Game> | null;
     pendingFiles: PendingFile[];
+    /** Changing an existing game's system rather than adding new files. */
+    isEditing: boolean;
     searchQuery: string;
     onSearchChange: (q: string) => void;
     onClose: () => void;
@@ -23,7 +25,7 @@ interface SystemPickerProps {
 }
 
 export const SystemPickerModal = memo(function SystemPickerModal({
-    isClosing, colors, gradient, pendingGame, pendingFiles,
+    isClosing, pendingGame, pendingFiles, isEditing,
     searchQuery, onSearchChange, onClose, onDone, onSelectSystem,
     pendingBatchCore,
 }: SystemPickerProps) {
@@ -31,10 +33,9 @@ export const SystemPickerModal = memo(function SystemPickerModal({
     const query = searchQuery.toLowerCase();
     const systemSelected = !!currentCore;
     const firstFileName = pendingFiles[0] ? pendingFileNames(pendingFiles[0])[0] : null;
-    const headerSubtitle = pendingFiles.length > 1
-        ? `Choose system for ${pendingFiles.length} files`
-        : `Select a system for ${pendingGame?.title || stripExt(firstFileName ?? 'your game')}`;
-    const headerTitle = pendingFiles.length > 1 ? `Add ${pendingFiles.length} Games` : 'System';
+    const eyebrow = pendingFiles.length > 1
+        ? `${pendingFiles.length} games`
+        : pendingGame?.title || stripExt(firstFileName ?? 'your game');
 
     const categories = useMemo(() =>
         Object.entries(SYSTEM_PICKER)
@@ -43,49 +44,48 @@ export const SystemPickerModal = memo(function SystemPickerModal({
     [query]);
 
     return (
-        <Modal isClosing={isClosing} colors={colors} onClose={onClose} labelledBy="system-picker-title">
-            <ModalHeader title={headerTitle} subtitle={headerSubtitle} colors={colors} id="system-picker-title" />
+        <Modal isClosing={isClosing} onClose={onClose} labelledBy="system-picker-title">
+            <ModalHeader
+                eyebrow={eyebrow}
+                title={isEditing ? 'change system' : 'choose system'}
+                subtitle={isEditing ? undefined : "We couldn't tell which system this is for from the file."}
+                id="system-picker-title"
+            />
 
-            <SearchBar colors={colors} value={searchQuery} onChange={onSearchChange} />
-            <div className="flex-1 min-h-0 min-w-0 overflow-y-auto pr-2 mt-4">
-                {categories.length === 0 ? (
-                    <div className="text-center py-20 opacity-60">
-                        <p style={{ color: colors.softLight }}>No systems found matching &quot;{searchQuery}&quot;</p>
-                    </div>
-                ) : (
-                    categories.map(([cat, systems]) => (
-                        <div key={cat} className="mb-8 last:mb-0">
-                            <SectionHeader title={cat} colors={colors} />
-                            <div className={OPTION_GRID_CLASS}>
-                                {systems.map(([name, core], idx) => (
-                                    <OptionButton
-                                        key={core}
-                                        label={name}
-                                        active={currentCore === core}
-                                        idx={idx}
-                                        colors={colors}
-                                        onClick={() => onSelectSystem(core)}
-                                    />
-                                ))}
-                            </div>
-                        </div>
-                    ))
-                )}
+            <div className="px-6 sm:px-8 pb-5 shrink-0">
+                <SearchBar value={searchQuery} onChange={onSearchChange} placeholder="Search systems" />
             </div>
 
-            <ModalFooter colors={colors}>
-                <ModalButton onClick={onClose} disabled={isClosing} colors={colors}>
-                    Cancel
-                </ModalButton>
-                <ModalButton
-                    onClick={onDone}
-                    disabled={isClosing || !systemSelected}
-                    colors={colors}
-                    variant="gradient"
-                    gradient={gradient}
-                >
-                    Done
-                </ModalButton>
+            <ModalBody>
+                {categories.length === 0 ? (
+                    <EmptyState icon={SearchX} title="no systems" text={`Nothing matches "${searchQuery}".`} className="py-10" />
+                ) : (
+                    <div className="flex flex-col gap-8">
+                        {categories.map(([cat, systems]) => (
+                            <div key={cat}>
+                                <SectionHeader title={cat} />
+                                <div className={OPTION_GRID_CLASS}>
+                                    {systems.map(([name, core], idx) => (
+                                        <OptionButton
+                                            key={core}
+                                            label={name}
+                                            active={currentCore === core}
+                                            idx={idx}
+                                            onClick={() => onSelectSystem(core)}
+                                        />
+                                    ))}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                )}
+            </ModalBody>
+
+            <ModalFooter align="end">
+                <Button onClick={onClose} disabled={isClosing}>cancel</Button>
+                <Button variant="primary" onClick={onDone} disabled={isClosing || !systemSelected}>
+                    {isEditing ? 'save' : 'add'}
+                </Button>
             </ModalFooter>
         </Modal>
     );

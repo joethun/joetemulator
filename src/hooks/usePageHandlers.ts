@@ -11,6 +11,8 @@ import { getCorePref } from '@/lib/ra/cores';
 import { getGameFile, getGameDiscs } from '@/lib/rom-storage';
 import { saveCustomCover } from '@/lib/cover-storage';
 import { gameFileNames, gameSaveName, pendingFileNames } from '@/lib/utils';
+import { forgetPlayed, markPlayed } from '@/lib/recent';
+import type { SlotRef } from '@/lib/savestates';
 
 interface Deps {
     lib: ReturnType<typeof useGameLibrary>;
@@ -51,12 +53,13 @@ export function usePageHandlers({ lib, app, files, settings, session }: Deps) {
     // A second click during a slow read (large disc images) would otherwise
     // launch once the first game booted, stopping it in-place and swapping in
     // another instance.
-    const handlePlay = async (game: Game) => {
+    const handlePlay = async (game: Game, slot?: SlotRef) => {
         if (launchingRef.current) return;
         launchingRef.current = true;
         try {
             const roms = await getGameDiscs(game.id, game.discNames ?? [game.fileName ?? '']);
             if (!roms.length || !game.core) { console.error('missing file or core:', game); return; }
+            markPlayed(game.id);
 
             await session.start({
                 system: game.core,
@@ -66,6 +69,7 @@ export function usePageHandlers({ lib, app, files, settings, session }: Deps) {
                 gameTitle: game.title,
                 opts: {
                     autoLoad: settings.autoLoadState,
+                    loadSlot: slot,
                     autoSave: settings.autoSaveState,
                     autoSaveInterval: settings.autoSaveInterval * 1000,
                     saveOnExit: settings.saveOnExit,
@@ -78,9 +82,12 @@ export function usePageHandlers({ lib, app, files, settings, session }: Deps) {
         finally { launchingRef.current = false; }
     };
 
-    const handleDeleteGame = async (game: Game) => {
-        if (!confirm(`Delete "${game.title}"?`)) return;
+    /** Resolves true when the game was deleted (the user can cancel). */
+    const handleDeleteGame = async (game: Game): Promise<boolean> => {
+        if (!confirm(`Delete "${game.title}"?`)) return false;
         await lib.deleteGame(game);
+        forgetPlayed(game.id);
+        return true;
     };
 
     const handleResetCover = (id: number) => {

@@ -175,8 +175,8 @@ export class Runtime {
         }
     }
 
-    pause():  void { this.gc?.pause(); }
-    resume(): void { this.gc?.resume(); }
+    pause():  void { this.gc?.pause();  this.input?.setSuspended(true);  }
+    resume(): void { this.gc?.resume(); this.input?.setSuspended(false); }
     setInputBindings(b: InputBindings): void {
         if (!this.input || !this.allowedRetroIds) return;
         this.input.setBindings(filterBindingsToButtons(b, this.allowedRetroIds));

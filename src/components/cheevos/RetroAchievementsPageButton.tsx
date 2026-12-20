@@ -1,15 +1,13 @@
-import type { ThemeColors } from '@/types';
-import { ModalButton } from '@/components/Modal';
+import { ExternalLink } from 'lucide-react';
+import { Button } from '@/components/Button';
 import { raGamePageUrl } from '@/lib/cheevos/types';
 
-/** Footer button opening the game's page on retroachievements.org. */
-export function RetroAchievementsPageButton({ gameId, colors }: { gameId: number; colors: ThemeColors }) {
+/** Opens the game's page on retroachievements.org. */
+export function RetroAchievementsPageButton({ gameId }: { gameId: number }) {
     return (
-        <ModalButton
-            onClick={() => window.open(raGamePageUrl(gameId), '_blank', 'noopener,noreferrer')}
-            colors={colors}
-        >
-            Game Page
-        </ModalButton>
+        <Button onClick={() => window.open(raGamePageUrl(gameId), '_blank', 'noopener,noreferrer')}>
+            game page
+            <ExternalLink className="w-4 h-4" strokeWidth={1.75} />
+        </Button>
     );
 }

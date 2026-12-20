@@ -1,4 +1,4 @@
-import type { PendingFile, ThemeColors } from '@/types';
+import type { PendingFile } from '@/types';
 
 /** 32-bit FNV-1a over every byte. Pass a subarray to hash a region in place. */
 export function fnv1a(bytes: Uint8Array): number {
@@ -36,11 +36,6 @@ export const gameFileNames = (game: { fileName?: string; discNames?: string[] })
 /** Disc/file names of a pending game in playlist order (index 0 becomes `fileName`). */
 export const pendingFileNames = (pending: PendingFile): string[] =>
     pending.zip ? pending.discs.map(d => d.name) : pending.files.map(f => f.name);
-
-export const focusRingStyle = (active: boolean, colors: ThemeColors) => ({
-    borderColor: active ? colors.highlight : colors.midDark,
-    boxShadow: active ? `0 0 0 2px ${colors.highlight}30` : 'none',
-});
 
 export function base64ToBytes(b64: string): Uint8Array {
     const binary = atob(b64);

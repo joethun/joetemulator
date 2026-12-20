@@ -1,7 +1,6 @@
 'use client';
 
 import { memo, useState } from 'react';
-import type { ThemeColors } from '@/types';
 import { cheevos } from '@/lib/cheevos/client';
 import { CHEEVOS_MESSAGE, useCheevosSelector, type CheevosStatus } from '@/lib/cheevos/store';
 import type { RAAchievementBucket } from '@/lib/cheevos/types';
@@ -26,7 +25,7 @@ const EMPTY_TEXT: Partial<Record<CheevosStatus, string>> = {
     'no-achievements': CHEEVOS_MESSAGE.noAchievements,
 };
 
-export const AchievementsPanel = memo(({ colors, focusId }: { colors: ThemeColors; focusId?: number | null }) => {
+export const AchievementsPanel = memo(({ focusId }: { focusId?: number | null }) => {
     const status = useCheevosSelector(s => s.status);
     const message = useCheevosSelector(s => s.message);
     const game = useCheevosSelector(s => s.game);
@@ -44,7 +43,6 @@ export const AchievementsPanel = memo(({ colors, focusId }: { colors: ThemeColor
     if (!active || !game) {
         return (
             <AchievementsEmptyState
-                colors={colors}
                 kind={EMPTY_KIND[status] ?? 'unsupported'}
                 text={EMPTY_TEXT[status] ?? message ?? 'Achievements are unavailable for this game.'}
             />
@@ -54,7 +52,6 @@ export const AchievementsPanel = memo(({ colors, focusId }: { colors: ThemeColor
     const s = game.summary;
     return (
         <AchievementsView
-            colors={colors}
             buckets={snapshot.buckets}
             focusId={focusId}
             hardcore={hardcore}

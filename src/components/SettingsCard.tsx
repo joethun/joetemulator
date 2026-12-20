@@ -1,13 +1,8 @@
 import { memo, ReactNode } from 'react';
-import { ThemeColors, GradientStyle } from '@/types';
 import { Switch } from '@/components/Switch';
-import { LucideIcon } from 'lucide-react';
-import { SHADOW_CARD } from '@/lib/constants';
+import { tilt } from '@/lib/tilt';
 
 interface SettingsCardProps {
-    colors: ThemeColors;
-    gradient: GradientStyle;
-    icon: LucideIcon;
     title: string;
     description: string;
     animationDelay?: string;
@@ -17,120 +12,94 @@ interface SettingsCardProps {
     isExpanded?: boolean;
 }
 
+/**
+ * One setting in a Windows Phone settings list: a light title, a subtle line of
+ * explanation, an optional toggle, and sub-settings that unfold underneath.
+ */
 export const SettingsCard = memo(({
-    colors, gradient, icon: Icon, title, description,
-    animationDelay = '0s', checked, onToggle, children, isExpanded = false,
+    title, description, animationDelay = '0s', checked, onToggle, children, isExpanded = false,
 }: SettingsCardProps) => (
-    <div
-        className="p-4 sm:p-6 rounded-xl border-[0.125rem] flex flex-col"
-        style={{
-            backgroundColor: colors.darkBg,
-            borderColor: colors.midDark,
-            boxShadow: SHADOW_CARD,
-            animation: `fadeIn 0.4s ease-out ${animationDelay} both`
-        }}
-    >
-        <div className="flex items-center justify-between gap-4 sm:gap-6">
-            <div className="flex items-center gap-3 sm:gap-5 overflow-hidden">
-                <div
-                    className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: colors.midDark, color: colors.highlight }}
-                >
-                    <Icon className="w-5 h-5 sm:w-6 sm:h-6" />
-                </div>
-                <div className="flex-1 min-w-0">
-                    <h3 className="text-base sm:text-lg font-bold leading-tight mb-1" style={{ color: colors.softLight }}>{title}</h3>
-                    <p className="text-xs sm:text-sm leading-relaxed opacity-80" style={{ color: colors.highlight }}>{description}</p>
-                </div>
+    <section className="py-5 metro-enter" style={{ animationDelay }}>
+        <div className="flex items-start justify-between gap-6">
+            <div className="min-w-0">
+                <h3 className="text-2xl font-light leading-tight lowercase">{title}</h3>
+                <p className="text-sm text-subtle mt-1">{description}</p>
             </div>
-
             {onToggle && (
-                <Switch checked={checked ?? false} onChange={onToggle} colors={colors} gradient={gradient} />
+                <div className="pt-1">
+                    <Switch checked={checked ?? false} onChange={onToggle} label={title} />
+                </div>
             )}
         </div>
 
         {children && (
             <div
-                className="overflow-hidden transition-all duration-300"
-                style={{
-                    maxHeight: isExpanded ? '400px' : '0px',
-                    opacity: isExpanded ? 1 : 0,
-                    marginTop: isExpanded ? '1.5rem' : '0px',
-                    visibility: isExpanded ? 'visible' : 'hidden'
-                }}
+                className="grid transition-[grid-template-rows,opacity] duration-300 ease-metro"
+                style={{ gridTemplateRows: isExpanded ? '1fr' : '0fr', opacity: isExpanded ? 1 : 0 }}
+                inert={!isExpanded}
             >
-                <div className="pt-4 border-t pl-0 sm:pl-16" style={{ borderColor: `${colors.highlight}30` }}>
-                    {children}
+                <div className="overflow-hidden">
+                    <div className="mt-5 ml-1 pl-5 border-l-2 border-accent space-y-4">
+                        {children}
+                    </div>
                 </div>
             </div>
         )}
-    </div>
+    </section>
 ));
 
 SettingsCard.displayName = 'SettingsCard';
 
 interface SettingRowProps {
-    colors: ThemeColors;
-    icon: LucideIcon;
     label: string;
     children: ReactNode;
 }
 
-/** An icon + label row inside an expanded SettingsCard, with a trailing control. */
-export function SettingRow({ colors, icon: Icon, label, children }: SettingRowProps) {
+/** A label with a trailing control, inside an unfolded setting. */
+export function SettingRow({ label, children }: SettingRowProps) {
     return (
-        <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 min-w-0">
-                <Icon className="w-4 h-4 shrink-0" style={{ color: colors.highlight }} />
-                <span className="text-sm font-medium truncate" style={{ color: colors.softLight }}>{label}</span>
-            </div>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 min-h-9">
+            <span className="text-[15px] leading-snug">{label}</span>
             {children}
         </div>
     );
 }
 
 interface SettingItemProps {
-    colors: ThemeColors;
-    gradient: GradientStyle;
-    icon: LucideIcon;
     label: string;
     checked: boolean;
     onToggle: () => void;
 }
 
-/** A toggle row inside an expanded SettingsCard (e.g. "Show Save Icon"). */
-export function SettingItem({ gradient, checked, onToggle, ...row }: SettingItemProps) {
+/** A toggle row inside an unfolded setting (e.g. "Show save icon"). */
+export function SettingItem({ checked, onToggle, label }: SettingItemProps) {
     return (
-        <SettingRow {...row}>
-            <Switch checked={checked} onChange={onToggle} colors={row.colors} gradient={gradient} />
+        <SettingRow label={label}>
+            <Switch checked={checked} onChange={onToggle} label={label} />
         </SettingRow>
     );
 }
 
 interface ChipButtonProps {
-    colors: ThemeColors;
     onClick: () => void;
     /** Highlighted (the selected option, or the primary action). */
     active?: boolean;
-    /** Set for toggle-style choices (the Save Interval options). */
+    /** Set for toggle-style choices (the save interval options). */
     'aria-pressed'?: boolean;
     /** Extra layout classes. */
     className?: string;
     children: ReactNode;
 }
 
-/** Small pill button used in expanded settings (Save Interval, Log In/Out). */
-export function ChipButton({ colors, onClick, active = false, className = '', children, ...aria }: ChipButtonProps) {
+/** A small ruled rectangle; the selected one fills with the accent. */
+export function ChipButton({ onClick, active = false, className = '', children, ...aria }: ChipButtonProps) {
     return (
         <button
             type="button"
             onClick={onClick}
             {...aria}
-            className={`px-3 py-1 rounded-xl h-9 text-sm font-medium flex items-center justify-center transition-all active:scale-95 cursor-pointer ${className}`}
-            style={{
-                backgroundColor: active ? colors.highlight : colors.midDark,
-                color: active ? colors.darkBg : colors.softLight,
-            }}
+            {...tilt}
+            className={`h-9 px-4 border-2 text-sm font-semibold flex items-center justify-center transition-colors duration-150 ${active ? 'bg-accent border-accent text-on-accent' : 'border-line hover:border-fg'} ${className}`}
         >
             {children}
         </button>

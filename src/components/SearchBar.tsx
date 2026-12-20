@@ -2,20 +2,18 @@
 
 import { memo } from 'react';
 import { Search } from 'lucide-react';
-import { ThemeColors } from '@/types';
 import { TextInput } from '@/components/TextInput';
 
 interface SearchBarProps {
-    colors: ThemeColors;
     value: string;
     onChange: (value: string) => void;
     id?: string;
+    placeholder?: string;
 }
 
-export const SearchBar = memo(({ colors, value, onChange, id }: SearchBarProps) => (
+export const SearchBar = memo(({ value, onChange, id, placeholder = 'Search' }: SearchBarProps) => (
     <TextInput
         id={id}
-        colors={colors}
         value={value}
         onChange={onChange}
         onClear={() => onChange('')}
@@ -23,8 +21,8 @@ export const SearchBar = memo(({ colors, value, onChange, id }: SearchBarProps) 
             if (e.key === 'Escape' && value) { e.preventDefault(); onChange(''); }
         }}
         leftIcon={<Search className="w-4 h-4" />}
-        placeholder="Search..."
-        ariaLabel="Search games"
+        placeholder={placeholder}
+        ariaLabel={placeholder}
     />
 ));
 

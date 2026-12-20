@@ -1,24 +1,29 @@
 "use client";
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useGameLibrary } from '@/hooks/useGameLibrary';
 import { getSystemNameByCore } from '@/lib/constants';
 import { gameSaveName } from '@/lib/utils';
+import { accentCss } from '@/lib/theme';
+import { useLastPlayed } from '@/lib/recent';
 import { useApp } from '@/hooks/useApp';
 import { useFileHandler } from '@/hooks/useFileHandler';
 import { useAppSettings } from '@/hooks/useAppSettings';
 import { useGameList } from '@/hooks/useGameList';
 import { useEmulator } from '@/hooks/useEmulator';
 import { usePageHandlers } from '@/hooks/usePageHandlers';
-import { Sidebar } from '@/components/Sidebar';
-import { SearchBar } from '@/components/SearchBar';
+import { useGameRoute, useHubRoute } from '@/hooks/useGameRoute';
+import { useTimer } from '@/hooks/useTimer';
+import { HubHeader, AppBar } from '@/components/HubHeader';
+import { LibraryHub, type RecentGame } from '@/components/LibraryHub';
+import { GamePage } from '@/components/GamePage';
+import { SettingsPage } from '@/components/SettingsView';
 import { Alert } from '@/components/Alert';
+import { DropOverlay } from '@/components/DropOverlay';
 import { EmulatorNotification } from '@/components/EmulatorNotification';
 import { SystemPickerModal } from '@/components/SystemPickerModal';
-import { SaveStateManager } from '@/components/SaveStateManager';
-import { MainContent } from '@/components/MainContent';
 import { EmulatorView } from '@/components/emulator/EmulatorView';
-import { GameAchievementsModal } from '@/components/cheevos/GameAchievementsModal';
+import type { Game } from '@/types';
 
 export default function Home() {
     const lib = useGameLibrary();
@@ -28,12 +33,40 @@ export default function Home() {
     const view = useGameList(lib.games, files.uploads, app.gameSearchQuery);
     const session = useEmulator();
     const h = usePageHandlers({ lib, app, files, settings, session });
+    const route = useGameRoute();
+    const hub = useHubRoute();
+    const lastPlayed = useLastPlayed();
+
+    const [dragging, setDragging] = useState(false);
+    const dragEnd = useTimer();
+
+    const openGame = route.gameId != null ? lib.games.find(g => g.id === route.gameId) : undefined;
+
+    // Screens in order: library, settings, a game's page. Moving forward slides
+    // the new screen in from the right; moving back, from the left. Switching
+    // between the library and settings tabs slides only what's under the header.
+    const screen = openGame ? `game-${openGame.id}` : hub.view;
+    const rank = openGame ? 2 : hub.view === 'settings' ? 1 : 0;
+    const [shown, setShown] = useState({ screen, rank });
+    const [navDir, setNavDir] = useState<1 | -1>(1);
+    const [tabSwitched, setTabSwitched] = useState(false);
+    if (screen !== shown.screen) {
+        setNavDir(rank >= shown.rank ? 1 : -1);
+        setTabSwitched(!openGame && !shown.screen.startsWith('game-'));
+        setShown({ screen, rank });
+    }
+    const enterStyle = { '--enter-x': `${navDir * 60}px` } as React.CSSProperties;
+
+    // A game's page and settings open at the top (the library restores its own place).
+    useEffect(() => { if (shown.screen !== 'library') window.scrollTo(0, 0); }, [shown.screen]);
 
     useEffect(() => {
-        if (app.activeView !== 'library') return;
+        if (shown.screen !== 'library') return;
         const onKeyDown = (e: KeyboardEvent) => {
             if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
-                const input = document.getElementById('library-search') as HTMLInputElement | null;
+                const input = ['library-search', 'library-search-mobile']
+                    .map(id => document.getElementById(id) as HTMLInputElement | null)
+                    .find(el => el?.offsetParent);
                 if (!input) return;
                 e.preventDefault();
                 input.focus();
@@ -42,77 +75,108 @@ export default function Home() {
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [app.activeView]);
+    }, [shown.screen]);
 
     if (!settings.isHydrated)
-        return <div className="min-h-screen" style={{ backgroundColor: '#0a0a0f' }} />;
+        return <div className="min-h-screen bg-page" />;
 
     const loadingGame = session.currentGame
         ? lib.games.find(g => gameSaveName(g) === session.currentGame)
         : undefined;
 
+    const recent: RecentGame[] = lib.games
+        .filter(g => lastPlayed[g.id])
+        .map(game => ({ game, at: lastPlayed[game.id] }))
+        .sort((a, b) => b.at - a.at);
+
+    // dragover repeats every few frames while files hover the page; the overlay
+    // stays up until it stops (left the window, or dropped).
+    const onDragOver = (e: React.DragEvent) => {
+        h.handleDragOver(e);
+        if (!e.dataTransfer?.types?.includes('Files')) return;
+        setDragging(true);
+        dragEnd.set(() => setDragging(false), 250);
+    };
+    const onDrop = (e: React.DragEvent) => {
+        dragEnd.clear();
+        setDragging(false);
+        h.handleDrop(e);
+    };
+
+    const deleteFromPage = async (game: Game) => {
+        if (await h.handleDeleteGame(game)) route.closeGame();
+    };
+
     return (
-        <div className="min-h-screen flex" style={{ backgroundColor: settings.currentColors.darkBg }}>
-            <Sidebar
-                activeView={app.activeView}
-                colors={settings.currentColors}
-                gradient={settings.gradientStyle}
-                onNavClick={app.setActiveView}
-                onAddGame={h.handleAddGame}
-            />
+        <>
+            <style dangerouslySetInnerHTML={{ __html: accentCss(settings.accent) }} />
 
-            <div className="flex-1 overflow-hidden md:ml-20">
-                <main
-                    className="pt-6 pb-20 px-4 sm:px-6 md:pb-8 md:px-8 overflow-y-auto min-h-screen"
-                    onDragOver={h.handleDragOver}
-                    onDrop={h.handleDrop}
-                >
-                    <header className="mb-8 flex flex-col md:flex-row justify-between gap-6 md:items-center md:h-12">
-                        <h1 className="text-4xl font-extrabold tracking-tight capitalize" style={{ color: settings.currentColors.softLight, textShadow: '0 2px 4px rgba(0,0,0,0.2)' }}>
-                            {app.activeView}
-                            {app.activeView === 'library' && <span className="ml-3">({view.count})</span>}
-                        </h1>
-
-                        {app.activeView === 'library' && (
-                            <div className="flex gap-3 items-center w-full md:w-auto">
-                                <div className="flex-1 md:flex-initial md:w-[340px] min-w-0">
-                                    <SearchBar
-                                        id="library-search"
-                                        colors={settings.currentColors}
-                                        value={app.gameSearchQuery}
-                                        onChange={app.setGameSearchQuery}
-                                    />
-                                </div>
-                            </div>
-                        )}
-                    </header>
-
-                    <MainContent
-                        activeView={app.activeView}
-                        total={view.total}
-                        count={view.count}
-                        groupedGames={view.groupedGames}
-                        gameSearchQuery={app.gameSearchQuery}
-                        libraryAnimationKey={app.libraryAnimationKey}
-                        handlers={{
-                            onPlay: h.handlePlay,
-                            onDelete: h.handleDeleteGame,
-                            onUploadCover: h.handleUploadCover,
-                            onResetCover: h.handleResetCover,
-                            onEdit: h.handleEditGame,
-                            onSaveStates: app.openSaveStateManager,
-                            onAchievements: app.openAchievements,
-                            onAddGame: h.handleAddGame,
-                        }}
-                        settings={settings}
-                    />
-                </main>
+            <div
+                // The library scrolls with the window; a game's page fits the screen on desktop.
+                className={`min-h-dvh flex flex-col bg-page text-fg ${openGame ? 'md:h-dvh md:overflow-hidden' : ''}`}
+                onDragOver={onDragOver}
+                onDrop={onDrop}
+            >
+                {openGame ? (
+                    <div key={`game-${openGame.id}`} className="flex-1 min-h-0 flex flex-col metro-enter" style={enterStyle}>
+                        <GamePage
+                            game={openGame}
+                            tab={route.tab}
+                            onTab={t => route.setTab(openGame.id, t)}
+                            onBack={route.closeGame}
+                            onPlay={h.handlePlay}
+                            onEdit={h.handleEditGame}
+                            onDelete={deleteFromPage}
+                            onUploadCover={h.handleUploadCover}
+                            onResetCover={h.handleResetCover}
+                            onDuplicateError={app.showDuplicateError}
+                            lastPlayedAt={lastPlayed[openGame.id]}
+                            raEnabled={settings.raEnabled}
+                            raHardcore={settings.raHardcore}
+                            saveStatesEnabled={settings.saveStatesEnabled}
+                        />
+                    </div>
+                ) : (
+                    <div key="hub" className="flex-1 flex flex-col metro-enter" style={enterStyle}>
+                        <HubHeader
+                            view={hub.view}
+                            onView={v => (v === 'settings' ? hub.showSettings() : hub.showLibrary())}
+                            total={view.total}
+                            search={app.gameSearchQuery}
+                            onSearch={app.setGameSearchQuery}
+                            onAddGame={h.handleAddGame}
+                        />
+                        <main
+                            key={hub.view}
+                            className={`flex-1 pb-28 md:pb-0 ${tabSwitched ? 'metro-enter' : ''}`}
+                            style={enterStyle}
+                        >
+                            {hub.view === 'library' ? (
+                                <LibraryHub
+                                    total={view.total}
+                                    count={view.count}
+                                    groupedGames={view.groupedGames}
+                                    searchQuery={app.gameSearchQuery}
+                                    recent={recent}
+                                    handlers={{
+                                        onOpen: (g, tab) => route.openGame(g.id, tab),
+                                        onPlay: g => h.handlePlay(g),
+                                        onAddGame: h.handleAddGame,
+                                    }}
+                                />
+                            ) : (
+                                <SettingsPage settings={settings} section={hub.section} onSection={hub.showSettings} />
+                            )}
+                        </main>
+                        {hub.view === 'library' && <AppBar onAddGame={h.handleAddGame} />}
+                    </div>
+                )}
             </div>
+
+            <DropOverlay visible={dragging} />
 
             <EmulatorView
                 session={session}
-                colors={settings.currentColors}
-                gradient={settings.gradientStyle}
                 onDuplicateError={app.showDuplicateError}
                 loadingTitle={loadingGame?.title ?? session.currentTitle ?? undefined}
                 loadingSystemName={session.currentCore ? getSystemNameByCore(session.currentCore) : undefined}
@@ -122,15 +186,15 @@ export default function Home() {
             />
 
             {app.duplicateMessage && <Alert message={app.duplicateMessage} isVisible={app.showDuplicateMessage} />}
-            <EmulatorNotification colors={settings.currentColors} autoSaveIcon={settings.autoSaveIcon} autoLoadIcon={settings.autoLoadIcon} />
+            <EmulatorNotification autoSaveIcon={settings.autoSaveIcon} autoLoadIcon={settings.autoLoadIcon} />
+
 
             {app.systemPickerOpen && (
                 <SystemPickerModal
                     isClosing={app.systemPickerClosing}
-                    colors={settings.currentColors}
-                    gradient={settings.gradientStyle}
                     pendingGame={app.pendingGame}
                     pendingFiles={app.pendingFiles}
+                    isEditing={!!app.editingGame}
                     searchQuery={app.systemSearchQuery}
                     onSearchChange={app.setSystemSearchQuery}
                     onClose={app.closeSystemPicker}
@@ -139,31 +203,6 @@ export default function Home() {
                     onSelectSystem={h.handleSelectSystem}
                 />
             )}
-
-            {app.saveStateOpen && app.saveStateGame && (
-                <SaveStateManager
-                    isClosing={app.saveStateClosing}
-                    colors={settings.currentColors}
-                    gradient={settings.gradientStyle}
-                    gameTitle={app.saveStateGame.title}
-                    gameName={app.saveStateGame.name}
-                    onClose={app.closeSaveStateManager}
-                    onDuplicateError={app.showDuplicateError}
-                    statesEnabled={settings.saveStatesEnabled}
-                />
-            )}
-
-            {app.achievementsOpen && app.achievementsGame && (
-                <GameAchievementsModal
-                    key={app.achievementsGame.id}
-                    isClosing={app.achievementsClosing}
-                    colors={settings.currentColors}
-                    gradient={settings.gradientStyle}
-                    game={app.achievementsGame}
-                    hardcore={settings.raHardcore}
-                    onClose={app.closeAchievements}
-                />
-            )}
-        </div>
+        </>
     );
 }

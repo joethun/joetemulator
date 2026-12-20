@@ -1,87 +1,94 @@
 'use client';
 
-import { CircleCheck } from 'lucide-react';
+import { Check } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { ThemeColors } from '@/types';
-import { SHADOW_CARD } from '@/lib/constants';
+import { tilt } from '@/lib/tilt';
 
 /** Two-column grid wrapping a set of {@link OptionButton}s (system picker, shaders, core options). */
-export const OPTION_GRID_CLASS = 'grid grid-cols-2 gap-2.5';
+export const OPTION_GRID_CLASS = 'grid grid-cols-2 gap-1';
+
+/** Per-item entrance delay for a staggered list, capped so long lists don't drag. */
+export const stagger = (idx: number, step = 0.03) => `${Math.min(idx, 14) * step}s`;
 
 interface SectionHeaderProps {
     title: string;
-    colors: ThemeColors;
+    /** Trailing detail in the subtle colour (a count, say). */
+    detail?: string;
 }
 
-export function SectionHeader({ title, colors }: SectionHeaderProps) {
+/** Group header in the Start screen's style: light, large, no rules. */
+export function SectionHeader({ title, detail }: SectionHeaderProps) {
     return (
-        <div className="flex items-center mb-3">
-            <h4
-                className="text-xs font-bold uppercase tracking-wider pr-3 truncate"
-                style={{ color: colors.highlight }}
-            >
-                {title}
-            </h4>
-            <div className="flex-1 h-px shrink-0" style={{ backgroundColor: `${colors.highlight}30` }} />
-        </div>
+        <h4 className="flex items-baseline gap-3 mb-3 min-w-0">
+            <span className="text-xl font-light leading-tight min-w-0 break-words">{title}</span>
+            {detail && <span className="text-sm text-subtle shrink-0">{detail}</span>}
+        </h4>
     );
 }
 
 interface OptionButtonProps {
     label: string;
     active: boolean;
-    colors: ThemeColors;
     idx?: number;
     onClick: () => void;
+}
+
+/** A selectable cell: the chosen one fills with the accent and gets a check. */
+export function OptionButton({ label, active, idx, onClick }: OptionButtonProps) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            aria-pressed={active}
+            {...tilt}
+            className={`min-h-12 px-4 py-2 text-left flex items-center justify-between gap-2 transition-colors duration-150 ${active ? 'bg-accent text-on-accent' : 'bg-surface hover:bg-hover'} ${idx !== undefined ? 'metro-enter' : ''}`}
+            style={idx !== undefined ? { animationDelay: stagger(idx) } : undefined}
+        >
+            <span className="text-[15px] leading-snug min-w-0 break-words flex-1">{label}</span>
+            {active && <Check className="w-4 h-4 shrink-0" strokeWidth={2.5} />}
+        </button>
+    );
 }
 
 interface NavCardProps {
     title: string;
     subtitle: string;
-    colors: ThemeColors;
     idx: number;
-    trailingIcon: LucideIcon;
-    /** Optional leading icon tile (e.g. the settings hub rows). */
+    /** Optional glyph shown on a small accent tile. */
     leadingIcon?: LucideIcon;
+    /** Glyph at the trailing edge (a chevron, an external link). */
+    trailingIcon?: LucideIcon;
     /** Render as a button. Mutually exclusive with `href`. */
     onClick?: () => void;
     /** Render as an external link. `null` renders a disabled link. */
     href?: string | null;
+    /** A destructive action: the title turns red. */
+    danger?: boolean;
 }
 
-/** A large list card with a title/subtitle and a trailing chevron/external-link icon.
- *  Renders a `<button>` when `onClick` is given, otherwise an external-link `<a>`. */
-export function NavCard({ title, subtitle, colors, idx, trailingIcon: Trailing, leadingIcon: Leading, onClick, href }: NavCardProps) {
-    const className = 'p-4 sm:p-6 rounded-xl border-[0.125rem] flex items-center text-left transition-all active:scale-[0.98]';
-    const baseStyle = {
-        backgroundColor: colors.darkBg,
-        borderColor: colors.midDark,
-        boxShadow: SHADOW_CARD,
-        animation: `fadeIn 0.4s ease-out ${idx * 0.04}s both`,
-    };
+/** A Windows Phone list item: big title, subtle line under it, optional small tile. */
+export function NavCard({ title, subtitle, idx, leadingIcon: Leading, trailingIcon: Trailing, onClick, href, danger }: NavCardProps) {
+    const className = 'group w-full flex items-center gap-4 py-3 pr-2 text-left metro-enter';
+    const style = { animationDelay: stagger(idx, 0.05) };
 
     const content = (
         <>
-            {Leading ? (
-                <div className="flex items-center gap-3 sm:gap-5 overflow-hidden flex-1">
-                    <div
-                        className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center shrink-0"
-                        style={{ backgroundColor: colors.midDark, color: colors.highlight }}
-                    >
-                        <Leading className="w-5 h-5 sm:w-6 sm:h-6" />
-                    </div>
-                    <NavCardText title={title} subtitle={subtitle} colors={colors} />
-                </div>
-            ) : (
-                <NavCardText title={title} subtitle={subtitle} colors={colors} />
+            {Leading && (
+                <span className="w-14 h-14 shrink-0 bg-accent text-on-accent flex items-center justify-center">
+                    <Leading className="w-6 h-6" strokeWidth={1.75} />
+                </span>
             )}
-            <Trailing className="w-5 h-5 shrink-0 opacity-60 ml-3" style={{ color: colors.highlight }} />
+            <span className="flex-1 min-w-0">
+                <span className={`block text-2xl font-light leading-tight lowercase transition-colors ${danger ? 'text-danger' : 'group-hover:text-accent'}`}>{title}</span>
+                <span className="block text-sm text-subtle mt-0.5 break-words">{subtitle}</span>
+            </span>
+            {Trailing && <Trailing className="w-5 h-5 shrink-0 text-subtle" strokeWidth={1.75} />}
         </>
     );
 
     if (onClick) {
         return (
-            <button type="button" onClick={onClick} className={`${className} cursor-pointer`} style={baseStyle}>
+            <button type="button" onClick={onClick} {...tilt} className={`${className}`} style={style}>
                 {content}
             </button>
         );
@@ -95,40 +102,12 @@ export function NavCard({ title, subtitle, colors, idx, trailingIcon: Trailing, 
             rel="noopener noreferrer"
             aria-disabled={!enabled}
             onClick={enabled ? undefined : (e) => e.preventDefault()}
+            {...(enabled ? tilt : {})}
             className={className}
-            style={{ ...baseStyle, opacity: enabled ? 1 : 0.5, cursor: enabled ? 'pointer' : 'not-allowed' }}
+            style={{ ...style, opacity: enabled ? 1 : 0.45, cursor: enabled ? undefined : 'not-allowed' }}
         >
             {content}
         </a>
-    );
-}
-
-function NavCardText({ title, subtitle, colors }: { title: string; subtitle: string; colors: ThemeColors }) {
-    return (
-        <div className="flex-1 min-w-0">
-            <h3 className="text-base sm:text-lg font-bold leading-tight mb-1" style={{ color: colors.softLight }}>{title}</h3>
-            <p className="text-xs sm:text-sm leading-relaxed opacity-80 break-words" style={{ color: colors.highlight }}>{subtitle}</p>
-        </div>
-    );
-}
-
-/** Selectable button used in both ShaderPanel grid and CoreOptionsPanel detail view. */
-export function OptionButton({ label, active, colors, idx, onClick }: OptionButtonProps) {
-    return (
-        <button
-            type="button"
-            onClick={onClick}
-            className="h-12 px-4 rounded-xl text-left border-[0.125rem] flex items-center justify-between transition-all active:scale-95 cursor-pointer focus:outline-none"
-            style={{
-                backgroundColor: active ? colors.highlight : colors.midDark,
-                borderColor: active ? colors.highlight : colors.midDark,
-                color: active ? colors.darkBg : colors.softLight,
-                animation: idx !== undefined ? `fadeIn 0.4s ease-out ${idx * 0.03}s both` : undefined,
-            }}
-        >
-            <span className="text-sm font-medium truncate pr-2 flex-1">{label}</span>
-            {active && <CircleCheck className="w-5 h-5 shrink-0" style={{ color: colors.darkBg }} />}
-        </button>
     );
 }
 
@@ -136,22 +115,34 @@ interface EmptyStateProps {
     icon: LucideIcon;
     title: string;
     text: string;
-    colors: ThemeColors;
     className?: string;
 }
 
-/** Centered icon tile + title + text, for panels with nothing to list. */
-export function EmptyState({ icon: Icon, title, text, colors, className = '' }: EmptyStateProps) {
+/** Nothing to list: a quiet glyph, a light headline and a line of help. */
+export function EmptyState({ icon: Icon, title, text, className = '' }: EmptyStateProps) {
     return (
-        <div className={`flex flex-col items-center justify-center text-center animate-fade-in ${className}`}>
-            <div
-                className="w-20 h-20 rounded-xl mb-6 flex items-center justify-center"
-                style={{ backgroundColor: colors.midDark, color: colors.highlight, boxShadow: SHADOW_CARD }}
-            >
-                <Icon className="w-10 h-10" />
-            </div>
-            <h3 className="text-xl font-bold mb-2" style={{ color: colors.softLight }}>{title}</h3>
-            <p className="opacity-70" style={{ color: colors.highlight }}>{text}</p>
+        <div className={`flex flex-col items-start justify-center metro-enter ${className}`}>
+            <Icon className="w-10 h-10 mb-4 text-subtle" strokeWidth={1.25} />
+            <h3 className="text-3xl font-light lowercase mb-2">{title}</h3>
+            <p className="text-subtle max-w-sm">{text}</p>
+        </div>
+    );
+}
+
+/** Metro's indeterminate progress: five dots flying across. */
+export function FlyingDots({ className = '' }: { className?: string }) {
+    return (
+        <div className={`metro-dots ${className}`} role="progressbar" aria-label="Loading">
+            <i /><i /><i /><i /><i />
+        </div>
+    );
+}
+
+/** A thin, flat determinate bar. */
+export function ProgressBar({ value, className = '' }: { value: number; className?: string }) {
+    return (
+        <div className={`h-1 bg-fg/15 ${className}`}>
+            <div className="h-full bg-accent transition-[width] duration-200" style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
         </div>
     );
 }
