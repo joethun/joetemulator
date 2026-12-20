@@ -61,8 +61,8 @@ export const EmulatorMenu = memo(function EmulatorMenu({
     const onReset = tab ? resetActions[tab] : undefined;
 
     return (
-        // The list of sections is a narrow panel; a section opens it out wide,
-        // so its page can be laid out in columns rather than one long list.
+        // The list of sections is a narrow panel; a section opens it out a
+        // little, enough for the controller diagram at full size.
         <Modal isClosing={isClosing} onClose={onClose} z={60} ariaLabel="Game settings" wide={!!tab}>
             <ModalHeader
                 eyebrow={session.currentTitle ?? undefined}

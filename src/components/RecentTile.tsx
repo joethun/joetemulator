@@ -36,7 +36,7 @@ export const RecentTile = memo(({ game, at, idx, onPlay, onOpen, className = '' 
     const coverSrc = useCoverSrc(game.coverArt);
     const [coverFailed, setCoverFailed] = useState<string>();
     const shot = useLatestSaveShot(gameSaveName(game));
-    const press = useTilePress(() => onPlay(game), () => onOpen(game, 'details'));
+    const press = useTilePress(() => onPlay(game), () => onOpen(game, 'saves'));
 
     const faces: ReactNode[] = [];
     if (coverSrc && coverFailed !== coverSrc) {

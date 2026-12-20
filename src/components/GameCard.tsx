@@ -49,7 +49,7 @@ export const GameCard = memo(({ game, onOpen, onPlay, priority = false }: GameCa
     const coverPending = game.coverLoading || coverSrc === undefined;
     const imgError = !!coverSrc && erroredSrc === coverSrc;
     const hasArt = !coverPending && !!coverSrc && !imgError;
-    const press = useTilePress(() => onPlay(game), () => onOpen(game, 'details'));
+    const press = useTilePress(() => onPlay(game), () => onOpen(game, 'saves'));
 
     return (
         <div

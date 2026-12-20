@@ -20,7 +20,10 @@ interface ModalProps {
      * message dialog: a full-width strip across the middle, for short forms.
      */
     variant?: 'flyout' | 'band';
-    /** A wider flyout, for pages laid out in columns. The width animates when this changes. */
+    /**
+     * A wider flyout, just wide enough for the widest settings page (the
+     * controller diagram) to sit at full size. The width animates when this changes.
+     */
     wide?: boolean;
 }
 
@@ -59,7 +62,7 @@ export function Modal({
             {variant === 'flyout' ? (
                 <div
                     {...dialogProps}
-                    className={`relative ml-auto h-full w-full ${wide ? 'sm:w-[min(62rem,100vw)]' : 'sm:w-[34rem]'} transition-[width] duration-300 ease-metro flex flex-col bg-page text-fg border-l border-line focus:outline-none`}
+                    className={`relative ml-auto h-full w-full ${wide ? 'sm:w-[min(44rem,100vw)]' : 'sm:w-[34rem]'} transition-[width] duration-300 ease-metro flex flex-col bg-page text-fg border-l border-line focus:outline-none`}
                 >
                     {children}
                 </div>

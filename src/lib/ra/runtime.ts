@@ -69,6 +69,13 @@ export class Runtime {
     private gameBaseName: string | null = null;
     private frameHook: (() => void) | null = null;
     private boot: BootFiles | null = null;
+    /**
+     * Each option's value as the core came up, before the user's saved choices
+     * were replayed: what a fresh start gives you, so what "default" means here.
+     * Many cores don't mark their default in the option list, which otherwise
+     * leaves only the first choice to guess from (FCEUmm's volume would read 0).
+     */
+    private coreDefaults: Record<string, string> = {};
 
     get controller(): GameController | null { return this.gc; }
     get libretroName(): string | null { return this.resolved?.libretroName ?? null; }
@@ -143,7 +150,9 @@ export class Runtime {
         canvas.focus();
         this.input.attach();
 
-        // Replay persisted core option overrides now that the core is live.
+        // Replay persisted core option overrides now that the core is live,
+        // having first noted what the core came up with.
+        this.noteCoreDefaults({});
         for (const [key, value] of Object.entries(getCoreOptionOverrides(libretroName))) {
             gc.setVariable(key, value);
         }
@@ -184,7 +193,21 @@ export class Runtime {
 
     /** Parse the core's live option dump. Callers must guard on this.gc/this.resolved. */
     private parsedCoreOptions(): CoreOption[] {
-        return parseCoreOptions(this.gc!.getCoreOptionsRaw(), this.resolved!.libretroName);
+        return parseCoreOptions(this.gc!.getCoreOptionsRaw(), this.resolved!.libretroName).map(opt => {
+            const d = this.coreDefaults[opt.key];
+            return d !== undefined && opt.choices.includes(d) ? { ...opt, defaultValue: d } : opt;
+        });
+    }
+
+    /**
+     * Record the current value of every option not yet recorded and not set by
+     * the user (in `overrides`). Options a core only lists later are caught
+     * the first time they're read.
+     */
+    private noteCoreDefaults(overrides: Record<string, string>): void {
+        for (const opt of parseCoreOptions(this.gc!.getCoreOptionsRaw(), this.resolved!.libretroName)) {
+            if (!(opt.key in this.coreDefaults) && !(opt.key in overrides)) this.coreDefaults[opt.key] = opt.current;
+        }
     }
 
     getCoreOptions(): CoreOption[] {
@@ -192,6 +215,7 @@ export class Runtime {
         // Surface the overriding value (set live via setVariable, but the core
         // still reports its own internal current value in get_core_options).
         const overrides = getCoreOptionOverrides(this.resolved.libretroName);
+        this.noteCoreDefaults(overrides);
         return this.parsedCoreOptions()
             .map(opt => overrides[opt.key] ? { ...opt, current: overrides[opt.key] } : opt);
     }
@@ -254,6 +278,7 @@ export class Runtime {
         this.gameBaseName = null;
         this.frameHook = null;
         this.boot = null;
+        this.coreDefaults = {};
         disposeCoreScripts();
     }
 }
