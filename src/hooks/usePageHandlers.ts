@@ -13,6 +13,7 @@ import { saveCustomCover } from '@/lib/cover-storage';
 import { gameFileNames, gameSaveName, pendingFileNames } from '@/lib/utils';
 import { forgetPlayed, markPlayed } from '@/lib/recent';
 import type { SlotRef } from '@/lib/savestates';
+import { confirmAction } from '@/components/ConfirmDialog';
 
 interface Deps {
     lib: ReturnType<typeof useGameLibrary>;
@@ -84,7 +85,14 @@ export function usePageHandlers({ lib, app, files, settings, session }: Deps) {
 
     /** Resolves true when the game was deleted (the user can cancel). */
     const handleDeleteGame = async (game: Game): Promise<boolean> => {
-        if (!confirm(`Delete "${game.title}"?`)) return false;
+        const ok = await confirmAction({
+            eyebrow: game.title,
+            title: 'delete this game?',
+            message: 'The game and its saves will be removed from this browser.',
+            confirmLabel: 'delete',
+            danger: true,
+        });
+        if (!ok) return false;
         await lib.deleteGame(game);
         forgetPlayed(game.id);
         return true;

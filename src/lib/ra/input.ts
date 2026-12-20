@@ -1,4 +1,5 @@
 import type { GameController } from '@/lib/ra/game';
+import { readPads, type PadView } from '@/lib/gamepad/layout';
 
 const RetroPad = {
     B: 0, Y: 1, SELECT: 2, START: 3,
@@ -21,6 +22,14 @@ const ANALOG_MAX = 0x7fff;
 const ANALOG_DEADZONE = 0.12;
 /** Threshold for treating an axis source as "pressed" when driving a digital retropad id. */
 const AXIS_DIGITAL_THRESHOLD = 0.5;
+/**
+ * Holding Select and Start together this long also opens the pause menu.
+ * Browsers often don't report a pad's Home button (Xbox pads on Windows, for
+ * one), and without this a controller couldn't leave the game. A hold rather
+ * than a tap, so soft-reset combos that include both still reach the game.
+ */
+const MENU_COMBO = [8, 9];
+const MENU_COMBO_HOLD_MS = 500;
 
 /**
  * Value a fully-held digital source (a key) sends for a retropad id. Analog ids
@@ -174,19 +183,19 @@ export interface InputHandlers {
     onMenu?: () => void;
 }
 
-export const isPressed = (pad: Gamepad, idx: number): boolean => {
+export const isPressed = (pad: PadView, idx: number): boolean => {
     const b = pad.buttons[idx];
     return !!b && (b.pressed || b.value > 0.5);
 };
 
-const anyPressed = (pads: (Gamepad | null)[], idx: number): boolean => {
+const anyPressed = (pads: (PadView | null)[], idx: number): boolean => {
     if (idx < 0) return false;
     for (const pad of pads) if (pad && isPressed(pad, idx)) return true;
     return false;
 };
 
 /** Signed deflection of a source in [0, 1] (axis past deadzone, or button as 0/1). */
-const sourceDeflection = (pad: Gamepad, s: GamepadSource): number => {
+const sourceDeflection = (pad: PadView, s: GamepadSource): number => {
     if (s.kind === 'button') return isPressed(pad, s.index) ? 1 : 0;
     const raw = (pad.axes[s.axis] ?? 0) * s.sign;
     if (!Number.isFinite(raw) || raw < ANALOG_DEADZONE) return 0;
@@ -207,6 +216,14 @@ export class InputController {
     /** While the game is paused, keys and pads stop reaching it (so menus can use them). */
     private suspended = false;
     private hkPrev = { fast: false, save: false, load: false, menu: false };
+    /**
+     * Per pad index, the inputs that were held when the game got the pad
+     * (back from the menu, or at boot): ignored until let go, so the A that
+     * pressed "resume" or the B that closed the menu doesn't also reach the game.
+     */
+    private latched = new Map<number, Map<string, GamepadSource>>();
+    private comboSince: number | null = null;
+    private comboFired = false;
 
     constructor(
         private readonly gc: GameController,
@@ -224,6 +241,8 @@ export class InputController {
             const menuHeld = this.hkPrev.menu;
             this.releaseAll();
             this.hkPrev.menu = menuHeld;
+        } else {
+            this.latchHeld();
         }
         this.suspended = on;
     }
@@ -231,10 +250,51 @@ export class InputController {
     attach(): void {
         if (this.attached) return;
         this.attached = true;
+        // The press that launched the game may still be held.
+        this.latchHeld();
         document.addEventListener('keydown', this.onKeyDown);
         document.addEventListener('keyup',   this.onKeyUp);
         window.addEventListener('blur', this.releaseAll);
         this.rafId = requestAnimationFrame(this.gamepadTick);
+    }
+
+    private latchHeld(): void {
+        this.latched.clear();
+        for (const pad of readPads()) {
+            if (!pad) continue;
+            const held = new Map<string, GamepadSource>();
+            for (let i = 0; i < pad.buttons.length; i++) {
+                if (isPressed(pad, i)) held.set(`b${i}`, { kind: 'button', index: i });
+            }
+            for (let i = 0; i < pad.axes.length; i++) {
+                const v = pad.axes[i];
+                if (Math.abs(v) >= AXIS_DIGITAL_THRESHOLD) {
+                    const src: GamepadSource = { kind: 'axis', axis: i, sign: v > 0 ? 1 : -1 };
+                    held.set(sourceKey(src), src);
+                }
+            }
+            if (held.size) this.latched.set(pad.index, held);
+        }
+    }
+
+    /** Forget latched inputs that have been let go. */
+    private unlatchReleased(pads: (PadView | null)[]): void {
+        for (const [index, held] of this.latched) {
+            const pad = pads[index];
+            if (!pad) { this.latched.delete(index); continue; }
+            for (const [key, src] of held) {
+                const active = src.kind === 'button'
+                    ? isPressed(pad, src.index)
+                    : (pad.axes[src.axis] ?? 0) * src.sign >= AXIS_DIGITAL_THRESHOLD / 2;
+                if (!active) held.delete(key);
+            }
+            if (!held.size) this.latched.delete(index);
+        }
+    }
+
+    /** Pressed, and not still held over from before the game had the pad. */
+    private livePressed(pad: PadView, idx: number): boolean {
+        return isPressed(pad, idx) && !this.latched.get(pad.index)?.has(`b${idx}`);
     }
 
     detach(): void {
@@ -316,7 +376,8 @@ export class InputController {
     };
 
     private gamepadTick = (): void => {
-        const pads = navigator.getGamepads();
+        // In the standard layout, which the bindings are written in.
+        const pads = readPads();
         const b = this.bindings;
         const assignment = b.gamepadAssignment;
         const gpBindings = b.gamepadBindings;
@@ -326,6 +387,7 @@ export class InputController {
         const analogDesired = this.gpAnalogDesired;
         desired.fill(0);
         analogDesired.fill(0);
+        if (this.latched.size) this.unlatchReleased(pads);
 
         // Suspended: everything stays released (only the hotkeys below are read).
         for (let player = 0; !this.suspended && player < NUM_PLAYERS; player++) {
@@ -334,6 +396,10 @@ export class InputController {
             const binding = gpBindings?.[player] ?? DEFAULT_GAMEPAD_BINDING;
             const base = player * NUM_BUTTONS;
             const aBase = player * NUM_ANALOG;
+            const held = this.latched.get(pad.index);
+            const deflection = held
+                ? (s: GamepadSource) => (held.has(sourceKey(s)) ? 0 : sourceDeflection(pad, s))
+                : (s: GamepadSource) => sourceDeflection(pad, s);
 
             for (const retroStr in binding) {
                 const retro = +retroStr;
@@ -342,7 +408,7 @@ export class InputController {
 
                 if (retro < ANALOG_BASE) {
                     for (let i = 0; i < sources.length; i++) {
-                        if (sourceDeflection(pad, sources[i]) >= AXIS_DIGITAL_THRESHOLD) {
+                        if (deflection(sources[i]) >= AXIS_DIGITAL_THRESHOLD) {
                             desired[base + retro] = 1;
                             break;
                         }
@@ -350,7 +416,7 @@ export class InputController {
                 } else {
                     let max = 0;
                     for (let i = 0; i < sources.length; i++) {
-                        const d = sourceDeflection(pad, sources[i]);
+                        const d = deflection(sources[i]);
                         if (d > max) max = d;
                     }
                     if (max > 0) analogDesired[aBase + (retro - ANALOG_BASE)] = Math.round(max * ANALOG_MAX);
@@ -372,6 +438,18 @@ export class InputController {
         if (load   && !hk.load)          this.handlers.onLoadState?.();
         if (menu   && !hk.menu)          this.handlers.onMenu?.();
         hk.fast = fast; hk.save = save; hk.load = load; hk.menu = menu;
+
+        // Select + Start, held, toggles the menu too.
+        const combo = pads.some(pad => !!pad && MENU_COMBO.every(i => this.livePressed(pad, i)));
+        if (!combo) {
+            this.comboSince = null;
+            this.comboFired = false;
+        } else if (this.comboSince === null) {
+            this.comboSince = performance.now();
+        } else if (!this.comboFired && performance.now() - this.comboSince >= MENU_COMBO_HOLD_MS) {
+            this.comboFired = true;
+            this.handlers.onMenu?.();
+        }
 
         this.rafId = requestAnimationFrame(this.gamepadTick);
     };

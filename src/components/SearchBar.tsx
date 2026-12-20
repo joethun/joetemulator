@@ -17,12 +17,14 @@ export const SearchBar = memo(({ value, onChange, id, placeholder = 'Search' }: 
         value={value}
         onChange={onChange}
         onClear={() => onChange('')}
+        // Esc (a controller's B) clears the search first; only an empty box lets it close the panel.
         onKeyDown={e => {
-            if (e.key === 'Escape' && value) { e.preventDefault(); onChange(''); }
+            if (e.key === 'Escape' && value) { e.preventDefault(); e.stopPropagation(); onChange(''); }
         }}
         leftIcon={<Search className="w-4 h-4" />}
         placeholder={placeholder}
         ariaLabel={placeholder}
+        padSearch
     />
 ));
 

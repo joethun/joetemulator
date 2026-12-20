@@ -25,15 +25,23 @@ interface ModalProps {
      * controller diagram) to sit at full size. The width animates when this changes.
      */
     wide?: boolean;
+    /** What Esc (and a controller's B) does, when it isn't closing: stepping back a page, say. */
+    onEscape?: () => void;
+    /** What B is called in the controller's button hints. */
+    backLabel?: string;
 }
 
 export function Modal({
     isClosing, onClose, children,
-    ariaLabel, labelledBy, z = 50, variant = 'flyout', wide = false,
+    ariaLabel, labelledBy, z = 50, variant = 'flyout', wide = false, onEscape, backLabel = 'close',
 }: ModalProps) {
     const dialogRef = useRef<HTMLDivElement>(null);
 
-    useEffect(() => { dialogRef.current?.focus(); }, []);
+    // Focus moves into the panel: onto a control marked data-autofocus, else the panel itself.
+    useEffect(() => {
+        const dialog = dialogRef.current;
+        (dialog?.querySelector<HTMLElement>('[data-autofocus]') ?? dialog)?.focus();
+    }, []);
 
     const panelAnim = variant === 'flyout'
         ? (isClosing ? 'flyout-out 0.2s ease-in forwards' : 'flyout-in 0.45s var(--ease-metro) both')
@@ -46,8 +54,11 @@ export function Modal({
         'aria-modal': true,
         'aria-label': ariaLabel,
         'aria-labelledby': labelledBy,
+        // On its way out the panel no longer takes the controller.
+        'data-closing': isClosing || undefined,
+        'data-pad-back': backLabel,
         onKeyDown: (e: React.KeyboardEvent) => {
-            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); }
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); (onEscape ?? onClose)(); }
         },
         style: { animation: panelAnim },
     };
@@ -99,8 +110,10 @@ export function ModalHeader({ title, eyebrow, subtitle, onBack, id }: ModalHeade
                     type="button"
                     onClick={onBack}
                     aria-label="Back"
+                    // B goes back too, so a controller starts on the page's content.
+                    data-pad-nodefault
                     {...tilt}
-                    className="mt-1 w-10 h-10 shrink-0 rounded-full border-2 border-fg flex items-center justify-center hover:bg-fg/10 active:bg-fg active:text-page"
+                    className="pad-hover mt-1 w-10 h-10 shrink-0 rounded-full border-2 border-fg flex items-center justify-center hover:bg-fg/10 pad-focus:bg-fg/10 active:bg-fg active:text-page"
                 >
                     <ArrowLeft className="w-5 h-5" strokeWidth={1.75} />
                 </button>

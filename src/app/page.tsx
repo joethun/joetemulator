@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { useGameLibrary } from '@/hooks/useGameLibrary';
 import { getSystemNameByCore } from '@/lib/constants';
 import { gameSaveName } from '@/lib/utils';
@@ -77,6 +77,20 @@ export default function Home() {
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [shown.screen]);
 
+    // Esc (and a controller's B, which sends it) steps back toward the library:
+    // from a game's page, or from settings. Panels and menus answer it first;
+    // while a game runs it's the emulator's.
+    const stepBack = useEffectEvent((e: KeyboardEvent) => {
+        if (e.key !== 'Escape' || e.defaultPrevented || session.phase !== 'idle') return;
+        if (openGame) { e.preventDefault(); route.closeGame(); }
+        else if (hub.view === 'settings') { e.preventDefault(); hub.showLibrary(); }
+    });
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => stepBack(e);
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, []);
+
     if (!settings.isHydrated)
         return <div className="min-h-screen bg-page" />;
 
@@ -118,7 +132,7 @@ export default function Home() {
                 onDrop={onDrop}
             >
                 {openGame ? (
-                    <div key={`game-${openGame.id}`} className="flex-1 min-h-0 flex flex-col metro-enter" style={enterStyle}>
+                    <div key={`game-${openGame.id}`} data-pad-back="back" className="flex-1 min-h-0 flex flex-col metro-enter" style={enterStyle}>
                         <GamePage
                             game={openGame}
                             tab={route.tab}
@@ -137,7 +151,7 @@ export default function Home() {
                         />
                     </div>
                 ) : (
-                    <div key="hub" className="flex-1 flex flex-col metro-enter" style={enterStyle}>
+                    <div key="hub" data-pad-back={hub.view === 'settings' ? 'library' : undefined} className="flex-1 flex flex-col metro-enter" style={enterStyle}>
                         <HubHeader
                             view={hub.view}
                             onView={v => (v === 'settings' ? hub.showSettings() : hub.showLibrary())}
@@ -148,6 +162,8 @@ export default function Home() {
                         />
                         <main
                             key={hub.view}
+                            // A controller starts in the content, not on the header's links.
+                            data-pad-default
                             className={`flex-1 pb-28 md:pb-0 ${tabSwitched ? 'metro-enter' : ''}`}
                             style={enterStyle}
                         >

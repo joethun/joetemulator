@@ -96,8 +96,11 @@ export const RecentTile = memo(({ game, at, idx, onPlay, onOpen, className = '' 
             aria-label={`Resume ${game.title}`}
             aria-keyshortcuts="Shift+F10"
             data-selected={press.selected || undefined}
+            data-pad-id={`recent-${game.id}`}
+            data-pad-a="resume"
+            data-pad-x="details"
             {...tilt}
-            className={`tile-press min-w-0 flex flex-col gap-2.5 select-none [-webkit-touch-callout:none] metro-enter ${className}`}
+            className={`pad-hover tile-press min-w-0 flex flex-col gap-2.5 select-none [-webkit-touch-callout:none] metro-enter ${className}`}
             style={{ animationDelay: `${idx * 0.05}s` }}
         >
             <LiveFaces faces={faces} delayMs={LIVE_FIRST_FLIP_MS + idx * LIVE_TILE_OFFSET_MS} />

@@ -14,6 +14,8 @@ import { BindingChip } from '@/components/emulator/BindingRow';
 import {
     BindingCard, ControllerLayout, compactKey, padButtonName, padName, type PadButton,
 } from '@/components/emulator/ControllerLayout';
+import { useSuspendPadNav } from '@/lib/gamepad/state';
+import { readPads, type PadView } from '@/lib/gamepad/layout';
 
 interface ControlsPanelProps {
     bindings: InputBindings;
@@ -138,6 +140,11 @@ export const ControlsPanel = memo(({
         | null
     >(null);
 
+    // Listening for a controller button: the next press is the binding, so it
+    // mustn't also move around the panel.
+    const capturingPad = listening?.kind === 'gamepad' || listening?.kind === 'hotkey-gamepad' || listening?.kind === 'assign';
+    useSuspendPadNav(capturingPad);
+
     const selectPlayer = (p: number) => {
         setSelectedPlayer(p);
         setListening(null);
@@ -199,7 +206,7 @@ export const ControlsPanel = memo(({
         let baseline: ({ buttons: boolean[]; axes: number[] } | null)[] | null = null;
         let chord: { pad: number; sources: Map<string, GamepadSource> } | null = null;
 
-        const sourceActive = (pad: Gamepad, s: GamepadSource): boolean =>
+        const sourceActive = (pad: PadView, s: GamepadSource): boolean =>
             s.kind === 'button'
                 ? isPressed(pad, s.index)
                 : (pad.axes[s.axis] ?? 0) * s.sign >= CAPTURE_AXIS_TRIGGER;
@@ -210,7 +217,8 @@ export const ControlsPanel = memo(({
         };
 
         const tick = () => {
-            const pads = navigator.getGamepads?.() ?? [];
+            // Captured in the standard layout the game reads pads in (and names them by).
+            const pads = readPads();
             if (!baseline) {
                 baseline = pads.map(pad => pad ? {
                     buttons: pad.buttons.map(b => b.pressed || b.value > 0.5),
@@ -356,7 +364,7 @@ export const ControlsPanel = memo(({
 
             <p className={`text-sm min-h-5 ${listeningLabel ? 'text-fg' : 'text-subtle'}`} aria-live="polite">
                 {listeningLabel ?? (mode === 'hotkeys'
-                    ? 'Shortcuts that work in any game. Click one to change it; right-click to clear it.'
+                    ? 'Shortcuts that work in any game. Click one to change it; right-click to clear it. Holding Select and Start together also opens the pause menu.'
                     : 'Click a button, then press what you want for it. Right-click to clear it.')}
             </p>
 
@@ -371,6 +379,7 @@ export const ControlsPanel = memo(({
                             active={assignListening}
                             onClick={() => setListening({ kind: 'assign', player: selectedPlayer })}
                             onContextMenu={e => { e.preventDefault(); handleClearAssignment(selectedPlayer); }}
+                            secondaryLabel="automatic"
                         />
                     </div>
                     {portForPlayer && portForPlayer.devices.length > 1 && core === 'psx' && (
@@ -381,6 +390,7 @@ export const ControlsPanel = memo(({
                                 active={false}
                                 onClick={() => cycleDevice(1)}
                                 onContextMenu={e => { e.preventDefault(); cycleDevice(-1); }}
+                                secondaryLabel="previous"
                             />
                         </div>
                     )}

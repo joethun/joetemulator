@@ -99,7 +99,7 @@ export function ChipButton({ onClick, active = false, className = '', children, 
             onClick={onClick}
             {...aria}
             {...tilt}
-            className={`h-9 px-4 border-2 text-sm font-semibold flex items-center justify-center transition-colors duration-150 ${active ? 'bg-accent border-accent text-on-accent' : 'border-line hover:border-fg'} ${className}`}
+            className={`h-9 px-4 border-2 text-sm font-semibold flex items-center justify-center transition-colors duration-150 ${active ? 'bg-accent border-accent text-on-accent' : 'pad-hover border-line hover:border-fg pad-focus:border-fg'} ${className}`}
         >
             {children}
         </button>

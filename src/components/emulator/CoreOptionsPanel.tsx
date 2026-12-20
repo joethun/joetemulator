@@ -162,7 +162,7 @@ function OptionRow({ option, idx, onSet }: { option: CoreOption; idx: number; on
                     value={current}
                     onChange={e => onSet(key, e.target.value)}
                     aria-labelledby={labelId}
-                    className="appearance-none w-full h-9 pl-3 pr-9 bg-page text-fg border-2 border-line hover:border-fg focus:border-accent focus:outline-none text-sm font-semibold truncate transition-colors duration-150"
+                    className="pad-hover appearance-none w-full h-9 pl-3 pr-9 bg-page text-fg border-2 border-line hover:border-fg focus:border-accent pad-focus:border-accent focus:outline-none text-sm font-semibold truncate transition-colors duration-150"
                 >
                     {items.map(v => <option key={v} value={v}>{prettyValue(v)}</option>)}
                 </select>

@@ -44,7 +44,7 @@ export const SystemPickerModal = memo(function SystemPickerModal({
     [query]);
 
     return (
-        <Modal isClosing={isClosing} onClose={onClose} labelledBy="system-picker-title">
+        <Modal isClosing={isClosing} onClose={onClose} labelledBy="system-picker-title" backLabel="cancel">
             <ModalHeader
                 eyebrow={eyebrow}
                 title={isEditing ? 'change system' : 'choose system'}
@@ -70,6 +70,7 @@ export const SystemPickerModal = memo(function SystemPickerModal({
                                             key={core}
                                             label={name}
                                             active={currentCore === core}
+                                            autoFocus={currentCore === core}
                                             idx={idx}
                                             onClick={() => onSelectSystem(core)}
                                         />
@@ -83,7 +84,7 @@ export const SystemPickerModal = memo(function SystemPickerModal({
 
             <ModalFooter align="end">
                 <Button onClick={onClose} disabled={isClosing}>cancel</Button>
-                <Button variant="primary" onClick={onDone} disabled={isClosing || !systemSelected}>
+                <Button variant="primary" onClick={onDone} disabled={isClosing || !systemSelected} data-pad-start={isEditing ? 'save' : 'add'}>
                     {isEditing ? 'save' : 'add'}
                 </Button>
             </ModalFooter>

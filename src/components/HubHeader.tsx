@@ -42,6 +42,8 @@ export const HubHeader = memo(({ view, onView, total, search, onSearch, onAddGam
                         rel="noopener noreferrer"
                         aria-label="Joe T Emulator on GitHub"
                         title="Joe T Emulator"
+                        // Settings › about has the same link; a controller goes straight to the pivot.
+                        data-pad-skip
                         className="duck-hover shrink-0"
                     >
                         <span className="block md:hidden"><PixelDuck scale={2} /></span>
@@ -72,7 +74,7 @@ HubHeader.displayName = 'HubHeader';
 
 /** Phone-sized app bar docked to the bottom edge, as on Windows Phone. */
 export const AppBar = memo(({ onAddGame }: { onAddGame: () => void }) => (
-    <div className="md:hidden fixed inset-x-0 bottom-0 z-30 bg-surface flex justify-center gap-6 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+    <div data-pad-bar className="md:hidden fixed inset-x-0 bottom-0 z-30 bg-surface flex justify-center gap-6 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         <RoundButton icon={Plus} label="add" onClick={onAddGame} />
     </div>
 ));

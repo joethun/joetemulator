@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Open_Sans } from "next/font/google";
 import { ButtonMouseFocusGuard } from "@/components/ButtonMouseFocusGuard";
+import { GamepadLayer } from "@/components/gamepad/GamepadLayer";
+import { ConfirmHost } from "@/components/ConfirmDialog";
 import "./globals.css";
 
 const openSans = Open_Sans({ variable: "--font-open-sans", subsets: ["latin"], weight: ["300", "400", "600", "700"] });
@@ -46,6 +48,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body className="antialiased">
         <ButtonMouseFocusGuard />
         {children}
+        <ConfirmHost />
+        <GamepadLayer />
       </body>
     </html>
   );

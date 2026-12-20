@@ -16,6 +16,9 @@ import { useCoverSrc } from '@/lib/cover-storage';
 import { getSystemAspectRatio } from '@/lib/constants';
 import { Button } from '@/components/Button';
 import { FlyingDots } from '@/components/emulator/shared';
+import { useSuspendPadNav } from '@/lib/gamepad/state';
+import { usePadNav } from '@/components/gamepad/GamepadLayer';
+import { PadGlyph } from '@/components/gamepad/PadGlyph';
 
 interface EmulatorViewProps {
     session: EmulatorSession;
@@ -67,6 +70,10 @@ export const EmulatorView = memo(({
     const loadingAspect = getSystemAspectRatio(loadingGenre);
     // Menus pause the game too, so they share the hardcore pause throttle.
     const { requestPause } = session.actions;
+    const pad = usePadNav();
+
+    // While the game runs (or loads), the controller plays it; the menus take it back.
+    useSuspendPadNav(isVisible && !anyPanelOpen && !session.error);
 
     // Warn before the tab closes/refreshes while a game is active so progress
     // isn't lost by accident.
@@ -319,18 +326,28 @@ export const EmulatorView = memo(({
                         </p>
                     </div>
                     <FlyingDots className="on-accent w-[min(28rem,80vw)]" />
+                    {pad.connected && (
+                        // How a controller gets back out of the game, while there's time to read it.
+                        <p className="absolute bottom-[max(1.5rem,env(safe-area-inset-bottom))] inset-x-6 flex flex-wrap items-center justify-center gap-2 text-sm lowercase opacity-80 metro-rise" style={{ animationDelay: '0.3s' }}>
+                            <span>pause menu: hold</span>
+                            <PadGlyph button="select" style={pad.glyphs} />
+                            <span>+</span>
+                            <PadGlyph button="start" style={pad.glyphs} />
+                            <span>or press home</span>
+                        </p>
+                    )}
                 </div>
             )}
 
             {session.error && (
                 // A Metro message dialog: a band across the middle of the screen.
                 <div className="absolute inset-0 flex items-center bg-black/60">
-                    <div role="alertdialog" aria-labelledby="emu-error-title" className="w-full bg-surface text-fg py-8" style={{ animation: 'band-in 0.4s var(--ease-metro) both' }}>
+                    <div role="alertdialog" aria-modal="true" aria-labelledby="emu-error-title" className="w-full bg-surface text-fg py-8" style={{ animation: 'band-in 0.4s var(--ease-metro) both' }}>
                         <div className="max-w-xl mx-auto px-6">
                             <h2 id="emu-error-title" className="text-3xl font-light lowercase">this game couldn&apos;t start</h2>
                             <p className="text-subtle mt-3 break-words">{session.error}</p>
                             <div className="mt-6 flex justify-end">
-                                <Button variant="primary" onClick={handleExit}>back to library</Button>
+                                <Button variant="primary" onClick={handleExit} data-autofocus data-pad-start="back to library">back to library</Button>
                             </div>
                         </div>
                     </div>

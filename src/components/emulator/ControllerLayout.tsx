@@ -147,20 +147,22 @@ export function ControllerLayout({ buttons, tile }: ControllerLayoutProps) {
     );
 }
 
-/** One button: its name over what it's bound to. Click to rebind, right-click to clear. */
+/** One button: its name over what it's bound to. Click to rebind, right-click (a controller's X) to clear. */
 function ControlTile({ button, state, idx }: { button: PadButton; state: TileState; idx: number }) {
     const name = shortName(button.label);
     const { binding, listening } = state;
     const look = listening
         ? 'bg-accent text-on-accent'
         : binding
-            ? 'bg-surface hover:bg-hover'
-            : 'border-2 border-dashed border-line text-subtle hover:border-fg';
+            ? 'pad-hover bg-surface hover:bg-hover pad-focus:bg-hover'
+            : 'pad-hover border-2 border-dashed border-line text-subtle hover:border-fg pad-focus:border-fg';
     return (
         <button
             type="button"
             onClick={state.onListen}
             onContextMenu={e => { e.preventDefault(); state.onClear(); }}
+            data-pad-a="change"
+            data-pad-x={binding ? 'clear' : undefined}
             aria-label={`${button.label}: ${listening ? 'waiting for input' : binding ?? 'unbound'}`}
             title={button.label}
             className={`w-10 h-10 sm:w-16 sm:h-16 px-0.5 flex flex-col items-center justify-center gap-1 text-center transition-colors metro-enter ${look}`}

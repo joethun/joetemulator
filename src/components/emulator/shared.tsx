@@ -31,17 +31,20 @@ interface OptionButtonProps {
     active: boolean;
     idx?: number;
     onClick: () => void;
+    /** Focus starts here when its panel opens (the current choice). */
+    autoFocus?: boolean;
 }
 
 /** A selectable cell: the chosen one fills with the accent and gets a check. */
-export function OptionButton({ label, active, idx, onClick }: OptionButtonProps) {
+export function OptionButton({ label, active, idx, onClick, autoFocus }: OptionButtonProps) {
     return (
         <button
             type="button"
             onClick={onClick}
             aria-pressed={active}
+            data-autofocus={autoFocus || undefined}
             {...tilt}
-            className={`min-h-12 px-4 py-2 text-left flex items-center justify-between gap-2 transition-colors duration-150 ${active ? 'bg-accent text-on-accent' : 'bg-surface hover:bg-hover'} ${idx !== undefined ? 'metro-enter' : ''}`}
+            className={`min-h-12 px-4 py-2 text-left flex items-center justify-between gap-2 transition-colors duration-150 ${active ? 'bg-accent text-on-accent' : 'pad-hover bg-surface hover:bg-hover pad-focus:bg-hover'} ${idx !== undefined ? 'metro-enter' : ''}`}
             style={idx !== undefined ? { animationDelay: stagger(idx) } : undefined}
         >
             <span className="text-[15px] leading-snug min-w-0 break-words flex-1">{label}</span>
@@ -64,11 +67,14 @@ interface NavCardProps {
     href?: string | null;
     /** A destructive action: the title turns red. */
     danger?: boolean;
+    /** Lets controller focus find this item again after its list remounts. */
+    padId?: string;
 }
 
 /** A Windows Phone list item: big title, subtle line under it, optional small tile. */
-export function NavCard({ title, subtitle, idx, leadingIcon: Leading, trailingIcon: Trailing, onClick, href, danger }: NavCardProps) {
-    const className = 'group w-full flex items-center gap-4 py-3 pr-2 text-left metro-enter';
+export function NavCard({ title, subtitle, idx, leadingIcon: Leading, trailingIcon: Trailing, onClick, href, danger, padId }: NavCardProps) {
+    // A controller lights the title as hover does. A destructive item has no hover, so it takes Tab's ring.
+    const className = `${danger ? '' : 'pad-hover '}group w-full flex items-center gap-4 py-3 pr-2 text-left metro-enter`;
     const style = { animationDelay: stagger(idx, 0.05) };
 
     const content = (
@@ -79,7 +85,7 @@ export function NavCard({ title, subtitle, idx, leadingIcon: Leading, trailingIc
                 </span>
             )}
             <span className="flex-1 min-w-0">
-                <span className={`block text-2xl font-light leading-tight lowercase transition-colors ${danger ? 'text-danger' : 'group-hover:text-accent'}`}>{title}</span>
+                <span className={`block text-2xl font-light leading-tight lowercase transition-colors ${danger ? 'text-danger' : 'group-hover:text-accent group-pad-focus:text-accent'}`}>{title}</span>
                 <span className="block text-sm text-subtle mt-0.5 break-words">{subtitle}</span>
             </span>
             {Trailing && <Trailing className="w-5 h-5 shrink-0 text-subtle" strokeWidth={1.75} />}
@@ -88,7 +94,7 @@ export function NavCard({ title, subtitle, idx, leadingIcon: Leading, trailingIc
 
     if (onClick) {
         return (
-            <button type="button" onClick={onClick} {...tilt} className={`${className}`} style={style}>
+            <button type="button" onClick={onClick} data-pad-id={padId} {...tilt} className={className} style={style}>
                 {content}
             </button>
         );
@@ -100,6 +106,7 @@ export function NavCard({ title, subtitle, idx, leadingIcon: Leading, trailingIc
             href={href ?? undefined}
             target="_blank"
             rel="noopener noreferrer"
+            data-pad-id={padId}
             aria-disabled={!enabled}
             onClick={enabled ? undefined : (e) => e.preventDefault()}
             {...(enabled ? tilt : {})}

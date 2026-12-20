@@ -62,7 +62,7 @@ export const LicensePanel = memo(({ libretroCore }: LicensePanelProps) => {
                     <>
                         <span className="flex items-start justify-between gap-3">
                             <span className="text-xl font-light leading-tight">{entry.label}</span>
-                            {entry.href && <ExternalLink className="w-4 h-4 shrink-0 mt-1 text-subtle group-hover:text-fg" strokeWidth={1.75} />}
+                            {entry.href && <ExternalLink className="w-4 h-4 shrink-0 mt-1 text-subtle group-hover:text-fg group-pad-focus:text-fg" strokeWidth={1.75} />}
                         </span>
                         <span className="text-sm text-subtle leading-snug">{entry.description}</span>
                     </>
@@ -70,7 +70,7 @@ export const LicensePanel = memo(({ libretroCore }: LicensePanelProps) => {
                 const look = 'group min-h-28 bg-surface p-4 flex flex-col gap-2 metro-enter';
                 const style = { animationDelay: stagger(idx) };
                 return entry.href ? (
-                    <a key={entry.label} href={entry.href} target="_blank" rel="noopener noreferrer" className={`${look} hover:bg-hover transition-colors`} style={style}>
+                    <a key={entry.label} href={entry.href} target="_blank" rel="noopener noreferrer" className={`pad-hover ${look} hover:bg-hover pad-focus:bg-hover transition-colors`} style={style}>
                         {body}
                     </a>
                 ) : (

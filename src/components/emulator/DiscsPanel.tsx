@@ -33,7 +33,7 @@ export const DiscsPanel = memo(({ getDiscInfo, onSetDisc }: DiscsPanelProps) => 
                         onClick={() => handleSelect(i)}
                         aria-pressed={active}
                         aria-label={`Disc ${i + 1}${active ? ', in the drive' : ''}`}
-                        className={`relative aspect-square p-3 flex flex-col justify-between text-left transition-colors metro-enter ${active ? 'bg-accent text-on-accent' : 'bg-surface hover:bg-hover'}`}
+                        className={`relative aspect-square p-3 flex flex-col justify-between text-left transition-colors metro-enter ${active ? 'bg-accent text-on-accent' : 'pad-hover bg-surface hover:bg-hover pad-focus:bg-hover'}`}
                         style={{ animationDelay: stagger(i) }}
                     >
                         <span className="text-xs font-semibold uppercase tracking-[0.08em] opacity-80">{active ? 'in the drive' : 'disc'}</span>

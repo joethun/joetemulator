@@ -67,8 +67,9 @@ export const GamePage = memo(function GamePage({
                     type="button"
                     onClick={onBack}
                     aria-label="Back to library"
+                    data-pad-nodefault
                     {...tilt}
-                    className="mt-1 md:mt-3 w-11 h-11 shrink-0 rounded-full border-2 border-fg flex items-center justify-center hover:bg-fg/10 active:bg-fg active:text-page"
+                    className="pad-hover mt-1 md:mt-3 w-11 h-11 shrink-0 rounded-full border-2 border-fg flex items-center justify-center hover:bg-fg/10 pad-focus:bg-fg/10 active:bg-fg active:text-page"
                 >
                     <ArrowLeft className="w-5 h-5" strokeWidth={1.75} />
                 </button>
@@ -83,9 +84,14 @@ export const GamePage = memo(function GamePage({
             </header>
 
             <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-8 md:gap-14 px-5 md:px-12 pt-6 md:pt-10 pb-28 md:pb-10">
-                <aside className="flex md:flex-col gap-4 md:gap-5 shrink-0 md:w-min">
+                {/* Every cover fits a square as wide as the play button: tall
+                    boxes reach its height, wide ones (SNES, N64, DS) its width.
+                    So no cover is wider than the button, and the button and
+                    the column stay the same size from game to game, lined up
+                    with the back button. */}
+                <aside className="flex flex-col gap-4 md:gap-5 shrink-0 [--cover-size:11rem] sm:[--cover-size:14rem] md:[--cover-size:min(48dvh,26rem,25vw)] sm:w-(--cover-size)">
                     <div
-                        className="relative shrink-0 w-32 sm:w-44 md:w-auto md:h-[min(52dvh,30rem)] bg-surface metro-enter overflow-hidden"
+                        className={`relative self-center shrink-0 ${aspect > 1 ? 'w-(--cover-size)' : 'h-(--cover-size)'} bg-surface metro-enter overflow-hidden`}
                         style={{ aspectRatio: aspect, animationDelay: '0.05s' }}
                     >
                         {hasArt ? (
@@ -93,7 +99,7 @@ export const GamePage = memo(function GamePage({
                                 src={coverSrc}
                                 alt=""
                                 fill
-                                sizes="(min-width: 768px) 480px, 176px"
+                                sizes="(min-width: 768px) 26rem, 14rem"
                                 priority
                                 draggable={false}
                                 onError={() => setErroredSrc(coverSrc)}
@@ -105,8 +111,9 @@ export const GamePage = memo(function GamePage({
                             </div>
                         )}
                     </div>
-                    <div className="flex-1 min-w-0 flex flex-col gap-3 md:min-w-full metro-enter" style={{ animationDelay: '0.1s' }}>
-                        <Button variant="primary" onClick={() => onPlay(game)} className="h-14 w-full text-lg">
+                    <div className="flex flex-col gap-3 metro-enter" style={{ animationDelay: '0.1s' }}>
+                        {/* A controller lands here, and Start plays from anywhere on the page. */}
+                        <Button variant="primary" onClick={() => onPlay(game)} className="h-14 w-full text-lg" data-autofocus data-pad-a="play" data-pad-start="play">
                             <Play className="w-5 h-5" fill="currentColor" strokeWidth={0} />
                             play
                         </Button>

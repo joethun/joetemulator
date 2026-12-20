@@ -59,8 +59,12 @@ export const GameCard = memo(({ game, onOpen, onPlay, priority = false }: GameCa
             aria-label={`Play ${game.title}`}
             aria-keyshortcuts="Shift+F10"
             data-selected={press.selected || undefined}
+            // Controller: A plays, X opens the game's page (as right-click does).
+            data-pad-id={`game-${game.id}`}
+            data-pad-a="play"
+            data-pad-x="details"
             {...(isUploading ? {} : tilt)}
-            className={`tile-frame relative overflow-hidden w-full select-none [-webkit-touch-callout:none] ${isUploading ? 'pointer-events-none' : ''} ${hasArt || coverPending ? 'bg-surface' : 'bg-accent text-on-accent'}`}
+            className={`pad-hover tile-frame relative overflow-hidden w-full select-none [-webkit-touch-callout:none] ${isUploading ? 'pointer-events-none' : ''} ${hasArt || coverPending ? 'bg-surface' : 'bg-accent text-on-accent'}`}
             style={{ aspectRatio: getSystemAspectRatio(game.genre) }}
         >
             {isUploading && <UploadOverlay progress={game.progress} isComplete={game.isComplete} />}

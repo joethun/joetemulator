@@ -63,7 +63,8 @@ export const EmulatorMenu = memo(function EmulatorMenu({
     return (
         // The list of sections is a narrow panel; a section opens it out a
         // little, enough for the controller diagram at full size.
-        <Modal isClosing={isClosing} onClose={onClose} z={60} ariaLabel="Game settings" wide={!!tab}>
+        // Esc (a controller's B) steps back out of a section before closing.
+        <Modal isClosing={isClosing} onClose={onClose} onEscape={handleBack} backLabel={tab ? 'back' : 'close'} z={60} ariaLabel="Game settings" wide={!!tab}>
             <ModalHeader
                 eyebrow={session.currentTitle ?? undefined}
                 title={!tab ? 'game settings' : TAB_META[tab].title}
@@ -117,7 +118,7 @@ export const EmulatorMenu = memo(function EmulatorMenu({
                 <div className="flex gap-3">
                     {onReset && <Button onClick={onReset}>reset</Button>}
                 </div>
-                <Button variant="primary" onClick={onClose}>done</Button>
+                <Button variant="primary" onClick={onClose} data-pad-start="done">done</Button>
             </ModalFooter>
         </Modal>
     );
@@ -144,7 +145,7 @@ function SettingsHub({ onPick, getDiscInfo }: { onPick: (tab: SettingsTab) => vo
                         subtitle={subtitle}
                         idx={idx}
                         leadingIcon={icon}
-
+                        padId={`game-settings-${key}`}
                         onClick={() => onPick(key)}
                     />
                 );

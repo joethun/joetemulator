@@ -65,6 +65,8 @@ export const PauseMenu = memo(({
 }: PauseMenuProps) => {
     const resumeRef = useRef<HTMLButtonElement>(null);
     const importRef = useRef<HTMLInputElement>(null);
+    const listRef = useRef<HTMLUListElement>(null);
+    const pageRef = useRef<HTMLElement>(null);
     const [exiting, setExiting] = useState(false);
     const isFullscreen = useFullscreen();
     const sound = useSoundOn();
@@ -112,17 +114,31 @@ export const PauseMenu = memo(({
         next?.focus();
     };
 
+    // Esc (a controller's B) steps out of the open page back to its command
+    // first; from the commands it resumes.
+    const onEscape = (e: React.KeyboardEvent) => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        if (pageRef.current?.contains(document.activeElement)) {
+            listRef.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
+            return;
+        }
+        onResume();
+    };
+
     return (
         <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="pause-title"
+            data-closing={isClosing || undefined}
+            data-pad-back="resume"
             // The paused game frosted behind the menu: the same blur, darkening and
             // colour lift as the cover backdrop on "jump back in" tiles. Browsers
             // without backdrop filters get a plain dark tint instead.
             className="absolute inset-0 z-[56] bg-black/80 supports-[backdrop-filter]:bg-transparent backdrop-blur-xl backdrop-brightness-[0.45] backdrop-saturate-150 text-fg flex flex-col overflow-y-auto md:overflow-hidden"
             style={{ animation: isClosing ? 'fadeOut 0.15s ease-out forwards' : 'fadeIn 0.2s ease-out both' }}
-            onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); onResume(); } }}
+            onKeyDown={onEscape}
         >
             <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-10 md:gap-16 lg:gap-24 px-6 sm:px-10 md:px-16 pt-8 md:pt-14 pb-10 md:pb-12">
                 <nav aria-label="Pause menu" className="md:w-72 lg:w-80 shrink-0 flex flex-col">
@@ -132,7 +148,7 @@ export const PauseMenu = memo(({
                     <h2 id="pause-title" className="text-6xl md:text-7xl font-light lowercase tracking-tight leading-none mt-2 metro-enter">
                         paused
                     </h2>
-                    <ul className="mt-6 md:mt-12 grid grid-cols-2 gap-x-5 md:flex md:flex-col" onKeyDown={onListKey} onPointerDown={onListPointerDown}>
+                    <ul ref={listRef} className="mt-6 md:mt-12 grid grid-cols-2 gap-x-5 md:flex md:flex-col" onKeyDown={onListKey} onPointerDown={onListPointerDown}>
                         {commands.map((c, i) => (
                             <li key={c.key} className={c.apart ? 'col-span-2 mt-3 md:mt-6' : ''}>
                                 <button
@@ -140,9 +156,11 @@ export const PauseMenu = memo(({
                                     type="button"
                                     onClick={c.onClick}
                                     aria-pressed={c.selected === undefined ? undefined : c.selected}
+                                    // Start resumes, as it does on a console.
+                                    data-pad-start={c.key === 'resume' ? 'resume' : undefined}
                                     {...tilt}
                                     // The focused command is marked by an accent bar at its left, in place of an outline.
-                                    className={`relative w-full py-1.5 text-left text-[1.375rem] md:text-3xl font-light lowercase leading-tight transition-colors ${c.selected ? 'text-accent' : 'hover:text-accent'} focus-visible:outline-none before:absolute before:-left-4 md:before:-left-5 before:inset-y-2.5 before:w-1 before:bg-accent before:scale-y-0 before:transition-transform focus-visible:before:scale-y-100 metro-enter`}
+                                    className={`relative w-full py-1.5 text-left text-[1.375rem] md:text-3xl font-light lowercase leading-tight transition-colors ${c.selected ? 'text-accent' : 'hover:text-accent'} pad-hover pad-focus:text-accent focus-visible:outline-none before:absolute before:-left-4 md:before:-left-5 before:inset-y-2.5 before:w-1 before:bg-accent before:scale-y-0 before:transition-transform focus-visible:before:scale-y-100 pad-focus:before:scale-y-100 metro-enter`}
                                     style={{ animationDelay: stagger(i + 1, 0.025) }}
                                 >
                                     {c.label}
@@ -153,7 +171,7 @@ export const PauseMenu = memo(({
                 </nav>
 
                 {active && (
-                    <section key={active} aria-labelledby="pause-page-title" className="flex-1 min-w-0 min-h-0 flex flex-col metro-enter">
+                    <section key={active} ref={pageRef} data-pad-back="back" aria-labelledby="pause-page-title" className="flex-1 min-w-0 min-h-0 flex flex-col metro-enter">
                         <div className="flex items-end justify-between gap-4 shrink-0">
                             <h3 id="pause-page-title" className="text-[2rem] md:text-5xl font-light tracking-tight leading-none lowercase">
                                 {active}

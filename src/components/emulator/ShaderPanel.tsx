@@ -98,7 +98,7 @@ function ShaderTile({ label, pattern, active, idx, onClick }: {
             type="button"
             onClick={onClick}
             aria-pressed={active}
-            className={`relative h-24 p-3 flex flex-col justify-end text-left overflow-hidden transition-colors metro-enter ${active ? 'bg-accent text-on-accent' : 'bg-surface hover:bg-hover'}`}
+            className={`relative h-24 p-3 flex flex-col justify-end text-left overflow-hidden transition-colors metro-enter ${active ? 'bg-accent text-on-accent' : 'pad-hover bg-surface hover:bg-hover pad-focus:bg-hover'}`}
             style={{ animationDelay: stagger(Math.min(idx, 16), 0.02) }}
         >
             {pattern && <span aria-hidden className="absolute inset-0 opacity-10" style={pattern} />}

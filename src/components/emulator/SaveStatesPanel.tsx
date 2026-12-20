@@ -11,6 +11,7 @@ import {
 import { EmptyState, SectionHeader, stagger } from '@/components/emulator/shared';
 import { Pivot } from '@/components/Pivot';
 import { SaveStateCover } from '@/components/emulator/SaveStateCover';
+import { confirmAction } from '@/components/ConfirmDialog';
 import { tilt } from '@/lib/tilt';
 
 interface SaveStatesPanelProps {
@@ -89,7 +90,14 @@ export const SaveStatesPanel = memo(({
         ?? DEFAULT_COVER_ASPECT;
 
     const handleDelete = useCallback(async (s: SaveState) => {
-        if (!confirm(`Delete ${KIND_UI[s.kind].noun} from ${fmtTime(s.savedAt)} for ${gameTitle}?`)) return;
+        const ok = await confirmAction({
+            eyebrow: gameTitle,
+            title: `delete ${KIND_UI[s.kind].noun}?`,
+            message: `The ${KIND_UI[s.kind].noun} from ${fmtTime(s.savedAt)} will be gone for good.`,
+            confirmLabel: 'delete',
+            danger: true,
+        });
+        if (!ok) return;
         await removeState(s.key, gameName, s.kind);
         setStates(prev => prev.filter(x => x.key !== s.key));
     }, [gameName, gameTitle]);
@@ -191,14 +199,14 @@ const StateCard = memo(({
 }: StateCardProps) => (
     <article className="group relative flex flex-col w-full min-w-0 bg-surface metro-enter" style={{ animationDelay: stagger(idx) }}>
         {onLoad ? (
-            <button type="button" onClick={() => onLoad(s)} aria-label={`${loadLabel} save from ${fmtTime(s.savedAt)}`} {...tilt} className="relative block">
+            <button type="button" onClick={() => onLoad(s)} aria-label={`${loadLabel} save from ${fmtTime(s.savedAt)}`} data-pad-a={loadLabel.toLowerCase()} {...tilt} className="pad-hover relative block">
                 <SaveStateCover
                     src={s.thumbnail}
                     fallbackAspect={fallbackAspect}
                     showNoImage={!s.thumbnail && !coverPending}
                     onAspectKnown={aspect => { if (!s.coverAspect) stampCoverAspect(s.key, aspect); }}
                 />
-                <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 group-hover:opacity-100 in-pad-focus:opacity-100 transition-opacity">
                     <span className="w-11 h-11 rounded-full border-2 border-current flex items-center justify-center">
                         <Play className="w-5 h-5 ml-0.5" fill="currentColor" strokeWidth={0} />
                     </span>
@@ -226,7 +234,7 @@ function IconButton({ icon: Icon, label, danger, onClick }: {
 }) {
     return (
         <button onClick={onClick} aria-label={label} title={label}
-            className={`w-9 sm:w-10 h-11 shrink-0 flex items-center justify-center transition-colors ${danger ? 'hover:bg-danger hover:text-white' : 'hover:bg-hover'}`}>
+            className={`pad-hover w-9 sm:w-10 h-11 shrink-0 flex items-center justify-center transition-colors ${danger ? 'hover:bg-danger hover:text-white pad-focus:bg-danger pad-focus:text-white' : 'hover:bg-hover pad-focus:bg-hover'}`}>
             <Icon className="w-4 h-4" strokeWidth={1.75} />
         </button>
     );

@@ -52,13 +52,13 @@ export function RetroAchievementsLoginModal({ isClosing, onClose, onLoggedIn }: 
     };
 
     return (
-        <Modal isClosing={isClosing} onClose={onClose} labelledBy="ra-login-title" variant="band">
+        <Modal isClosing={isClosing} onClose={onClose} labelledBy="ra-login-title" variant="band" backLabel="cancel">
             <ModalHeader eyebrow="RetroAchievements" title="log in" subtitle="Use your RetroAchievements account. Only a login token is kept, never your password." id="ra-login-title" />
 
             <div className="px-6 sm:px-8 pb-6 flex flex-col gap-2">
                 <TextInput
                     value={username} onChange={setUsername} onKeyDown={submitOnEnter}
-                    placeholder="Username" ariaLabel="RetroAchievements username" autoComplete="username"
+                    placeholder="Username" ariaLabel="RetroAchievements username" autoComplete="username" autoFocus
                     leftIcon={<User className="w-4 h-4" />}
                 />
                 <TextInput
@@ -75,7 +75,7 @@ export function RetroAchievementsLoginModal({ isClosing, onClose, onLoggedIn }: 
                 </Button>
                 <div className="flex gap-3">
                     <Button onClick={onClose} disabled={isClosing}>cancel</Button>
-                    <Button variant="primary" onClick={() => void handleLogin()} disabled={isClosing || busy}>
+                    <Button variant="primary" onClick={() => void handleLogin()} disabled={isClosing || busy} data-pad-start="log in">
                         {busy ? 'logging in…' : 'log in'}
                     </Button>
                 </div>
