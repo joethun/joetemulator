@@ -8,6 +8,7 @@ import {
     type EmulatorNotificationDetail,
 } from '@/lib/savestates';
 import { useTimer } from '@/hooks/useTimer';
+import { afterPaint } from '@/lib/utils';
 
 interface EmulatorNotificationProps {
     autoSaveIcon: boolean;
@@ -31,14 +32,9 @@ export const EmulatorNotification = memo(({ autoSaveIcon, autoLoadIcon }: Emulat
             if (source === 'auto' && ((type === 'save' && !autoSaveIcon) || (type === 'load' && !autoLoadIcon))) return;
 
             unmountTimer.clear();
-            // Mount at visible:false, then double-rAF to guarantee the hidden paint
-            // has committed before flipping to true so the full transition runs.
+            // Mount hidden, and show it once that's painted, so the full transition runs.
             setNotif({ type, visible: false });
-            requestAnimationFrame(() => {
-                requestAnimationFrame(() => {
-                    setNotif(s => s ? { ...s, visible: true } : null);
-                });
-            });
+            afterPaint(() => setNotif(s => s ? { ...s, visible: true } : null));
             hideTimer.set(() => {
                 setNotif(s => s ? { ...s, visible: false } : null);
                 unmountTimer.set(() => setNotif(null), FADE_MS);

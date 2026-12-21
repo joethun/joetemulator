@@ -1,4 +1,5 @@
 import { loadJSON, saveJSON } from '@/lib/local-storage';
+import { createListeners } from '@/lib/utils';
 
 const STORAGE_KEY = 'ra_volume_v1';
 const PATCH_FLAG = '__joetVolumePatched';
@@ -13,7 +14,8 @@ let currentVolume = 0.5;
 let muted = false;
 let hydrated = false;
 const gainNodes = new Set<GainNode>();
-const listeners = new Set<() => void>();
+const listeners = createListeners();
+export const { subscribe } = listeners;
 
 function hydrate(): void {
     if (hydrated || typeof window === 'undefined') return;
@@ -23,11 +25,11 @@ function hydrate(): void {
     if (typeof m === 'boolean') muted = m;
 }
 
-function emit(): void {
+function apply(): void {
     const target = muted ? 0 : currentVolume;
     for (const g of gainNodes) g.gain.value = target;
     saveJSON(STORAGE_KEY, { volume: currentVolume, muted });
-    for (const fn of listeners) fn();
+    listeners.emit();
 }
 
 function patchConstructor(w: Win, key: 'AudioContext' | 'webkitAudioContext'): void {
@@ -65,15 +67,10 @@ export function isMuted():  boolean { hydrate(); return muted; }
 export function setVolume(v: number): void {
     currentVolume = clamp01(v);
     if (currentVolume > 0) muted = false;
-    emit();
+    apply();
 }
 
 export function setMuted(m: boolean): void {
     muted = m;
-    emit();
-}
-
-export function subscribe(fn: () => void): () => void {
-    listeners.add(fn);
-    return () => { listeners.delete(fn); };
+    apply();
 }

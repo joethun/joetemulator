@@ -2,7 +2,6 @@
 
 import { useEffect, useEffectEvent, useState } from 'react';
 import { useGameLibrary } from '@/hooks/useGameLibrary';
-import { getSystemNameByCore } from '@/lib/constants';
 import { gameSaveName } from '@/lib/utils';
 import { accentCss } from '@/lib/theme';
 import { useLastPlayed } from '@/lib/recent';
@@ -12,7 +11,7 @@ import { useAppSettings } from '@/hooks/useAppSettings';
 import { useGameList } from '@/hooks/useGameList';
 import { useEmulator } from '@/hooks/useEmulator';
 import { usePageHandlers } from '@/hooks/usePageHandlers';
-import { useGameRoute, useHubRoute } from '@/hooks/useGameRoute';
+import { useGameRoute, useHubRoute, type GameTab } from '@/hooks/useGameRoute';
 import { useTimer } from '@/hooks/useTimer';
 import { HubHeader, AppBar } from '@/components/HubHeader';
 import { LibraryHub, type RecentGame } from '@/components/LibraryHub';
@@ -32,7 +31,7 @@ export default function Home() {
     const files = useFileHandler(lib.games, lib.addGame, app);
     const view = useGameList(lib.games, files.uploads, app.gameSearchQuery);
     const session = useEmulator();
-    const h = usePageHandlers({ lib, app, files, settings, session });
+    const { handlePlay, handleAddGame, ...h } = usePageHandlers({ lib, app, files, settings, session });
     const route = useGameRoute();
     const hub = useHubRoute();
     const lastPlayed = useLastPlayed();
@@ -94,7 +93,7 @@ export default function Home() {
     if (!settings.isHydrated)
         return <div className="min-h-screen bg-page" />;
 
-    const loadingGame = session.currentGame
+    const runningGame = session.currentGame
         ? lib.games.find(g => gameSaveName(g) === session.currentGame)
         : undefined;
 
@@ -117,6 +116,10 @@ export default function Home() {
         h.handleDrop(e);
     };
 
+    // Not inline below: tiles only re-render when these change, and an inline
+    // function would be a new one on every keystroke in the search box.
+    const openTile = (game: Game, tab?: GameTab) => route.openGame(game.id, tab);
+
     const deleteFromPage = async (game: Game) => {
         if (await h.handleDeleteGame(game)) route.closeGame();
     };
@@ -138,7 +141,7 @@ export default function Home() {
                             tab={route.tab}
                             onTab={t => route.setTab(openGame.id, t)}
                             onBack={route.closeGame}
-                            onPlay={h.handlePlay}
+                            onPlay={handlePlay}
                             onEdit={h.handleEditGame}
                             onDelete={deleteFromPage}
                             onUploadCover={h.handleUploadCover}
@@ -158,7 +161,7 @@ export default function Home() {
                             total={view.total}
                             search={app.gameSearchQuery}
                             onSearch={app.setGameSearchQuery}
-                            onAddGame={h.handleAddGame}
+                            onAddGame={handleAddGame}
                         />
                         <main
                             key={hub.view}
@@ -171,20 +174,18 @@ export default function Home() {
                                 <LibraryHub
                                     total={view.total}
                                     count={view.count}
-                                    groupedGames={view.groupedGames}
+                                    groups={view.groups}
                                     searchQuery={app.gameSearchQuery}
                                     recent={recent}
-                                    handlers={{
-                                        onOpen: (g, tab) => route.openGame(g.id, tab),
-                                        onPlay: g => h.handlePlay(g),
-                                        onAddGame: h.handleAddGame,
-                                    }}
+                                    onOpen={openTile}
+                                    onPlay={handlePlay}
+                                    onAddGame={handleAddGame}
                                 />
                             ) : (
                                 <SettingsPage settings={settings} section={hub.section} onSection={hub.showSettings} />
                             )}
                         </main>
-                        {hub.view === 'library' && <AppBar onAddGame={h.handleAddGame} />}
+                        {hub.view === 'library' && <AppBar onAddGame={handleAddGame} />}
                     </div>
                 )}
             </div>
@@ -194,16 +195,11 @@ export default function Home() {
             <EmulatorView
                 session={session}
                 onDuplicateError={app.showDuplicateError}
-                loadingTitle={loadingGame?.title ?? session.currentTitle ?? undefined}
-                loadingSystemName={session.currentCore ? getSystemNameByCore(session.currentCore) : undefined}
-                loadingCoverArt={loadingGame?.coverArt}
-                loadingCoverFit={loadingGame?.coverArtFit}
-                loadingGenre={loadingGame?.genre}
+                game={runningGame}
             />
 
             {app.duplicateMessage && <Alert message={app.duplicateMessage} isVisible={app.showDuplicateMessage} />}
             <EmulatorNotification autoSaveIcon={settings.autoSaveIcon} autoLoadIcon={settings.autoLoadIcon} />
-
 
             {app.systemPickerOpen && (
                 <SystemPickerModal

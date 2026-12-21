@@ -2,22 +2,13 @@
 // there (ROMs, save states, custom covers). Each store owns one top-level
 // directory and only decides its file names.
 
-export const isNotFound = (e: unknown) => e instanceof DOMException && e.name === 'NotFoundError';
+import { once } from '@/lib/utils';
 
-const dirs = new Map<string, Promise<FileSystemDirectoryHandle>>();
+const isNotFound = (e: unknown) => e instanceof DOMException && e.name === 'NotFoundError';
 
-/** A top-level OPFS directory, created on first use. The handle is cached; a
- *  failed lookup isn't, so the next call retries. */
-export function opfsDir(name: string): Promise<FileSystemDirectoryHandle> {
-    let p = dirs.get(name);
-    if (!p) {
-        p = navigator.storage.getDirectory()
-            .then(root => root.getDirectoryHandle(name, { create: true }))
-            .catch(e => { dirs.delete(name); throw e; });
-        dirs.set(name, p);
-    }
-    return p;
-}
+/** Getter for a top-level OPFS directory, created on first use. */
+export const opfsDir = (name: string) => once(async () =>
+    (await navigator.storage.getDirectory()).getDirectoryHandle(name, { create: true }));
 
 /** The file, or null when it doesn't exist. */
 export async function readFile(dir: FileSystemDirectoryHandle, name: string): Promise<File | null> {

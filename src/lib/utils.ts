@@ -1,10 +1,35 @@
-import type { PendingFile } from '@/types';
+import type { Game, PendingFile } from '@/types';
 
 /** 32-bit FNV-1a over every byte. Pass a subarray to hash a region in place. */
 export function fnv1a(bytes: Uint8Array): number {
     let h = 0x811c9dc5;
     for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 0x01000193);
     return h >>> 0;
+}
+
+/** Run an async load once and share its promise. A failure isn't kept, so the next call retries. */
+export function once<T>(load: () => Promise<T>): () => Promise<T> {
+    let promise: Promise<T> | null = null;
+    return () => {
+        promise ??= load().catch(e => { promise = null; throw e; });
+        return promise;
+    };
+}
+
+/** Change signal for a module-level store. `subscribe` fits useSyncExternalStore as is. */
+export function createListeners() {
+    const listeners = new Set<() => void>();
+    return {
+        subscribe: (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; },
+        emit: () => listeners.forEach(cb => cb()),
+    };
+}
+
+/** Run `fn` once the current changes are on screen: rAF fires before a paint,
+ *  so it takes a second one to be past it. Returns a cancel function. */
+export function afterPaint(fn: () => void): () => void {
+    let id = requestAnimationFrame(() => { id = requestAnimationFrame(fn); });
+    return () => cancelAnimationFrame(id);
 }
 
 export const stripExt = (name: string) => name.replace(/\.[^/.]+$/, '');
@@ -36,6 +61,15 @@ export const gameFileNames = (game: { fileName?: string; discNames?: string[] })
 /** Disc/file names of a pending game in playlist order (index 0 becomes `fileName`). */
 export const pendingFileNames = (pending: PendingFile): string[] =>
     pending.zip ? pending.discs.map(d => d.name) : pending.files.map(f => f.name);
+
+/** The user picked this cover themselves, so an automatic one must not replace it. */
+export const hasCustomCover = (game: Game): boolean =>
+    !!game.coverArt && game.coverArt !== game.autoCoverArt;
+
+/** The change that gives a game its automatic cover. A custom cover stays in front of it. */
+export const autoCoverPatch = (game: Game, cover: string): Partial<Game> => hasCustomCover(game)
+    ? { autoCoverArt: cover }
+    : { coverArt: cover, autoCoverArt: cover, coverArtFit: game.coverArtFit || 'cover' };
 
 export function base64ToBytes(b64: string): Uint8Array {
     const binary = atob(b64);

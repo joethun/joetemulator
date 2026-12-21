@@ -1,6 +1,6 @@
 import { DEFAULT_COVER_ASPECT } from '@/lib/savestates';
 import { fnv1a } from '@/lib/utils';
-import type { CwrapPrimitive, LibretroModule } from '@/lib/ra/types';
+import type { LibretroModule } from '@/lib/ra/types';
 
 const STATE_FILE = '/game.state';
 
@@ -8,8 +8,6 @@ const STATE_FILE = '/game.state';
 const MEMORY_KEYS = [
     'RETRO_MEMORY_SAVE_RAM', 'RETRO_MEMORY_RTC', 'RETRO_MEMORY_SYSTEM_RAM', 'RETRO_MEMORY_VIDEO_RAM',
 ];
-
-type CFn<R> = (...args: unknown[]) => R;
 
 /**
  * Save RAM buffer size for cores whose RETRO_MEMORY_SAVE_RAM size isn't it.
@@ -20,58 +18,40 @@ const SAVE_RAM_CAPACITY: Record<string, number> = {
     genesis_plus_gx: 0x10000,
 };
 
+/** The core's exported C functions. */
+const bindCore = (mod: LibretroModule) => ({
+    saveStateInfo:      mod.cwrap<string>('save_state_info',    'string', []),
+    loadState:          mod.cwrap<number>('load_state',         'number', ['string', 'number']),
+    simulateInput:      mod.cwrap<void>  ('simulate_input',     'null',   ['number', 'number', 'number']),
+    toggleLoop:         mod.cwrap<void>  ('toggleMainLoop',     'null',   ['number']),
+    cmdSavefiles:       mod.cwrap<void>  ('cmd_savefiles',      'null',   []),
+    fastForward:        mod.cwrap<void>  ('toggle_fastforward', 'null',   ['number']),
+    getCoreOpts:        mod.cwrap<string>('get_core_options',   'string', []),
+    setVariable:        mod.cwrap<void>  ('ejs_set_variable',   'null',   ['string', 'string']),
+    toggleShader:       mod.cwrap<void>  ('shader_enable',      'null',   ['number']),
+    getVideoDimensions: mod.cwrap<number>('get_video_dimensions', 'number', ['string']),
+    setPortDevice:      mod.cwrap<void>  ('ejs_set_controller_port_device', 'null',   ['number', 'number']),
+    getPortInfo:        mod.cwrap<string>('ejs_get_controller_port_info',   'string', []),
+    getDiskCount:       mod.cwrap<number>('get_disk_count',     'number', []),
+    getCurrentDisk:     mod.cwrap<number>('get_current_disk',   'number', []),
+    setCurrentDisk:     mod.cwrap<void>  ('set_current_disk',   'null',   ['number']),
+    getMemoryData:      mod.cwrap<string>('get_memory_data',    'string', ['string']),
+    frameCount:         mod.cwrap<number>('get_current_frame_count', 'number', []),
+    restart:            mod.cwrap<void>  ('system_restart',     'null',   []),
+});
+
 export class GameController {
-    private readonly fn: {
-        saveStateInfo: CFn<string>;
-        loadState:     CFn<number>;
-        simulateInput: CFn<void>;
-        toggleLoop:    CFn<void>;
-        cmdSavefiles:  CFn<void>;
-        fastForward:   CFn<void>;
-        getCoreOpts:   CFn<string>;
-        setVariable:   CFn<void>;
-        toggleShader:  CFn<void>;
-        getVideoDimensions: CFn<number>;
-        setPortDevice: CFn<void>;
-        getPortInfo:   CFn<string>;
-        getDiskCount:   CFn<number>;
-        getCurrentDisk: CFn<number>;
-        setCurrentDisk: CFn<void>;
-        getMemoryData:  CFn<string>;
-        frameCount:     CFn<number>;
-        restart:        CFn<void>;
-    };
+    private readonly fn: ReturnType<typeof bindCore>;
     private readonly saveRamCapacity: number | undefined;
 
     constructor(
         private readonly mod: LibretroModule,
         /** The GL canvas the core renders into. Read directly to grab cover snapshots. */
         public readonly videoCanvas: HTMLCanvasElement,
-        libretroName?: string,
+        libretroName: string,
     ) {
-        this.saveRamCapacity = libretroName ? SAVE_RAM_CAPACITY[libretroName] : undefined;
-        const w = <R>(name: string, ret: CwrapPrimitive, args: CwrapPrimitive[]): CFn<R> =>
-            mod.cwrap<R>(name, ret, args);
-        this.fn = {
-            saveStateInfo: w<string>('save_state_info',    'string', []),
-            loadState:     w<number>('load_state',         'number', ['string', 'number']),
-            simulateInput: w<void>  ('simulate_input',     'null',   ['number', 'number', 'number']),
-            toggleLoop:    w<void>  ('toggleMainLoop',     'null',   ['number']),
-            cmdSavefiles:  w<void>  ('cmd_savefiles',      'null',   []),
-            fastForward:   w<void>  ('toggle_fastforward', 'null',   ['number']),
-            getCoreOpts:   w<string>('get_core_options',   'string', []),
-            setVariable:   w<void>  ('ejs_set_variable',   'null',   ['string', 'string']),
-            toggleShader:  w<void>  ('shader_enable',      'null',   ['number']),
-            getVideoDimensions: w<number>('get_video_dimensions', 'number', ['string']),
-            setPortDevice: w<void>  ('ejs_set_controller_port_device', 'null',   ['number', 'number']),
-            getPortInfo:   w<string>('ejs_get_controller_port_info',   'string', []),
-            getDiskCount:   w<number>('get_disk_count',   'number', []),
-            getCurrentDisk: w<number>('get_current_disk', 'number', []),
-            setCurrentDisk: w<void>  ('set_current_disk', 'null',   ['number']),
-            getMemoryData:  w<string>('get_memory_data',  'string', ['string']),
-            frameCount:     w<number>('get_current_frame_count', 'number', []),
-            restart:        w<void>  ('system_restart',   'null',   []),
-        };
+        this.saveRamCapacity = SAVE_RAM_CAPACITY[libretroName];
+        this.fn = bindCore(mod);
     }
 
     // ASYNCIFY: cores like ppsspp serialize on the emu thread and the main-thread call
@@ -95,9 +75,11 @@ export class GameController {
     resume(): void { this.fn.toggleLoop(1); }
 
     saveSRAM(): void { this.fn.cmdSavefiles(); }
-    syncSRAM(): void { this.mod.FS.syncfs(false, () => {}); }
     /** Write the live .srm and persist it now, rather than on the next SRAM tick. */
-    flushSRAM(): void { this.saveSRAM(); this.syncSRAM(); }
+    flushSRAM(): void {
+        this.saveSRAM();
+        this.mod.FS.syncfs(false, () => {});
+    }
 
     simulateInput(player: number, button: number, value: number): void {
         this.fn.simulateInput(player, button, value);
@@ -164,12 +146,11 @@ export class GameController {
      * null when the core predates the export; "" when it registered no map.
      */
     getMemoryMapRaw(): string | null {
-        const fn = (this.mod as unknown as { _ejs_get_memory_map?: () => number })._ejs_get_memory_map;
-        if (typeof fn !== 'function') return null;
+        if (!this.mod._ejs_get_memory_map) return null;
         try {
-            const ptr = fn();
+            const ptr = this.mod._ejs_get_memory_map();
             // Static buffer owned by RetroArch: read, never free.
-            return ptr ? (this.mod as unknown as { UTF8ToString(p: number): string }).UTF8ToString(ptr) : '';
+            return ptr ? this.mod.UTF8ToString(ptr) : '';
         } catch {
             return null;
         }

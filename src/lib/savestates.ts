@@ -1,5 +1,5 @@
 import { loadJSON, saveJSON, loadString, saveString, removeKey } from '@/lib/local-storage';
-import { dataUrlToBytes, fnv1a, groupBy, openExistingDB } from '@/lib/utils';
+import { afterPaint, dataUrlToBytes, fnv1a, groupBy, once, openExistingDB } from '@/lib/utils';
 import { opfsDir, readFile, removeFiles, writeFile } from '@/lib/opfs';
 import { fileExt, looksLikeZip } from '@/lib/files';
 import { buildZip, openZipEntry, readZipDirectory } from '@/lib/zip';
@@ -54,7 +54,6 @@ const COVER_MAX_WIDTH = 768;
 // per slot key. The per-slot metadata (slot manifest, timestamp, hash, cover
 // aspect) stays in localStorage: it's tiny, and the autosave duplicate check
 // reads it every tick without touching the state files.
-const STATES_DIR = 'states';
 const STATE_EXT = '.state';
 /** A snapshot of the game's battery save (its SAVE_RAM), as a raw .sav. */
 const SAVE_EXT = '.sav';
@@ -132,17 +131,19 @@ export const getSlotKeys = (name: string, kind: SaveKind = 'state') => getManife
 const withSlot = (m: SlotManifest, key: string): string[] =>
     [...m.slots.filter(s => s !== key), key].slice(-MAX_SLOTS);
 
-export function getNextSlotKey(name: string, kind: SaveKind = 'state'): string {
+/** Claim the slot for a new save, evicting the oldest when full, and date it now. */
+export function claimSlot(name: string, kind: SaveKind = 'state'): string {
     const m = getManifest(name, kind);
     const key = `${name}${dataExt(kind)}${m.nextIndex}`;
     void commitManifest(name, {
         slots: withSlot(m, key),
         nextIndex: (m.nextIndex + 1) % MAX_SLOTS,
     }, kind);
+    stampSlot(key);
     return key;
 }
 
-export function stampSlot(key: string, at = new Date()): void {
+function stampSlot(key: string, at = new Date()): void {
     saveString(STATE_TS_PREFIX + key, at.toISOString());
 }
 
@@ -152,15 +153,14 @@ export function stampSlot(key: string, at = new Date()): void {
 // (path separators) out of the file name.
 const slotFile = (key: string, ext: string) => encodeURIComponent(key) + ext;
 
-let dirPromise: Promise<FileSystemDirectoryHandle> | null = null;
+const openStatesDir = opfsDir('states');
 
 /** The states directory, after any pending IndexedDB migration has run. */
-function getDir(): Promise<FileSystemDirectoryHandle> {
-    dirPromise ??= opfsDir(STATES_DIR)
-        .then(async dir => { await migrateFromIndexedDB(dir); return dir; })
-        .catch(e => { dirPromise = null; throw e; });
-    return dirPromise;
-}
+const getDir = once(async () => {
+    const dir = await openStatesDir();
+    await migrateFromIndexedDB(dir);
+    return dir;
+});
 
 const readSlotFile = async (key: string, ext: string) => readFile(await getDir(), slotFile(key, ext));
 
@@ -383,12 +383,9 @@ function canvasToPng(canvas: HTMLCanvasElement): Promise<Blob | null> {
 
 /** Run after save I/O finishes and a couple of frames have rendered (avoids hitching). */
 function deferThumbnailEncode(task: () => void): void {
-    const run = () => requestAnimationFrame(() => requestAnimationFrame(task));
-    if (typeof requestIdleCallback !== 'undefined') {
-        requestIdleCallback(run, { timeout: 3000 });
-    } else {
-        setTimeout(run, 0);
-    }
+    const run = () => { afterPaint(task); };
+    if (typeof requestIdleCallback !== 'undefined') requestIdleCallback(run, { timeout: 3000 });
+    else setTimeout(run, 0);
 }
 
 async function encodeAndPersistThumbnail(
@@ -410,24 +407,21 @@ async function encodeAndPersistThumbnail(
     });
 }
 
-export function scheduleStateThumbnail(
+/**
+ * Give a slot its cover. The encode waits for a quiet moment in the game;
+ * `onExit` it runs straight away and is awaited, since the page is about to
+ * reload and a deferred callback wouldn't fire in time.
+ */
+export async function saveStateThumbnail(
     key: string,
     gameName: string,
-    snapshot: HTMLCanvasElement,
-): void {
-    dispatchThumbnail({ gameName, key, phase: 'pending' });
-    deferThumbnailEncode(() => { void encodeAndPersistThumbnail(key, gameName, snapshot); });
-}
-
-/** Synchronous variant used on exit, where the page is about to reload — the
- * deferred RAF/idle callback wouldn't fire in time, so we await the encode. */
-export async function persistStateThumbnailNow(
-    key: string,
-    gameName: string,
-    snapshot: HTMLCanvasElement,
+    snapshot: HTMLCanvasElement | null,
+    onExit: boolean,
 ): Promise<void> {
+    if (!snapshot) return;
     dispatchThumbnail({ gameName, key, phase: 'pending' });
-    await encodeAndPersistThumbnail(key, gameName, snapshot);
+    if (onExit) await encodeAndPersistThumbnail(key, gameName, snapshot);
+    else deferThumbnailEncode(() => { void encodeAndPersistThumbnail(key, gameName, snapshot); });
 }
 
 function getTimestamp(key: string): Date | null {
@@ -473,8 +467,6 @@ async function slotHashes(gameName: string, kind: SaveKind): Promise<Set<string>
         if (stored) hashes.add(stored);
         else missing.push(key);
     }
-    if (!missing.length) return hashes;
-
     for (const key of missing) {
         const bytes = await getStateBytes(key, kind);
         if (!bytes) continue;

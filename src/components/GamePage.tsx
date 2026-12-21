@@ -1,22 +1,21 @@
 'use client';
 
-import { memo, useRef, useState } from 'react';
+import { memo, useRef } from 'react';
 import Image from 'next/image';
-import { ArrowLeft, Play } from 'lucide-react';
+import { Play } from 'lucide-react';
 import type { Game } from '@/types';
-import { Button } from '@/components/Button';
+import { BackButton, Button } from '@/components/Button';
 import { Pivot } from '@/components/Pivot';
 import { NavCard, SectionHeader } from '@/components/emulator/shared';
 import { SaveStatesPanel } from '@/components/emulator/SaveStatesPanel';
 import { GameAchievementsPanel } from '@/components/cheevos/GameAchievementsPanel';
 import { getSystemAspectRatio, getSystemCategory } from '@/lib/constants';
 import { consoleIdFor } from '@/lib/cheevos/consoles';
-import { useCoverSrc } from '@/lib/cover-storage';
-import { gameSaveName } from '@/lib/utils';
+import { useCover } from '@/lib/cover-storage';
+import { gameFileNames, gameSaveName, hasCustomCover } from '@/lib/utils';
 import { playedAgo } from '@/lib/recent';
-import { tilt } from '@/lib/tilt';
 import type { SlotRef } from '@/lib/savestates';
-import type { GameTab } from '@/hooks/useGameRoute';
+import { GAME_TABS, type GameTab } from '@/hooks/useGameRoute';
 
 interface GamePageProps {
     game: Game;
@@ -35,8 +34,6 @@ interface GamePageProps {
     saveStatesEnabled: boolean;
 }
 
-const TAB_LABEL: Record<GameTab, string> = { saves: 'saves', achievements: 'achievements', details: 'details' };
-
 /**
  * A game's own page, the spoke off the library hub: big box art and a play
  * button on the left, and pivots for its saves, achievements and details on
@@ -46,33 +43,21 @@ export const GamePage = memo(function GamePage({
     game, tab, onTab, onBack, onPlay, onEdit, onDelete, onUploadCover, onResetCover, onDuplicateError,
     lastPlayedAt, raEnabled, raHardcore, saveStatesEnabled,
 }: GamePageProps) {
-    const coverSrc = useCoverSrc(game.coverArt);
-    const [erroredSrc, setErroredSrc] = useState<string>();
-    const importRef = useRef<HTMLInputElement>(null);
+    const cover = useCover(game.coverArt);
     const coverInputRef = useRef<HTMLInputElement>(null);
     const aspect = getSystemAspectRatio(game.genre);
-    const hasArt = !!coverSrc && erroredSrc !== coverSrc;
     const hasCheevos = raEnabled && !!game.core && consoleIdFor(game.core, game.fileName ?? '') != null;
-    const hasCustomCover = !!game.autoCoverArt && !!game.coverArt && game.coverArt !== game.autoCoverArt;
+    const customCover = hasCustomCover(game);
 
-    const tabs: GameTab[] = ['saves', ...(hasCheevos ? ['achievements' as const] : []), 'details'];
+    const tabs = GAME_TABS.filter(t => t !== 'achievements' || hasCheevos);
     const active: GameTab = tab && tabs.includes(tab) ? tab : 'saves';
     const category = getSystemCategory(game.core);
-    const files = game.discNames ?? (game.fileName ? [game.fileName] : []);
+    const files = gameFileNames(game);
 
     return (
         <div className="flex flex-col md:h-full">
             <header className="px-5 md:px-12 pt-5 md:pt-8 flex items-start gap-4 md:gap-6 select-none">
-                <button
-                    type="button"
-                    onClick={onBack}
-                    aria-label="Back to library"
-                    data-pad-nodefault
-                    {...tilt}
-                    className="pad-hover mt-1 md:mt-3 w-11 h-11 shrink-0 rounded-full border-2 border-fg flex items-center justify-center hover:bg-fg/10 pad-focus:bg-fg/10 active:bg-fg active:text-page"
-                >
-                    <ArrowLeft className="w-5 h-5" strokeWidth={1.75} />
-                </button>
+                <BackButton label="Back to library" onClick={onBack} className="mt-1 md:mt-3 w-11 h-11" />
                 <div className="min-w-0 metro-enter">
                     <p className="text-xs font-semibold uppercase tracking-[0.1em] break-words">
                         {category === 'Other' ? game.genre : `${category} · ${game.genre}`}
@@ -94,15 +79,15 @@ export const GamePage = memo(function GamePage({
                         className={`relative self-center shrink-0 ${aspect > 1 ? 'w-(--cover-size)' : 'h-(--cover-size)'} bg-surface metro-enter overflow-hidden`}
                         style={{ aspectRatio: aspect, animationDelay: '0.05s' }}
                     >
-                        {hasArt ? (
+                        {cover.src ? (
                             <Image
-                                src={coverSrc}
+                                src={cover.src}
                                 alt=""
                                 fill
                                 sizes="(min-width: 768px) 26rem, 14rem"
-                                priority
+                                loading="eager"
                                 draggable={false}
-                                onError={() => setErroredSrc(coverSrc)}
+                                onError={cover.onError}
                                 style={{ objectFit: game.coverArtFit || 'cover' }}
                             />
                         ) : (
@@ -126,7 +111,7 @@ export const GamePage = memo(function GamePage({
                 <section className="flex-1 min-w-0 min-h-0 flex flex-col metro-enter" style={{ animationDelay: '0.12s' }}>
                     <Pivot
                         size="section"
-                        items={tabs.map(t => ({ key: t, label: TAB_LABEL[t] }))}
+                        items={tabs.map(t => ({ key: t, label: t }))}
                         active={active}
                         onSelect={onTab}
                         ariaLabel={`${game.title} sections`}
@@ -139,11 +124,9 @@ export const GamePage = memo(function GamePage({
                                 gameName={gameSaveName(game)}
                                 gameTitle={game.title}
                                 onDuplicateError={onDuplicateError}
-                                importRef={importRef}
                                 onLoad={slot => onPlay(game, slot)}
                                 loadLabel="Play from here"
                                 initialTab={saveStatesEnabled ? 'state' : 'save'}
-                                toolbar={<Button onClick={() => importRef.current?.click()} className="shrink-0">import</Button>}
                             />
                         )}
 
@@ -170,11 +153,11 @@ export const GamePage = memo(function GamePage({
                                         {files.map(f => <span key={f} className="block break-all">{f}</span>)}
                                     </dd>
                                     <dt className="text-subtle">Cover</dt>
-                                    <dd>{hasCustomCover ? 'Your own image' : game.coverArt ? 'Found automatically' : 'None found'}</dd>
+                                    <dd>{customCover ? 'Your own image' : game.coverArt ? 'Found automatically' : 'None found'}</dd>
                                 </dl>
                                 <SectionHeader title="Manage" />
                                 <NavCard idx={0} title="upload cover" subtitle="Use your own image for this game's tile." onClick={() => coverInputRef.current?.click()} />
-                                {hasCustomCover && (
+                                {customCover && game.autoCoverArt && (
                                     <NavCard idx={1} title="use automatic cover" subtitle="Go back to the box art found for this game." onClick={() => onResetCover(game.id)} />
                                 )}
                                 <NavCard idx={2} title="change system" subtitle="Run this game on a different system." onClick={() => onEdit(game)} />

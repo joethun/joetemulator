@@ -31,10 +31,6 @@ export type PendingFile =
   | { files: File[]; zip?: undefined }
   | { zip: File; discs: ZipDiscRef[]; files?: undefined };
 
-export type ViewType = 'library' | 'themes' | 'settings';
-
-/** Page background, as on Windows Phone: dark or light. */
-
 /** The Windows Phone accent colours, in the order the phone listed them. */
 export const ACCENTS: Record<string, string> = {
   lime: '#a4c400', green: '#60a917', emerald: '#008a00', teal: '#00aba9',

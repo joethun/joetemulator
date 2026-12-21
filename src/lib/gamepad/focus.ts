@@ -35,7 +35,7 @@ function coveredBottom(): number {
     return h - top;
 }
 
-export const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function isTextField(el: Element | null): el is HTMLInputElement {
     return el instanceof HTMLInputElement && TEXT_TYPES.has(el.type);
@@ -69,7 +69,7 @@ function isAvailable(el: Element | null, scope: Element): el is HTMLElement {
     return isShown(el);
 }
 
-export function candidatesIn(scope: HTMLElement): HTMLElement[] {
+function candidatesIn(scope: HTMLElement): HTMLElement[] {
     return [...scope.querySelectorAll(FOCUSABLE)].filter((el): el is HTMLElement => isNavigable(el, scope));
 }
 
@@ -369,7 +369,7 @@ function startBox(current: HTMLElement, dir: Dir): Box {
     return r;
 }
 
-export type MovePlan =
+type MovePlan =
     | { kind: 'focus'; target: HTMLElement }
     | { kind: 'scroll'; container: Element; by: number }
     | null;

@@ -1,13 +1,13 @@
 'use client';
 
-import { memo, useState } from 'react';
+import { memo } from 'react';
 import Image from 'next/image';
 import { Game } from '@/types';
 import { getSystemAspectRatio } from '@/lib/constants';
 import { tilt } from '@/lib/tilt';
 import type { GameTab } from '@/hooks/useGameRoute';
 import { useTilePress } from '@/hooks/useTilePress';
-import { useCoverSrc } from '@/lib/cover-storage';
+import { useCover } from '@/lib/cover-storage';
 import { FlyingDots, ProgressBar } from '@/components/emulator/shared';
 
 export interface GameTileHandlers {
@@ -18,7 +18,6 @@ export interface GameTileHandlers {
 
 interface GameCardProps extends GameTileHandlers {
     game: Game;
-    priority?: boolean;
 }
 
 const UploadOverlay = memo(({ progress, isComplete }: { progress?: number; isComplete?: boolean }) => {
@@ -40,15 +39,13 @@ UploadOverlay.displayName = 'UploadOverlay';
  * without art is a plain accent tile with its name. Clicking plays;
  * right-click (or a long press) opens the game's page.
  */
-export const GameCard = memo(({ game, onOpen, onPlay, priority = false }: GameCardProps) => {
+export const GameCard = memo(({ game, onOpen, onPlay }: GameCardProps) => {
     const isUploading = typeof game.progress === 'number';
-    const [erroredSrc, setErroredSrc] = useState<string>();
-    const coverSrc = useCoverSrc(game.coverArt);
+    const { src: coverSrc, onError } = useCover(game.coverArt);
     // A custom cover's object URL resolves asynchronously; render nothing until
     // it does, as while an auto cover is loading.
     const coverPending = game.coverLoading || coverSrc === undefined;
-    const imgError = !!coverSrc && erroredSrc === coverSrc;
-    const hasArt = !coverPending && !!coverSrc && !imgError;
+    const hasArt = !coverPending && !!coverSrc;
     const press = useTilePress(() => onPlay(game), () => onOpen(game, 'saves'));
 
     return (
@@ -78,9 +75,8 @@ export const GameCard = memo(({ game, onOpen, onPlay, priority = false }: GameCa
                     fill
                     sizes="(min-width: 768px) 260px, 50vw"
                     loading="eager"
-                    priority={priority}
                     draggable={false}
-                    onError={() => setErroredSrc(coverSrc)}
+                    onError={onError}
                     style={{ objectFit: game.coverArtFit || 'cover', objectPosition: 'center', userSelect: 'none' }}
                 />
             ) : (

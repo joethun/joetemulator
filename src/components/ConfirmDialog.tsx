@@ -4,8 +4,9 @@ import { useState, useSyncExternalStore } from 'react';
 import { Modal, ModalFooter, ModalHeader } from '@/components/Modal';
 import { Button } from '@/components/Button';
 import { useDelayedUnmount } from '@/hooks/useDelayedUnmount';
+import { createListeners } from '@/lib/utils';
 
-export interface ConfirmOptions {
+interface ConfirmOptions {
     /** Lowercase, as Metro titles are: "delete this game?" */
     title: string;
     /** Small uppercase line above the title (what it's about). */
@@ -21,16 +22,12 @@ export interface ConfirmOptions {
 interface Request { options: ConfirmOptions; resolve: (ok: boolean) => void }
 
 let request: Request | null = null;
-const listeners = new Set<() => void>();
-const subscribe = (cb: () => void) => {
-    listeners.add(cb);
-    return () => { listeners.delete(cb); };
-};
+const { subscribe, emit } = createListeners();
 
 function settle(ok: boolean) {
     const r = request;
     request = null;
-    listeners.forEach(l => l());
+    emit();
     r?.resolve(ok);
 }
 
@@ -43,7 +40,7 @@ export function confirmAction(options: ConfirmOptions): Promise<boolean> {
     return new Promise(resolve => {
         request?.resolve(false);
         request = { options, resolve };
-        listeners.forEach(l => l());
+        emit();
     });
 }
 

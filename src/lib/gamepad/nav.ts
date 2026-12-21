@@ -8,6 +8,7 @@ import {
 } from '@/lib/gamepad/keyboard';
 import { getInputMode, padNavSuspended, setInputMode, subscribeInputMode } from '@/lib/gamepad/state';
 import { readPads, type PadView } from '@/lib/gamepad/layout';
+import { createListeners } from '@/lib/utils';
 
 /**
  * Controller navigation for the whole frontend. Reads every connected pad
@@ -68,7 +69,7 @@ export interface OskView {
     col: number;
 }
 
-export interface PadNavSnapshot {
+interface PadNavSnapshot {
     /** A controller is connected (and has been pressed, which browsers require first). */
     connected: boolean;
     glyphs: GlyphStyle;
@@ -102,8 +103,11 @@ function glyphStyle(id: string): GlyphStyle {
 
 const deadzone = (v: number) => (Math.abs(v) < SCROLL_DEADZONE ? 0 : Math.sign(v) * ((Math.abs(v) - SCROLL_DEADZONE) / (1 - SCROLL_DEADZONE)) ** 2);
 
+const firstNavigable = (scope: HTMLElement, selector: string) =>
+    [...scope.querySelectorAll(selector)].find(el => isNavigable(el, scope));
+
 class PadNav {
-    private listeners = new Set<() => void>();
+    private listeners = createListeners();
     private snapshot = EMPTY;
     private snapshotKey = '';
 
@@ -130,10 +134,7 @@ class PadNav {
     private restoreAt = 0;
     private scrollCache: { el: Element | null; vertical: boolean; until: number } | null = null;
 
-    subscribe = (cb: () => void) => {
-        this.listeners.add(cb);
-        return () => { this.listeners.delete(cb); };
-    };
+    subscribe = this.listeners.subscribe;
     getSnapshot = () => this.snapshot;
     getServerSnapshot = () => EMPTY;
 
@@ -332,8 +333,8 @@ class PadNav {
         const remembered = this.memory.get(scope);
         const fromHistory = () => {
             for (const id of this.history) {
-                const el = scope.querySelector(`[data-pad-id="${CSS.escape(id)}"]`);
-                if (isNavigable(el, scope)) return el;
+                const el = firstNavigable(scope, `[data-pad-id="${CSS.escape(id)}"]`);
+                if (el) return el;
             }
             return null;
         };
@@ -393,10 +394,10 @@ class PadNav {
     }
 
     private search(scope: HTMLElement) {
-        const field = [...scope.querySelectorAll('[data-pad-search]')].find(el => isNavigable(el, scope));
-        if (!isTextField(field ?? null)) return;
-        focusElement(field as HTMLInputElement);
-        this.openOsk(field as HTMLInputElement);
+        const field = firstNavigable(scope, '[data-pad-search]') ?? null;
+        if (!isTextField(field)) return;
+        focusElement(field);
+        this.openOsk(field);
     }
 
     /** Step through a pivot: level 0 is the outermost in the layer, 1 the one inside it. Wraps, as pivots do.
@@ -414,7 +415,7 @@ class PadNav {
 
     /** Start presses the screen's main action (data-pad-start). */
     private primary(scope: HTMLElement) {
-        const target = [...scope.querySelectorAll('[data-pad-start]')].find(el => isNavigable(el, scope));
+        const target = firstNavigable(scope, '[data-pad-start]');
         if (!target) return;
         pulse(target);
         target.click();
@@ -521,7 +522,7 @@ class PadNav {
         if (key === this.snapshotKey) return;
         this.snapshotKey = key;
         this.snapshot = { connected, glyphs: this.glyphs, hints, dimHints, osk };
-        this.listeners.forEach(l => l());
+        this.listeners.emit();
     }
 }
 
@@ -543,14 +544,14 @@ function hintsFor(scope: HTMLElement, focused: HTMLElement | null): Hint[] {
     const back = clearsSearch ? 'clear' : (focused ?? scope).closest<HTMLElement>('[data-pad-back]')?.dataset.padBack;
     if (back) hints.push({ button: 'b', label: back });
 
-    const search = [...scope.querySelectorAll('[data-pad-search]')].find(el => isNavigable(el, scope));
+    const search = firstNavigable(scope, '[data-pad-search]');
     if (search && search !== focused) hints.push({ button: 'y', label: 'search' });
 
     const lists = tablistsIn(scope);
     if (lists.length > 0) hints.push({ button: 'bumpers', label: 'tabs' });
     if (lists.length > 1) hints.push({ button: 'triggers', label: 'sections' });
 
-    const primary = [...scope.querySelectorAll<HTMLElement>('[data-pad-start]')].find(el => isNavigable(el, scope));
+    const primary = firstNavigable(scope, '[data-pad-start]');
     if (primary && primary !== focused) hints.push({ button: 'start', label: primary.dataset.padStart || 'go' });
 
     return hints;

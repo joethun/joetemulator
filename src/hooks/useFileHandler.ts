@@ -1,11 +1,11 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback } from 'react';
 import { Game, PendingFile } from '@/types';
 import { saveGameFile, getGameFile } from '@/lib/rom-storage';
 import { getSystemNameByCore } from '@/lib/constants';
 import { calculateAutoCoverArt, prewarmDat } from '@/lib/files';
 import { detectDiscSet, listZippedDiscs, zippedDiscSources, type DiscSet, type DiscSource } from '@/lib/discs';
 import { detectPendingCore } from '@/lib/detect';
-import { gameFileNames, pendingFileNames, stripExt } from '@/lib/utils';
+import { autoCoverPatch, gameFileNames, pendingFileNames, stripExt } from '@/lib/utils';
 import { useUnloadWarning } from '@/hooks/useUnloadWarning';
 
 const PROGRESS_THROTTLE_MS = 100;
@@ -24,27 +24,13 @@ const uniqueId = () => Date.now() * 1000 + (idCounter++ % 1000);
 
 export function useFileHandler(games: Game[], addGame: (game: Game) => void, ops: FileHandlerOps) {
     const [uploads, setUploads] = useState<Record<number, Game>>({});
-    const snapshots = useRef<Record<number, Game>>({});
-    const active = useRef<Set<number>>(new Set());
     const { showDuplicateError, setPendingFiles, setPendingGame, openSystemPicker, setPendingBatchCore } = ops;
 
     // Warn before the tab closes/refreshes while uploads are in flight so a
     // half-written game file isn't abandoned.
     useUnloadWarning(Object.keys(uploads).length > 0);
 
-    const patchUpload = useCallback((id: number, patch: Partial<Game>) => {
-        setUploads(prev => {
-            if (!prev[id]) return prev;
-            const updated = { ...prev[id], ...patch };
-            snapshots.current[id] = updated;
-            return { ...prev, [id]: updated };
-        });
-    }, []);
-
     const processGameFile = useCallback(async (item: PendingFile, core: string, meta?: Partial<Game>) => {
-        const gameId = uniqueId();
-        const systemName = meta?.genre || getSystemNameByCore(core);
-        const initialCover = meta?.coverArt;
         // Zipped discs are extracted here, inside the visible upload — doing it
         // at drop time is what made the system picker slow to appear.
         const discs: DiscSource[] = item.zip
@@ -52,32 +38,26 @@ export function useFileHandler(games: Game[], addGame: (game: Game) => void, ops
             : item.files.map(f => ({ name: f.name, size: f.size, open: async () => f }));
         const primaryName = discs[0].name;
 
-        const tempGame: Game = {
-            id: gameId,
+        const id = uniqueId();
+        const game: Game = {
+            id,
             title: meta?.title || stripExt(primaryName),
-            genre: systemName,
+            genre: meta?.genre || getSystemNameByCore(core),
             fileName: primaryName,
             discNames: discs.length > 1 ? discs.map(d => d.name) : undefined,
             core,
-            coverArt: initialCover,
-            autoCoverArt: undefined,
-            coverArtFit: initialCover ? (meta?.coverArtFit || 'cover') : undefined,
-            progress: 0,
         };
+        setUploads(prev => ({ ...prev, [id]: { ...game, progress: 0 } }));
+        const patchUpload = (patch: Partial<Game>) =>
+            setUploads(prev => prev[id] ? { ...prev, [id]: { ...prev[id], ...patch } } : prev);
 
-        active.current.add(gameId);
-        snapshots.current[gameId] = tempGame;
-        setUploads(prev => ({ ...prev, [gameId]: tempGame }));
-
-        try {
+        const upload = async () => {
             let lastUpdate = 0;
             const reportProgress = (progress: number) => {
-                if (!active.current.has(gameId)) return;
                 const now = Date.now();
-                if (now - lastUpdate > PROGRESS_THROTTLE_MS || progress >= 100) {
-                    patchUpload(gameId, { progress });
-                    lastUpdate = now;
-                }
+                if (now - lastUpdate <= PROGRESS_THROTTLE_MS && progress < 100) return;
+                patchUpload({ progress });
+                lastUpdate = now;
             };
             // Overall progress spans every disc, weighted by file size. A Blob
             // source reports through the chunked OPFS write; a deflating zip
@@ -89,44 +69,31 @@ export function useFileHandler(games: Game[], addGame: (game: Game) => void, ops
                 const discProgress = (percent: number) =>
                     reportProgress(Math.round(((doneBytes + (d.size * percent) / 100) / totalBytes) * 100));
                 const data = await d.open(discProgress);
-                await saveGameFile(gameId, data, data instanceof Blob ? discProgress : undefined, disc);
+                await saveGameFile(id, data, data instanceof Blob ? discProgress : undefined, disc);
                 doneBytes += d.size;
             }
 
             // Save done — progress sits at 100% while we hash.
             // Hash the OPFS copy to avoid read contention with the original File;
             // for a zipped set it also stands in for the never-materialized primary.
-            patchUpload(gameId, { progress: 100 });
-            const rom = await getGameFile(gameId).catch(() => null) ?? item.files?.[0];
+            patchUpload({ progress: 100 });
+            const rom = await getGameFile(id).catch(() => null) ?? item.files?.[0];
             const cover = rom ? await calculateAutoCoverArt(rom, primaryName, core) : null;
 
             // Apply cover before the overlay fades out so it's visible immediately
-            if (cover && active.current.has(gameId)) {
-                const existing = snapshots.current[gameId];
-                if (existing && (!existing.coverArt || existing.coverArt === existing.autoCoverArt)) {
-                    const updated = { ...existing, coverArt: cover, autoCoverArt: cover, coverArtFit: existing.coverArtFit || 'cover' };
-                    snapshots.current[gameId] = updated;
-                    setUploads(prev => prev[gameId] ? { ...prev, [gameId]: updated } : prev);
-                }
-            }
+            const art = cover ? autoCoverPatch(game, cover) : {};
+            patchUpload(art);
 
             // Now dismiss the overlay
             await delay(800);
-            patchUpload(gameId, { isComplete: true });
+            patchUpload({ isComplete: true });
             await delay(300);
 
-            if (active.current.has(gameId)) {
-                const final = snapshots.current[gameId];
-                if (final) addGame({ ...final, progress: undefined, isComplete: undefined });
-            }
-        } catch (err) {
-            console.error('upload failed:', err);
-        } finally {
-            active.current.delete(gameId);
-            delete snapshots.current[gameId];
-            setUploads(prev => { const next = { ...prev }; delete next[gameId]; return next; });
-        }
-    }, [addGame, patchUpload]);
+            addGame({ ...game, ...art });
+        };
+        await upload().catch(err => console.error('upload failed:', err));
+        setUploads(prev => { const next = { ...prev }; delete next[id]; return next; });
+    }, [addGame]);
 
     const handleIncomingFiles = useCallback(async (files: File[]) => {
         if (!files.length) return;

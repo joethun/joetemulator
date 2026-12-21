@@ -1,4 +1,5 @@
 import { loadJSON, saveJSON, parseNumberRecord } from '@/lib/local-storage';
+import { groupBy } from '@/lib/utils';
 
 const isNumber = (v: unknown): v is number => typeof v === 'number';
 
@@ -18,24 +19,11 @@ export interface ControllerPort {
 
 /** Parse `port:deviceId:description` lines from {@link GameController.getControllerPortInfoRaw}. */
 export function parseControllerPortInfo(raw: string): ControllerPort[] {
-    const byPort = new Map<number, ControllerDevice[]>();
-    for (const line of raw.split('\n')) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        const colon1 = trimmed.indexOf(':');
-        const colon2 = colon1 >= 0 ? trimmed.indexOf(':', colon1 + 1) : -1;
-        if (colon2 < 0) continue;
-        const port = Number(trimmed.slice(0, colon1));
-        const id   = Number(trimmed.slice(colon1 + 1, colon2));
-        const name = trimmed.slice(colon2 + 1);
-        if (!Number.isInteger(port) || !Number.isInteger(id) || !name) continue;
-        const arr = byPort.get(port);
-        if (arr) arr.push({ id, name });
-        else byPort.set(port, [{ id, name }]);
-    }
-    return [...byPort.entries()]
+    const rows = Array.from(raw.matchAll(/^\s*(\d+):(\d+):(.+?)\s*$/gm),
+        ([, port, id, name]) => ({ port: Number(port), id: Number(id), name }));
+    return [...groupBy(rows, r => r.port)]
         .sort(([a], [b]) => a - b)
-        .map(([port, devices]) => ({ port, devices, currentDevice: null }));
+        .map(([port, devices]) => ({ port, devices: devices.map(({ id, name }) => ({ id, name })), currentDevice: null }));
 }
 
 /** Keyed per-game (not per-core): the user might want one PSX title on DualShock

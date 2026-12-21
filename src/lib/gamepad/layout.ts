@@ -46,7 +46,7 @@ function triggerButton(pad: Gamepad, axis: number, digital: number) {
     return { pressed: value > 0.5 || !!pad.buttons[digital]?.pressed, value };
 }
 
-export function standardView(pad: Gamepad): PadView {
+function standardView(pad: Gamepad): PadView {
     if (!isLinuxLayout(pad)) return pad;
     const buttons = LINUX_BUTTONS.map(raw => (raw >= 0 ? pad.buttons[raw] ?? RELEASED : RELEASED));
     const hx = pad.axes[LINUX_HAT[0]] ?? 0;

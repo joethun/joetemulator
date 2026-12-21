@@ -11,7 +11,7 @@ export interface PadButton {
 }
 
 /** What a tile shows and does for one button. */
-export interface TileState {
+interface TileState {
     /** The bound key or pad input, compact; null when unbound. */
     binding: string | null;
     listening: boolean;
@@ -85,8 +85,14 @@ export function ControllerLayout({ buttons, tile }: ControllerLayoutProps) {
     const pick = (ids: number[]) => ids.map(id => byId.get(id)).filter((b): b is PadButton => !!b);
     const inCluster = (c: Cluster) => [...byId.values()].filter(b => SPOTS[b.id]?.cluster === c);
 
-    let n = 0;
-    const renderTile = (b: PadButton) => <ControlTile key={b.id} button={b} state={tile(b)} idx={n++} />;
+    const left = pick(SHOULDERS_LEFT);
+    const right = pick(SHOULDERS_RIGHT);
+    // The order the tiles come in: by cluster, then the shoulders and the rest.
+    const order = [
+        ...inCluster('dpad'), ...inCluster('face'), ...pick(MIDDLE), ...inCluster('lstick'), ...inCluster('rstick'),
+        ...pick(STICK_CLICKS), ...left, ...right, ...other,
+    ];
+    const renderTile = (b: PadButton) => <ControlTile key={b.id} button={b} state={tile(b)} idx={order.indexOf(b)} />;
     const renderCluster = (c: Cluster, fallback: string) => {
         const items = inCluster(c);
         if (!items.length) return null;
@@ -110,8 +116,6 @@ export function ControllerLayout({ buttons, tile }: ControllerLayoutProps) {
         </figure>
     ) : null;
 
-    const left = pick(SHOULDERS_LEFT);
-    const right = pick(SHOULDERS_RIGHT);
     const dpad = renderCluster('dpad', 'd-pad');
     const face = renderCluster('face', 'buttons');
     const middle = row(pick(MIDDLE));

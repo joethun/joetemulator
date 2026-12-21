@@ -1,14 +1,16 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect } from 'react';
+import { createListeners } from '@/lib/utils';
 
 /**
  * What the person is driving the page with. 'gamepad' is written to
  * <html data-input="gamepad"> so CSS can draw the controller's focus ring
  * and set the mouse cursor aside.
  */
-export type InputMode = 'pointer' | 'keyboard' | 'gamepad';
+type InputMode = 'pointer' | 'keyboard' | 'gamepad';
 
 let mode: InputMode = 'pointer';
-const modeListeners = new Set<() => void>();
+const listeners = createListeners();
+export const subscribeInputMode = listeners.subscribe;
 
 export const getInputMode = () => mode;
 
@@ -17,16 +19,7 @@ export function setInputMode(next: InputMode) {
     mode = next;
     if (next === 'gamepad') document.documentElement.dataset.input = 'gamepad';
     else delete document.documentElement.dataset.input;
-    modeListeners.forEach(l => l());
-}
-
-export function subscribeInputMode(cb: () => void) {
-    modeListeners.add(cb);
-    return () => { modeListeners.delete(cb); };
-}
-
-export function useInputMode(): InputMode {
-    return useSyncExternalStore(subscribeInputMode, getInputMode, () => 'pointer');
+    listeners.emit();
 }
 
 /** How many things are holding the controller for themselves right now. */

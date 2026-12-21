@@ -4,8 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { Runtime, type RuntimeOptions, type DiscInfo } from '@/lib/ra/runtime';
 import type { EmulatorPhase } from '@/lib/ra/types';
 import {
-    isStateDuplicate, getNextSlotKey, getSlotKeys, stampSlot,
-    getStateBytes, putStateBytes, scheduleStateThumbnail, persistStateThumbnailNow, snapshotCover,
+    isStateDuplicate, claimSlot, getSlotKeys,
+    getStateBytes, putStateBytes, saveStateThumbnail, snapshotCover,
     notifyEmulator, getStateCheevosProgress, putStateCheevosProgress,
     isBlankSave, type SlotRef,
 } from '@/lib/savestates';
@@ -225,17 +225,10 @@ export function useEmulator(): EmulatorSession {
             // Capture now — save-on-exit tears the canvas down before any async work.
             const snapshot = snapshotCover(gc.videoCanvas, gc.getDisplayAspect());
 
-            const slotKey = getNextSlotKey(game);
-            stampSlot(slotKey);
+            const slotKey = claimSlot(game);
             await Promise.all([putStateBytes(slotKey, bytes), putStateCheevosProgress(slotKey, progress)]);
             if (source !== 'exit') notifyEmulator({ type: 'save', source });
-            if (snapshot) {
-                // Exit-saves await the thumbnail inline — the caller is about
-                // to reload the page, so the deferred RAF/idle encode would
-                // never run.
-                if (source === 'exit') await persistStateThumbnailNow(slotKey, game, snapshot);
-                else scheduleStateThumbnail(slotKey, game, snapshot);
-            }
+            await saveStateThumbnail(slotKey, game, snapshot, source === 'exit');
         } catch (e) {
             console.error('save state failed:', e);
         }
@@ -260,14 +253,10 @@ export function useEmulator(): EmulatorSession {
             const snapshot = snapshotCover(gc.videoCanvas, gc.getDisplayAspect());
             gc.flushSRAM();
             if (await isStateDuplicate(game, bytes, 'save')) return;
-            const slotKey = getNextSlotKey(game, 'save');
-            stampSlot(slotKey);
+            const slotKey = claimSlot(game, 'save');
             if (!await putStateBytes(slotKey, bytes, 'save')) return;
             if (!onExit) notifyEmulator({ type: 'save', source: 'manual' });
-            if (snapshot) {
-                if (onExit) await persistStateThumbnailNow(slotKey, game, snapshot);
-                else scheduleStateThumbnail(slotKey, game, snapshot);
-            }
+            await saveStateThumbnail(slotKey, game, snapshot, onExit);
         } catch (e) {
             console.error('save file capture failed:', e);
         }
@@ -378,6 +367,65 @@ export function useEmulator(): EmulatorSession {
         setStatus(IDLE_STATUS);
     }, [flushExitSave, stopSaveWatch]);
 
+    const boot = useCallback(async (args: StartArgs) => {
+        if (runtimeRef.current) await stop();
+
+        const canvas = await new Promise<HTMLCanvasElement>(resolve => {
+            canvasReadyResolvers.current.push(resolve);
+            setCanvasEpoch(e => e + 1);
+        });
+
+        startArgsRef.current = args;
+        const { opts = {}, gameTitle, ...runtimeOpts } = args;
+
+        const statesEnabled = opts.saveStates ?? true;
+        setStatus({
+            ...IDLE_STATUS,
+            phase: 'loading-core',
+            game: runtimeOpts.gameBaseName,
+            title: gameTitle ?? runtimeOpts.gameBaseName,
+            system: runtimeOpts.system,
+            statesEnabled,
+        });
+        // saveState/loadState check this, which also covers autoload,
+        // autosave and save on exit.
+        statesEnabledRef.current = statesEnabled;
+
+        const rt = new Runtime();
+        runtimeRef.current = rt;
+        await rt.start({
+            ...runtimeOpts,
+            canvas,
+            bindings: bindingsRef.current!,
+            handlers: {
+                onSaveState: () => saveState('manual'),
+                onLoadState: () => loadState(undefined, 'manual'),
+                onMenu: () => window.dispatchEvent(new Event(EMULATOR_MENU_EVENT)),
+            },
+            onPhase: (p, m) => patchStatus(m ? { phase: p, message: m } : { phase: p }),
+        });
+
+        patchStatus({ phase: 'running', paused: false, libretroCore: rt.libretroName });
+
+        saveOnExitRef.current = opts.saveOnExit ?? false;
+
+        const { cheevos } = opts;
+        const credentials = cheevos ? loadCredentials() : null;
+        cheevosRef.current = cheevos && credentials
+            ? startCheevos(rt, runtimeOpts.system, cheevos.hardcore, credentials)
+            : null;
+
+        if (opts.saveFiles) startSaveWatch();
+        if (opts.loadSlot) loadState(opts.loadSlot, 'manual');
+        else if (opts.autoLoad) loadState(undefined, 'auto');
+        if (opts.autoSave && statesEnabled) {
+            const ms = Math.max(MIN_AUTOSAVE_MS, opts.autoSaveInterval ?? DEFAULT_AUTOSAVE_MS);
+            autoSaveTimerRef.current = setInterval(() => {
+                if (runtimeRef.current && !document.hidden) saveState('auto');
+            }, ms);
+        }
+    }, [stop, saveState, loadState, startSaveWatch, patchStatus]);
+
     const start: EmulatorSession['start'] = useCallback(async (args) => {
         if (!canvasRef.current) {
             throw new Error('useEmulator: canvasRef has no current canvas. Render <EmulatorView session={...}/> before calling start().');
@@ -387,74 +435,15 @@ export function useEmulator(): EmulatorSession {
         if (startingRef.current) return;
         startingRef.current = true;
         try {
-            if (runtimeRef.current) await stop();
-
-            const canvas = await new Promise<HTMLCanvasElement>(resolve => {
-                canvasReadyResolvers.current.push(resolve);
-                setCanvasEpoch(e => e + 1);
-            });
-
-            startArgsRef.current = args;
-            const { opts: userOpts = {}, gameTitle, ...runtimeOpts } = args;
-
-            const statesEnabled = userOpts.saveStates ?? true;
-            setStatus({
-                ...IDLE_STATUS,
-                phase: 'loading-core',
-                game: runtimeOpts.gameBaseName,
-                title: gameTitle ?? runtimeOpts.gameBaseName,
-                system: runtimeOpts.system,
-                statesEnabled,
-            });
-            // saveState/loadState check this, which also covers autoload,
-            // autosave and save on exit.
-            statesEnabledRef.current = statesEnabled;
-
-            const rt = new Runtime();
-            runtimeRef.current = rt;
-
-            try {
-                await rt.start({
-                    ...runtimeOpts,
-                    canvas,
-                    bindings: bindingsRef.current!,
-                    handlers: {
-                        onSaveState: () => saveState('manual'),
-                        onLoadState: () => loadState(undefined, 'manual'),
-                        onMenu: () => window.dispatchEvent(new Event(EMULATOR_MENU_EVENT)),
-                    },
-                    onPhase: (p, m) => patchStatus(m ? { phase: p, message: m } : { phase: p }),
-                });
-
-                patchStatus({ phase: 'running', paused: false, libretroCore: rt.libretroName });
-
-                saveOnExitRef.current = userOpts.saveOnExit ?? false;
-
-                const { cheevos } = userOpts;
-                const credentials = cheevos ? loadCredentials() : null;
-                cheevosRef.current = cheevos && credentials
-                    ? startCheevos(rt, runtimeOpts.system, cheevos.hardcore, credentials)
-                    : null;
-
-                if (userOpts.saveFiles) startSaveWatch();
-                if (userOpts.loadSlot) loadState(userOpts.loadSlot, 'manual');
-                else if (userOpts.autoLoad) loadState(undefined, 'auto');
-                if (userOpts.autoSave && statesEnabled) {
-                    const ms = Math.max(MIN_AUTOSAVE_MS, userOpts.autoSaveInterval ?? DEFAULT_AUTOSAVE_MS);
-                    autoSaveTimerRef.current = setInterval(() => {
-                        if (runtimeRef.current && !document.hidden) saveState('auto');
-                    }, ms);
-                }
-            } catch (e) {
-                const msg = e instanceof Error ? e.message : String(e);
-                console.error('emulator start failed:', e);
-                patchStatus({ error: msg, phase: 'error' });
-                await stop();
-            }
-        } finally {
-            startingRef.current = false;
+            await boot(args);
+        } catch (e) {
+            console.error('emulator start failed:', e);
+            await stop().catch(err => console.error('emulator stop failed:', err));
+            // After stop(), which resets the status.
+            patchStatus({ error: e instanceof Error ? e.message : String(e), phase: 'error' });
         }
-    }, [stop, saveState, loadState, startSaveWatch, patchStatus]);
+        startingRef.current = false;
+    }, [boot, stop, patchStatus]);
 
     const switchCore = useCallback(async (libretroName: string) => {
         const prev = startArgsRef.current;

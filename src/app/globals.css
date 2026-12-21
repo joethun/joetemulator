@@ -131,8 +131,6 @@ input::placeholder {
 
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
-.animate-fade-in { animation: fadeIn 0.3s var(--ease-metro) both; }
-.animate-fade-out { animation: fadeOut 0.2s ease-out forwards; }
 
 /* Content entrance. --enter-x flips the direction (pivot going back). */
 @keyframes metro-enter {

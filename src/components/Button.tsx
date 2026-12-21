@@ -1,7 +1,7 @@
 'use client';
 
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
-import type { LucideIcon } from 'lucide-react';
+import { ArrowLeft, type LucideIcon } from 'lucide-react';
 import { tilt } from '@/lib/tilt';
 
 type Variant = 'default' | 'primary' | 'danger';
@@ -32,42 +32,37 @@ export function Button({ variant = 'default', className = '', type = 'button', c
     );
 }
 
-interface RoundButtonProps {
-    icon: LucideIcon;
-    label: string;
-    onClick: () => void;
-    /** Shows the label under the circle, as in an app bar. */
-    showLabel?: boolean;
-    variant?: 'default' | 'danger';
-    disabled?: boolean;
-    pressed?: boolean;
-    className?: string;
-}
-
-/** The app bar's circled glyph with a lowercase label underneath. */
-export function RoundButton({
-    icon: Icon, label, onClick, showLabel = true, variant = 'default', disabled, pressed, className = '',
-}: RoundButtonProps) {
-    // A controller lights the circle as hover does.
-    const ring = variant === 'danger'
-        ? 'border-danger text-danger group-hover:bg-danger group-hover:text-white group-pad-focus:bg-danger group-pad-focus:text-white'
-        : 'border-current group-hover:bg-fg/10 group-active:bg-fg group-active:text-page group-pad-focus:bg-fg/10';
+/** The circled back arrow beside a page or panel title. */
+export function BackButton({ label = 'Back', onClick, className }: { label?: string; onClick: () => void; className: string }) {
     return (
         <button
             type="button"
             onClick={onClick}
-            disabled={disabled}
             aria-label={label}
-            aria-pressed={pressed}
-            title={showLabel ? undefined : label}
-            className={`pad-hover group flex flex-col items-center gap-1 select-none disabled:opacity-40 disabled:pointer-events-none ${showLabel ? 'w-[4.5rem]' : ''} ${className}`}
+            // B goes back too, so a controller starts on the page's content.
+            data-pad-nodefault
+            {...tilt}
+            className={`pad-hover shrink-0 rounded-full border-2 border-fg flex items-center justify-center hover:bg-fg/10 pad-focus:bg-fg/10 active:bg-fg active:text-page ${className}`}
         >
-            <span {...tilt} className={`w-11 h-11 rounded-full border-2 flex items-center justify-center transition-colors duration-150 ${ring}`}>
+            <ArrowLeft className="w-5 h-5" strokeWidth={1.75} />
+        </button>
+    );
+}
+
+/** The app bar's circled glyph with a lowercase label underneath. */
+export function RoundButton({ icon: Icon, label, onClick }: { icon: LucideIcon; label: string; onClick: () => void }) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            aria-label={label}
+            className="pad-hover group w-[4.5rem] flex flex-col items-center gap-1 select-none"
+        >
+            {/* A controller lights the circle as hover does. */}
+            <span {...tilt} className="w-11 h-11 rounded-full border-2 border-current flex items-center justify-center transition-colors duration-150 group-hover:bg-fg/10 group-active:bg-fg group-active:text-page group-pad-focus:bg-fg/10">
                 <Icon className="w-5 h-5" strokeWidth={1.75} />
             </span>
-            {showLabel && (
-                <span className={`text-xs leading-tight text-center ${variant === 'danger' ? 'text-danger' : ''}`}>{label}</span>
-            )}
+            <span className="text-xs leading-tight text-center">{label}</span>
         </button>
     );
 }

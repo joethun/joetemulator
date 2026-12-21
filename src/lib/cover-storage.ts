@@ -6,10 +6,9 @@ import { opfsDir, removeByPrefix, writeFile } from '@/lib/opfs';
 // reference — a base64 data URL there filled the quota after a few images and
 // the library silently stopped persisting.
 
-const COVER_DIR = 'covers';
 const REF_PREFIX = 'custom-cover:';
 
-const getDir = () => opfsDir(COVER_DIR);
+const getDir = opfsDir('covers');
 
 export const isCustomCoverRef = (src: string | undefined): src is string =>
     !!src?.startsWith(REF_PREFIX);
@@ -80,7 +79,7 @@ export async function saveCustomCover(gameId: number, image: Blob): Promise<stri
  * cover references resolve to an object URL. `undefined` while a reference is
  * still resolving, `null` when there is no cover or its file is missing.
  */
-export function useCoverSrc(src: string | undefined): string | null | undefined {
+function useCoverSrc(src: string | undefined): string | null | undefined {
     const [resolved, setResolved] = useState<{ ref: string; url: string | null } | null>(null);
 
     useEffect(() => {
@@ -93,6 +92,16 @@ export function useCoverSrc(src: string | undefined): string | null | undefined 
     if (!isCustomCoverRef(src)) return src ?? null;
     if (settled.has(src)) return settled.get(src);
     return resolved?.ref === src ? resolved.url : undefined;
+}
+
+/**
+ * A `Game.coverArt` value as something to render: its `src` as above, also
+ * `null` once the image failed to load, and the image's error handler.
+ */
+export function useCover(coverArt: string | undefined) {
+    const src = useCoverSrc(coverArt);
+    const [failed, setFailed] = useState<string | null>();
+    return { src: src && src === failed ? null : src, onError: () => setFailed(src) };
 }
 
 /** Move a legacy data-URL cover into OPFS. Returns the new reference, or the

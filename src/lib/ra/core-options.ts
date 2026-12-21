@@ -62,30 +62,19 @@ export function parseCoreOptions(raw: string, libretroName?: string): CoreOption
 
 const storageKey = (libretroName: string) => `${STORAGE_PREFIX}${libretroName}`;
 
-const loadStoredCoreOptions = (libretroName: string): Record<string, string> =>
+/**
+ * The options the user has set for a core, applied over its own defaults at boot.
+ *
+ * why: nothing else is forced on, ppsspp_force_lag_sync in particular. It makes
+ * PPSSPP's emu thread sleep to track real time, while the browser main thread
+ * busy-waits for each frame (Emscripten can't block the main thread). How long
+ * it spins depends on the lag-sync clock's phase, which every save state
+ * save/load resets, so sessions randomly flip into ~2x main-thread blocking and lag.
+ */
+export const loadStoredCoreOptions = (libretroName: string): Record<string, string> =>
     loadStringRecord(storageKey(libretroName));
 
 export const saveStoredCoreOption = (libretroName: string, key: string, value: string): void =>
     setStringRecordEntry(storageKey(libretroName), key, value);
 
 export const clearStoredCoreOptions = (libretroName: string): void => removeKey(storageKey(libretroName));
-
-/**
- * Options forced on at boot for specific cores, applied before any user-saved
- * overrides. Users can still toggle these off in the Core Options panel; their
- * choice is then persisted and wins on subsequent boots.
- *
- * why: don't force ppsspp_force_lag_sync on. It makes PPSSPP's emu thread
- * sleep to track real time, while the browser main thread busy-waits for each
- * frame (Emscripten can't block the main thread). How long it spins depends on
- * the lag-sync clock's phase, which every save state save/load resets, so
- * sessions randomly flip into ~2x main-thread blocking and lag.
- */
-const CORE_FORCED_DEFAULTS: Record<string, Record<string, string>> = {};
-
-/** Option values to apply over the core's defaults: forced defaults, then the
- *  user's saved choices (which win). */
-export const getCoreOptionOverrides = (libretroName: string): Record<string, string> => ({
-    ...CORE_FORCED_DEFAULTS[libretroName],
-    ...loadStoredCoreOptions(libretroName),
-});

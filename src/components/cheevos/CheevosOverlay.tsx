@@ -5,6 +5,7 @@ import { Crown, Info, Medal, Trophy, TriangleAlert } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { RAAchievement } from '@/lib/cheevos/types';
 import { dismissCheevosToast, useCheevos, type CheevosToast, type ToastKind } from '@/lib/cheevos/store';
+import { afterPaint } from '@/lib/utils';
 import { Badge } from '@/components/cheevos/Badge';
 import { Chip } from '@/components/cheevos/AchievementsView';
 
@@ -25,7 +26,7 @@ const KIND_ICON: Record<ToastKind, LucideIcon> = {
  */
 export const CheevosOverlay = memo(({ onOpenAchievement }: {
     /** Opens the Achievements tab scrolled to (and highlighting) this achievement. */
-    onOpenAchievement?: (id: number) => void;
+    onOpenAchievement: (id: number) => void;
 }) => {
     const { toasts, challenges, progress, trackers } = useCheevos();
 
@@ -48,7 +49,7 @@ export const CheevosOverlay = memo(({ onOpenAchievement }: {
                             <Tile
                                 key={c.id}
                                 label={c.title}
-                                onClick={onOpenAchievement ? () => onOpenAchievement(c.id) : undefined}
+                                onClick={() => onOpenAchievement(c.id)}
                             >
                                 <Badge url={c.badgeUrl} size={40} />
                             </Tile>
@@ -87,19 +88,17 @@ function Tile({ children, label, onClick }: {
 // Memoized: tracker updates (up to once a frame) re-render the overlay.
 const Toast = memo(function Toast({ toast, onOpenAchievement }: {
     toast: CheevosToast;
-    onOpenAchievement?: (id: number) => void;
+    onOpenAchievement: (id: number) => void;
 }) {
     const [visible, setVisible] = useState(false);
 
     useEffect(() => {
-        // Double rAF so the opacity:0 frame commits before the fade-in starts.
-        let raf2 = 0;
-        const raf1 = requestAnimationFrame(() => { raf2 = requestAnimationFrame(() => setVisible(true)); });
+        // The opacity:0 frame has to be painted for the fade-in to run.
+        const cancelShow = afterPaint(() => setVisible(true));
         const hide = setTimeout(() => setVisible(false), VISIBLE_MS[toast.kind]);
         const remove = setTimeout(() => dismissCheevosToast(toast.id), VISIBLE_MS[toast.kind] + FADE_MS);
         return () => {
-            cancelAnimationFrame(raf1);
-            cancelAnimationFrame(raf2);
+            cancelShow();
             clearTimeout(hide);
             clearTimeout(remove);
         };
@@ -113,8 +112,7 @@ const Toast = memo(function Toast({ toast, onOpenAchievement }: {
             description={toast.description}
             badgeUrl={toast.badgeUrl}
             chip={toast.points ? `${toast.points} pts` : null}
-            onClick={onOpenAchievement && toast.achievementId != null
-                ? () => onOpenAchievement(toast.achievementId!) : undefined}
+            onClick={toast.achievementId != null ? () => onOpenAchievement(toast.achievementId!) : undefined}
         />
     );
 });
@@ -123,7 +121,7 @@ const Toast = memo(function Toast({ toast, onOpenAchievement }: {
  *  after the session clears it. */
 function ProgressToast({ progress, onOpenAchievement }: {
     progress: RAAchievement | null;
-    onOpenAchievement?: (id: number) => void;
+    onOpenAchievement: (id: number) => void;
 }) {
     const [shown, setShown] = useState(progress);
     const [entered, setEntered] = useState(false);
@@ -131,12 +129,7 @@ function ProgressToast({ progress, onOpenAchievement }: {
     const active = progress !== null;
 
     useEffect(() => {
-        if (active) {
-            // Double rAF so the opacity:0 frame commits before the fade-in starts.
-            let raf2 = 0;
-            const raf1 = requestAnimationFrame(() => { raf2 = requestAnimationFrame(() => setEntered(true)); });
-            return () => { cancelAnimationFrame(raf1); cancelAnimationFrame(raf2); };
-        }
+        if (active) return afterPaint(() => setEntered(true));
         const remove = setTimeout(() => { setEntered(false); setShown(null); }, FADE_MS);
         return () => clearTimeout(remove);
     }, [active]);
@@ -152,7 +145,7 @@ function ProgressToast({ progress, onOpenAchievement }: {
                 description={shown.description}
                 badgeUrl={shown.badgeUrl}
                 chip={shown.measuredProgress}
-                onClick={onOpenAchievement ? () => onOpenAchievement(shown.id) : undefined}
+                onClick={() => onOpenAchievement(shown.id)}
             />
         </div>
     );

@@ -10,16 +10,7 @@ export const SHADER_DISABLED = 'disabled';
 
 export type ShaderCategory = 'crt' | 'scaling' | 'effects';
 
-export interface ShaderOption {
-    key: string;
-    label: string;
-    /** null for the special "Disabled" entry. */
-    category: ShaderCategory | null;
-}
-
-const CATALOGUE: ShaderOption[] = [
-    { key: SHADER_DISABLED,        label: 'Disabled',     category: null      },
-
+export const SHADER_OPTIONS: { key: string; label: string; category: ShaderCategory }[] = [
     { key: 'crt-aperture.glslp',   label: 'CRT Aperture', category: 'crt'     },
     { key: 'crt-easymode.glslp',   label: 'CRT Easymode', category: 'crt'     },
     { key: 'crt-geom.glslp',       label: 'CRT Geom',     category: 'crt'     },
@@ -37,8 +28,6 @@ const CATALOGUE: ShaderOption[] = [
 
     { key: 'mix-frames',           label: 'Mix Frames',   category: 'effects' },
 ];
-
-export const getShaderOptions = (): ShaderOption[] => CATALOGUE;
 
 /** Write the shader files into the core's FS. Returns true if a shader was written. */
 export async function writeShaderFiles(mod: LibretroModule, name: string): Promise<boolean> {

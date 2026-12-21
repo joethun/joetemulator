@@ -2,7 +2,7 @@ import { bootFiles, type BootFiles } from '@/lib/discs';
 import { ensureAudioPatch } from '@/lib/ra/audio';
 import { resolveLibretroCore } from '@/lib/ra/cores';
 import {
-    parseCoreOptions, getCoreOptionOverrides, saveStoredCoreOption, clearStoredCoreOptions,
+    parseCoreOptions, loadStoredCoreOptions, saveStoredCoreOption, clearStoredCoreOptions,
     type CoreOption,
 } from '@/lib/ra/core-options';
 import {
@@ -152,8 +152,8 @@ export class Runtime {
 
         // Replay persisted core option overrides now that the core is live,
         // having first noted what the core came up with.
-        this.noteCoreDefaults({});
-        for (const [key, value] of Object.entries(getCoreOptionOverrides(libretroName))) {
+        this.readOptions({});
+        for (const [key, value] of Object.entries(loadStoredCoreOptions(libretroName))) {
             gc.setVariable(key, value);
         }
 
@@ -174,7 +174,7 @@ export class Runtime {
             }
         }
 
-        this.srmTimer = setInterval(() => gc.flushSRAM(),SRM_SYNC_INTERVAL_MS);
+        this.srmTimer = setInterval(() => gc.flushSRAM(), SRM_SYNC_INTERVAL_MS);
 
         // Re-apply the user's last shader. Swallow errors so a missing/renamed
         // shader doesn't break the boot — the core just runs without one.
@@ -191,33 +191,27 @@ export class Runtime {
         this.input.setBindings(filterBindingsToButtons(b, this.allowedRetroIds));
     }
 
-    /** Parse the core's live option dump. Callers must guard on this.gc/this.resolved. */
-    private parsedCoreOptions(): CoreOption[] {
-        return parseCoreOptions(this.gc!.getCoreOptionsRaw(), this.resolved!.libretroName).map(opt => {
-            const d = this.coreDefaults[opt.key];
-            return d !== undefined && opt.choices.includes(d) ? { ...opt, defaultValue: d } : opt;
+    /**
+     * The core's live options, given the ones the user has set. Records the
+     * value of each option not set and not seen before as its default, so
+     * options a core only lists later are caught the first time they're read.
+     */
+    private readOptions(userSet: Record<string, string>): CoreOption[] {
+        if (!this.gc || !this.resolved) return [];
+        return parseCoreOptions(this.gc.getCoreOptionsRaw(), this.resolved.libretroName).map(opt => {
+            if (!(opt.key in this.coreDefaults) && !(opt.key in userSet)) this.coreDefaults[opt.key] = opt.current;
+            const booted = this.coreDefaults[opt.key];
+            return {
+                ...opt,
+                defaultValue: booted !== undefined && opt.choices.includes(booted) ? booted : opt.defaultValue,
+                // Set live via setVariable, but the core still reports its own value.
+                current: userSet[opt.key] || opt.current,
+            };
         });
     }
 
-    /**
-     * Record the current value of every option not yet recorded and not set by
-     * the user (in `overrides`). Options a core only lists later are caught
-     * the first time they're read.
-     */
-    private noteCoreDefaults(overrides: Record<string, string>): void {
-        for (const opt of parseCoreOptions(this.gc!.getCoreOptionsRaw(), this.resolved!.libretroName)) {
-            if (!(opt.key in this.coreDefaults) && !(opt.key in overrides)) this.coreDefaults[opt.key] = opt.current;
-        }
-    }
-
     getCoreOptions(): CoreOption[] {
-        if (!this.gc || !this.resolved) return [];
-        // Surface the overriding value (set live via setVariable, but the core
-        // still reports its own internal current value in get_core_options).
-        const overrides = getCoreOptionOverrides(this.resolved.libretroName);
-        this.noteCoreDefaults(overrides);
-        return this.parsedCoreOptions()
-            .map(opt => overrides[opt.key] ? { ...opt, current: overrides[opt.key] } : opt);
+        return this.readOptions(this.resolved ? loadStoredCoreOptions(this.resolved.libretroName) : {});
     }
 
     async setShader(name: string): Promise<void> {
@@ -252,7 +246,7 @@ export class Runtime {
 
     resetCoreOptions(): void {
         if (!this.gc || !this.resolved) return;
-        for (const opt of this.parsedCoreOptions()) {
+        for (const opt of this.getCoreOptions()) {
             this.gc.setVariable(opt.key, opt.defaultValue);
         }
         clearStoredCoreOptions(this.resolved.libretroName);

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Game } from '@/types';
 import { deleteGameFile, getGameFile, migrateLegacyRoms } from '@/lib/rom-storage';
 import { calculateAutoCoverArt, COVER_BASE_URL } from '@/lib/files';
@@ -6,7 +6,7 @@ import { deleteAllStates } from '@/lib/savestates';
 import { deleteSaveFiles } from '@/lib/ra/fs';
 import { deleteCustomCover, isCustomCoverRef, migrateDataUrlCover } from '@/lib/cover-storage';
 import { getSystemNameByCore } from '@/lib/constants';
-import { gameSaveName } from '@/lib/utils';
+import { autoCoverPatch, gameSaveName } from '@/lib/utils';
 import { loadJSON, saveJSON } from '@/lib/local-storage';
 
 const GAMES_KEY = 'games';
@@ -37,17 +37,18 @@ async function refreshAutoCovers(games: Game[], update: (id: number, updates: Pa
         if (!g.core || g.autoCoverArt?.startsWith(COVER_BASE_URL)) continue;
         const rom = await getGameFile(g.id).catch(() => null);
         const cover = rom && await calculateAutoCoverArt(rom, g.fileName || rom.name, g.core);
-        if (!cover) continue;
-        const hasCustomCover = !!g.coverArt && g.coverArt !== g.autoCoverArt;
-        update(g.id, hasCustomCover
-            ? { autoCoverArt: cover }
-            : { coverArt: cover, autoCoverArt: cover, coverArtFit: g.coverArtFit || 'cover' });
+        if (cover) update(g.id, autoCoverPatch(g, cover));
     }
     saveJSON(COVER_RECOVERY_KEY, COVER_RECOVERY_VERSION);
 }
 
 export function useGameLibrary() {
     const [games, setGames] = useState<Game[]>([]);
+
+    const mutate = useCallback((fn: (g: Game[]) => Game[]) =>
+        setGames(prev => { const next = fn(prev); persist(next); return next; }), []);
+    const patch = useCallback((id: number, updates: Partial<Game>) =>
+        mutate(g => g.map(x => x.id === id ? { ...x, ...updates } : x)), [mutate]);
 
     useEffect(() => {
         (async () => {
@@ -68,14 +69,10 @@ export function useGameLibrary() {
                 })));
                 setGames(cleaned);
                 persist(cleaned);
-                await refreshAutoCovers(cleaned, (id, updates) =>
-                    setGames(prev => { const next = prev.map(x => x.id === id ? { ...x, ...updates } : x); persist(next); return next; }));
+                await refreshAutoCovers(cleaned, patch);
             } catch (e) { console.error('Failed to load games:', e); }
         })();
-    }, []);
-
-    const mutate = (fn: (g: Game[]) => Game[]) =>
-        setGames(prev => { const next = fn(prev); persist(next); return next; });
+    }, [patch]);
 
     return {
         games,
@@ -86,7 +83,7 @@ export function useGameLibrary() {
                 && isCustomCoverRef(games.find(x => x.id === id)?.coverArt)) {
                 void logFailure('cover', deleteCustomCover(id));
             }
-            mutate(g => g.map(x => x.id === id ? { ...x, ...updates } : x));
+            patch(id, updates);
         },
         /** Remove a game with everything stored for it: ROM, custom cover,
          *  save states and in-game saves. */

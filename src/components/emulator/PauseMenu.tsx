@@ -3,7 +3,6 @@
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Pause } from 'lucide-react';
 import type { SlotRef } from '@/lib/savestates';
-import { Button } from '@/components/Button';
 import { stagger } from '@/components/emulator/shared';
 import { SaveStatesPanel } from '@/components/emulator/SaveStatesPanel';
 import { AchievementsPanel } from '@/components/emulator/AchievementsPanel';
@@ -64,7 +63,6 @@ export const PauseMenu = memo(({
     onResume, onSaveState, onLoadLatest, onLoadSlot, onOpenSettings, onExit, onDuplicateError,
 }: PauseMenuProps) => {
     const resumeRef = useRef<HTMLButtonElement>(null);
-    const importRef = useRef<HTMLInputElement>(null);
     const listRef = useRef<HTMLUListElement>(null);
     const pageRef = useRef<HTMLElement>(null);
     const [exiting, setExiting] = useState(false);
@@ -185,10 +183,8 @@ export const PauseMenu = memo(({
                                     gameTitle={title}
                                     onDuplicateError={onDuplicateError}
                                     onLoad={onLoadSlot}
-                                    importRef={importRef}
                                     initialTab={statesEnabled ? 'state' : 'save'}
                                     refreshKey={savesVersion}
-                                    toolbar={<Button onClick={() => importRef.current?.click()} className="shrink-0">import</Button>}
                                 />
                             ) : (
                                 <div className="flex-1 min-h-0 overflow-y-auto">

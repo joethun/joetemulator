@@ -1,8 +1,6 @@
 /** 16x16 pixel-art version of the staring duck from the original logo. The
  *  eyes are the shiny pixels on each side of the hood (rows 2-3).
- *  DUCK is a grid of PALETTE keys ('.' = transparent).
- *  scripts/icons/generate.py reads PALETTE and DUCK to build the favicon
- *  and app icons, so keep them as plain string literals. */
+ *  DUCK is a grid of PALETTE keys ('.' = transparent). */
 const PALETTE: Record<string, string> = {
     D: '#3b3633', // outline / deep shadow
     G: '#6f6965', // hood

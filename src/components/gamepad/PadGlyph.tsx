@@ -26,10 +26,3 @@ export function PadGlyph({ button, style }: { button: GlyphButton; style: GlyphS
         </span>
     );
 }
-
-/** The name to use in a sentence ("hold share + options"). */
-export function padButtonLabel(button: GlyphButton, style: GlyphStyle): string {
-    if (style === 'xbox' && button === 'start') return 'menu';
-    if (style === 'xbox' && button === 'select') return 'view';
-    return LABELS[style][button];
-}

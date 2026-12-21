@@ -1,32 +1,24 @@
 import { useSyncExternalStore } from 'react';
-import { loadJSON, saveJSON, isObject } from '@/lib/local-storage';
+import { loadJSON, saveJSON, isPosInt, parseNumberRecord } from '@/lib/local-storage';
+import { createListeners } from '@/lib/utils';
 
 /** When each game was last started: game id → epoch ms. */
-export type LastPlayed = Readonly<Record<number, number>>;
+type LastPlayed = Readonly<Record<number, number>>;
 
 const KEY = 'lastPlayed';
 const EMPTY: LastPlayed = {};
-const listeners = new Set<() => void>();
+const { subscribe, emit } = createListeners();
 let cache: LastPlayed | null = null;
 
 function read(): LastPlayed {
-    if (cache) return cache;
-    const raw = loadJSON<unknown>(KEY, null);
-    const out: Record<number, number> = {};
-    if (isObject(raw)) {
-        for (const [k, v] of Object.entries(raw)) {
-            const id = Number(k);
-            if (Number.isFinite(id) && typeof v === 'number') out[id] = v;
-        }
-    }
-    cache = out;
+    cache ??= parseNumberRecord(loadJSON<unknown>(KEY, null), isPosInt);
     return cache;
 }
 
 function write(next: LastPlayed) {
     cache = next;
     saveJSON(KEY, next);
-    listeners.forEach(l => l());
+    emit();
 }
 
 export function markPlayed(gameId: number): void {
@@ -40,11 +32,7 @@ export function forgetPlayed(gameId: number): void {
 }
 
 export function useLastPlayed(): LastPlayed {
-    return useSyncExternalStore(
-        cb => { listeners.add(cb); return () => { listeners.delete(cb); }; },
-        read,
-        () => EMPTY,
-    );
+    return useSyncExternalStore(subscribe, read, () => EMPTY);
 }
 
 const RTF = typeof Intl !== 'undefined' ? new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }) : null;

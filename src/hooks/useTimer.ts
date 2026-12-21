@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 
-export interface Timer {
+interface Timer {
     /** Schedule `fn`, replacing any pending run. */
     set: (fn: () => void, ms: number) => void;
     /** Cancel a pending run. Safe to call when nothing is scheduled. */

@@ -8,7 +8,7 @@ export type OskKey =
     | { kind: 'shift' | 'layer' | 'space' | 'backspace' | 'done'; span: number };
 
 /** Every row is this many columns wide; wide keys span several. */
-export const OSK_COLS = 10;
+const OSK_COLS = 10;
 
 const LETTERS = ['1234567890', 'qwertyuiop', 'asdfghjkl@', 'zxcvbnm_.-'];
 const SYMBOLS = ['1234567890', '!@#$%^&*()', '-_=+[]{};:', '\'",./?\\|~`'];
@@ -75,7 +75,7 @@ export function selectionOf(input: HTMLInputElement): [number, number] {
     catch { return [end, end]; }
 }
 
-export function setCaret(input: HTMLInputElement, at: number) {
+function setCaret(input: HTMLInputElement, at: number) {
     try { input.setSelectionRange(at, at); } catch { /* no caret on this type */ }
 }
 

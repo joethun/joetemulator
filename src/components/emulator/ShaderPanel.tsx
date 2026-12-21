@@ -2,12 +2,11 @@
 
 import { memo, useCallback, useState } from 'react';
 import {
-    getShaderOptions, getStoredShader, SHADER_DISABLED,
+    getStoredShader, SHADER_DISABLED, SHADER_OPTIONS,
     type ShaderCategory,
 } from '@/lib/ra/shaders';
 import { Check } from 'lucide-react';
 import { stagger } from '@/components/emulator/shared';
-import { groupBy } from '@/lib/utils';
 
 interface ShaderPanelProps {
     libretroCore: string | null;
@@ -32,13 +31,11 @@ const PATTERN: Record<ShaderCategory, React.CSSProperties> = {
 
 const GRID = 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2';
 
-const SHADER_GROUPING = (() => {
-    const opts = getShaderOptions();
-    return {
-        off: opts.find(o => o.category === null),
-        byGroup: groupBy(opts.filter(o => o.category !== null), o => o.category!),
-    };
-})();
+/** The groups with their tiles, numbered in reading order for the entrance stagger ("no filter" is 0). */
+const TILES = GROUPS.map(({ key }) => SHADER_OPTIONS.filter(o => o.category === key));
+const SECTIONS = GROUPS.map((group, i) => ({
+    ...group, tiles: TILES[i], start: 1 + TILES.slice(0, i).flat().length,
+}));
 
 /** Shaders as tiles, grouped by kind. Picking one applies it straight away.
  *  Keyed by core where it's used, so switching cores re-reads the stored pick. */
@@ -53,37 +50,28 @@ export const ShaderPanel = memo(({ libretroCore, onShaderChange }: ShaderPanelPr
         onShaderChange(key);
     }, [onShaderChange, selected]);
 
-    const { off, byGroup } = SHADER_GROUPING;
-    let n = 0;
-
     return (
         <div className="flex flex-col gap-8 min-w-0">
-            {off && (
-                <div className={GRID}>
-                    <ShaderTile label="no filter" active={selected === off.key} idx={n++} onClick={() => handleSelect(off.key)} />
-                </div>
-            )}
-            {GROUPS.map(({ key, title }) => {
-                const items = byGroup.get(key);
-                if (!items?.length) return null;
-                return (
-                    <section key={key}>
-                        <h4 className="text-xs font-semibold uppercase tracking-[0.1em] text-subtle mb-3">{title}</h4>
-                        <div className={GRID}>
-                            {items.map(opt => (
-                                <ShaderTile
-                                    key={opt.key}
-                                    label={opt.label}
-                                    pattern={PATTERN[key]}
-                                    active={selected === opt.key}
-                                    idx={n++}
-                                    onClick={() => handleSelect(opt.key)}
-                                />
-                            ))}
-                        </div>
-                    </section>
-                );
-            })}
+            <div className={GRID}>
+                <ShaderTile label="no filter" active={selected === SHADER_DISABLED} idx={0} onClick={() => handleSelect(SHADER_DISABLED)} />
+            </div>
+            {SECTIONS.map(({ key, title, tiles, start }) => (
+                <section key={key}>
+                    <h4 className="text-xs font-semibold uppercase tracking-[0.1em] text-subtle mb-3">{title}</h4>
+                    <div className={GRID}>
+                        {tiles.map((opt, i) => (
+                            <ShaderTile
+                                key={opt.key}
+                                label={opt.label}
+                                pattern={PATTERN[key]}
+                                active={selected === opt.key}
+                                idx={start + i}
+                                onClick={() => handleSelect(opt.key)}
+                            />
+                        ))}
+                    </div>
+                </section>
+            ))}
         </div>
     );
 });

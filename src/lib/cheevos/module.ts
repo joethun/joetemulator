@@ -3,6 +3,7 @@
 // bundler never sees it; it exposes a global `RcheevosModule` factory.
 
 import { loadGlobalScript } from '@/lib/ra/loader';
+import { once } from '@/lib/utils';
 
 type Ptr = number;
 
@@ -66,19 +67,15 @@ declare global {
 const SCRIPT_URL = '/lib/rcheevos.js';
 const WASM_URL = '/lib/rcheevos.wasm';
 
-let modulePromise: Promise<RcModule> | null = null;
-
 /** Instantiate the rcheevos module once per page. */
-export function loadRcheevos(): Promise<RcModule> {
-    modulePromise ??= loadGlobalScript(SCRIPT_URL, 'RcheevosModule')
-        .then(factory => factory({
-            locateFile: (name: string) => name.endsWith('.wasm') ? WASM_URL : name,
-            print: (msg: string) => console.debug('[rcheevos]', msg),
-            printErr: (msg: string) => console.warn('[rcheevos]', msg),
-        }))
-        .catch(e => { modulePromise = null; throw e; });
-    return modulePromise;
-}
+export const loadRcheevos = once(async (): Promise<RcModule> => {
+    const factory = await loadGlobalScript(SCRIPT_URL, 'RcheevosModule');
+    return factory({
+        locateFile: (name: string) => name.endsWith('.wasm') ? WASM_URL : name,
+        print: (msg: string) => console.debug('[rcheevos]', msg),
+        printErr: (msg: string) => console.warn('[rcheevos]', msg),
+    });
+});
 
 /** Read and free a malloc'd C string returned by an rcw_* function. */
 export function takeString(mod: RcModule, ptr: Ptr): string | null {

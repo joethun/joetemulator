@@ -42,9 +42,8 @@ export function RetroAchievementsLoginModal({ isClosing, onClose, onLoggedIn }: 
             setError(e instanceof CheevosError && e.code === RC_INVALID_CREDENTIALS
                 ? 'Incorrect username or password.'
                 : e instanceof Error ? e.message : 'Login failed.');
-        } finally {
-            setBusy(false);
         }
+        setBusy(false);
     };
 
     const submitOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {

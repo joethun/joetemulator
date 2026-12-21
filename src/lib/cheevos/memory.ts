@@ -12,7 +12,7 @@ export const RAM_BLOCK_IDS = [RETRO_MEMORY_SYSTEM_RAM, RETRO_MEMORY_SAVE_RAM, RE
 export type MemoryInfoFn = (id: number) => [number, number];
 
 /** One retro_memory_descriptor, as the 7 words rcw_memory_init expects. */
-export type Descriptor = [flags: number, ptr: number, offset: number, start: number, select: number, disconnect: number, len: number];
+type Descriptor = [flags: number, ptr: number, offset: number, start: number, select: number, disconnect: number, len: number];
 
 const desc = (ptr: number, start: number, len: number, select = 0): Descriptor =>
     [0, ptr, 0, start, select, 0, len];

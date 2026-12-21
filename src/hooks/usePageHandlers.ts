@@ -10,7 +10,7 @@ import { getSystemNameByCore } from '@/lib/constants';
 import { getCorePref } from '@/lib/ra/cores';
 import { getGameFile, getGameDiscs } from '@/lib/rom-storage';
 import { saveCustomCover } from '@/lib/cover-storage';
-import { gameFileNames, gameSaveName, pendingFileNames } from '@/lib/utils';
+import { autoCoverPatch, gameFileNames, gameSaveName, hasCustomCover, pendingFileNames } from '@/lib/utils';
 import { forgetPlayed, markPlayed } from '@/lib/recent';
 import type { SlotRef } from '@/lib/savestates';
 import { confirmAction } from '@/components/ConfirmDialog';
@@ -49,7 +49,31 @@ export function usePageHandlers({ lib, app, files, settings, session }: Deps) {
         if (fs.length) files.handleIncomingFiles(fs);
     };
 
-    // why: the ROM read below runs before session.start()'s own re-entry guard,
+    const launch = async (game: Game, slot?: SlotRef) => {
+        const roms = await getGameDiscs(game.id, game.discNames ?? [game.fileName ?? '']);
+        if (!roms.length || !game.core) { console.error('missing file or core:', game); return; }
+        markPlayed(game.id);
+
+        await session.start({
+            system: game.core,
+            coreOverride: getCorePref(game.core),
+            roms,
+            gameBaseName: gameSaveName(game),
+            gameTitle: game.title,
+            opts: {
+                autoLoad: settings.autoLoadState,
+                loadSlot: slot,
+                autoSave: settings.autoSaveState,
+                autoSaveInterval: settings.autoSaveInterval * 1000,
+                saveOnExit: settings.saveOnExit,
+                saveStates: settings.saveStatesEnabled,
+                saveFiles: settings.saveFilesEnabled,
+                cheevos: settings.raEnabled ? { hardcore: settings.raHardcore } : undefined,
+            },
+        });
+    };
+
+    // why: launch() reads the ROM before session.start()'s own re-entry guard,
     // while the emulator overlay is still hidden and the library stays clickable.
     // A second click during a slow read (large disc images) would otherwise
     // launch once the first game booted, stopping it in-place and swapping in
@@ -57,30 +81,8 @@ export function usePageHandlers({ lib, app, files, settings, session }: Deps) {
     const handlePlay = async (game: Game, slot?: SlotRef) => {
         if (launchingRef.current) return;
         launchingRef.current = true;
-        try {
-            const roms = await getGameDiscs(game.id, game.discNames ?? [game.fileName ?? '']);
-            if (!roms.length || !game.core) { console.error('missing file or core:', game); return; }
-            markPlayed(game.id);
-
-            await session.start({
-                system: game.core,
-                coreOverride: getCorePref(game.core),
-                roms,
-                gameBaseName: gameSaveName(game),
-                gameTitle: game.title,
-                opts: {
-                    autoLoad: settings.autoLoadState,
-                    loadSlot: slot,
-                    autoSave: settings.autoSaveState,
-                    autoSaveInterval: settings.autoSaveInterval * 1000,
-                    saveOnExit: settings.saveOnExit,
-                    saveStates: settings.saveStatesEnabled,
-                    saveFiles: settings.saveFilesEnabled,
-                    cheevos: settings.raEnabled ? { hardcore: settings.raHardcore } : undefined,
-                },
-            });
-        } catch (err) { console.error('launch failed:', err); }
-        finally { launchingRef.current = false; }
+        await launch(game, slot).catch(err => console.error('launch failed:', err));
+        launchingRef.current = false;
     };
 
     /** Resolves true when the game was deleted (the user can cancel). */
@@ -126,26 +128,15 @@ export function usePageHandlers({ lib, app, files, settings, session }: Deps) {
      */
     const refreshCoverForNewCore = async (game: Game) => {
         if (!game.core) return;
-        const userHasCustomCover = !!game.coverArt && game.coverArt !== game.autoCoverArt;
-        if (!userHasCustomCover) {
+        const isCustom = hasCustomCover(game);
+        if (!isCustom) {
             lib.updateGame(game.id, { coverArt: undefined, autoCoverArt: undefined, coverArtFit: undefined, coverLoading: true });
         }
 
-        const opfs = await getGameFile(game.id).catch(() => null);
-        const cover = opfs ? await calculateAutoCoverArt(opfs, game.fileName || opfs.name, game.core) : null;
-
-        if (userHasCustomCover) {
-            if (opfs) lib.updateGame(game.id, { autoCoverArt: cover ?? undefined });
-        } else if (cover) {
-            lib.updateGame(game.id, {
-                coverArt: cover,
-                autoCoverArt: cover,
-                coverArtFit: game.coverArtFit || 'cover',
-                coverLoading: false,
-            });
-        } else {
-            lib.updateGame(game.id, { coverLoading: false });
-        }
+        const rom = await getGameFile(game.id).catch(() => null);
+        const cover = rom && await calculateAutoCoverArt(rom, game.fileName || rom.name, game.core);
+        if (cover) lib.updateGame(game.id, { ...autoCoverPatch(game, cover), coverLoading: false });
+        else if (rom || !isCustom) lib.updateGame(game.id, { autoCoverArt: undefined, coverLoading: false });
     };
 
     const handlePickerDone = async () => {

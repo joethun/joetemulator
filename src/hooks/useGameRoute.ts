@@ -9,6 +9,20 @@ const subscribe = (cb: () => void) => {
     return () => window.removeEventListener('hashchange', cb);
 };
 
+const useHash = () => useSyncExternalStore(subscribe, () => window.location.hash, () => '');
+
+/** Go to `hash` ('' for none), in place of the current history entry or as a new one. */
+function navigate(hash: string, { push = false, state = history.state as unknown } = {}) {
+    const url = hash || window.location.pathname + window.location.search;
+    if (push) history.pushState(state, '', url);
+    else history.replaceState(state, '', url);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+}
+
+/** `value` if it's one of `names`. */
+const oneOf = <T extends string>(names: readonly T[], value: string | undefined): T | null =>
+    names.find(n => n === value) ?? null;
+
 const PATTERN = /^#game\/(\d+)(?:\/([a-z]+))?$/;
 
 /**
@@ -17,34 +31,26 @@ const PATTERN = /^#game\/(\d+)(?:\/([a-z]+))?$/;
  * lands back on the same page.
  */
 export function useGameRoute() {
-    const hash = useSyncExternalStore(subscribe, () => window.location.hash, () => '');
-    const m = PATTERN.exec(hash);
+    const m = PATTERN.exec(useHash());
     const gameId = m ? Number(m[1]) : null;
-    const tab = (GAME_TABS as readonly string[]).includes(m?.[2] ?? '') ? m![2] as GameTab : null;
+    const tab = oneOf(GAME_TABS, m?.[2]);
 
     const openGame = (id: number, nextTab?: GameTab) => {
-        const url = nextTab ? `#game/${id}/${nextTab}` : `#game/${id}`;
+        const hash = nextTab ? `#game/${id}/${nextTab}` : `#game/${id}`;
         // Already on this game's page (a press that fired twice): don't stack
         // a second history entry that Back would have to step through.
-        if (PATTERN.exec(window.location.hash)?.[1] === String(id)) history.replaceState(history.state, '', url);
-        else history.pushState({ fromLibrary: true }, '', url);
-        window.dispatchEvent(new HashChangeEvent('hashchange'));
+        if (PATTERN.exec(window.location.hash)?.[1] === String(id)) navigate(hash);
+        else navigate(hash, { push: true, state: { fromLibrary: true } });
     };
 
     /** Swap the pivot without adding a history entry for every tab. */
-    const setTab = (id: number, nextTab: GameTab) => {
-        history.replaceState(history.state, '', `#game/${id}/${nextTab}`);
-        window.dispatchEvent(new HashChangeEvent('hashchange'));
-    };
+    const setTab = (id: number, nextTab: GameTab) => navigate(`#game/${id}/${nextTab}`);
 
     const closeGame = () => {
         // Opened from the library this visit: step back so Forward still works.
         if (history.length > 1 && (history.state as { fromLibrary?: boolean } | null)?.fromLibrary) {
             history.back();
-            return;
-        }
-        history.replaceState(null, '', window.location.pathname + window.location.search);
-        window.dispatchEvent(new HashChangeEvent('hashchange'));
+        } else navigate('', { state: null });
     };
 
     return { gameId, tab, openGame, setTab, closeGame };
@@ -63,20 +69,14 @@ const SETTINGS_PATTERN = /^#settings(?:\/([a-z]+))?$/;
  * history entry rather than adding one, as the game page's pivots do.
  */
 export function useHubRoute() {
-    const hash = useSyncExternalStore(subscribe, () => window.location.hash, () => '');
-    const m = SETTINGS_PATTERN.exec(hash);
+    const m = SETTINGS_PATTERN.exec(useHash());
     const view: HubView = m ? 'settings' : 'library';
-    const section = (SETTINGS_SECTIONS as readonly string[]).includes(m?.[1] ?? '') ? m![1] as SettingsSection : 'theme';
-
-    const go = (next: string) => {
-        history.replaceState(history.state, '', next || window.location.pathname + window.location.search);
-        window.dispatchEvent(new HashChangeEvent('hashchange'));
-    };
+    const section = oneOf(SETTINGS_SECTIONS, m?.[1]) ?? 'theme';
 
     return {
         view,
         section,
-        showLibrary: () => go(''),
-        showSettings: (s?: SettingsSection) => go(s && s !== 'theme' ? `#settings/${s}` : '#settings'),
+        showLibrary: () => navigate(''),
+        showSettings: (s?: SettingsSection) => navigate(s && s !== 'theme' ? `#settings/${s}` : '#settings'),
     };
 }

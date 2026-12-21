@@ -2,8 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft } from 'lucide-react';
-import { tilt } from '@/lib/tilt';
+import { BackButton } from '@/components/Button';
 
 interface ModalProps {
     isClosing: boolean;
@@ -105,19 +104,7 @@ interface ModalHeaderProps {
 export function ModalHeader({ title, eyebrow, subtitle, onBack, id }: ModalHeaderProps) {
     return (
         <div className="px-6 sm:px-8 pt-6 sm:pt-8 pb-5 shrink-0 flex items-start gap-4">
-            {onBack && (
-                <button
-                    type="button"
-                    onClick={onBack}
-                    aria-label="Back"
-                    // B goes back too, so a controller starts on the page's content.
-                    data-pad-nodefault
-                    {...tilt}
-                    className="pad-hover mt-1 w-10 h-10 shrink-0 rounded-full border-2 border-fg flex items-center justify-center hover:bg-fg/10 pad-focus:bg-fg/10 active:bg-fg active:text-page"
-                >
-                    <ArrowLeft className="w-5 h-5" strokeWidth={1.75} />
-                </button>
-            )}
+            {onBack && <BackButton onClick={onBack} className="mt-1 w-10 h-10" />}
             <div key={title} className="min-w-0 flex-1 metro-enter">
                 {eyebrow && (
                     <p className="text-xs font-semibold uppercase tracking-[0.08em] break-words mb-1">{eyebrow}</p>
@@ -132,12 +119,8 @@ export function ModalHeader({ title, eyebrow, subtitle, onBack, id }: ModalHeade
 }
 
 /** The scrolling middle of a panel. */
-export function ModalBody({ children, className = '' }: { children: React.ReactNode; className?: string }) {
-    return (
-        <div className={`flex-1 min-h-0 overflow-y-auto px-6 sm:px-8 pb-6 ${className}`}>
-            {children}
-        </div>
-    );
+export function ModalBody({ children }: { children: React.ReactNode }) {
+    return <div className="flex-1 min-h-0 overflow-y-auto px-6 sm:px-8 pb-6">{children}</div>;
 }
 
 interface ModalFooterProps {

@@ -5,7 +5,7 @@ import Image from 'next/image';
 import type { Game } from '@/types';
 import type { GameTab } from '@/hooks/useGameRoute';
 import { useTilePress } from '@/hooks/useTilePress';
-import { useCoverSrc } from '@/lib/cover-storage';
+import { useCover } from '@/lib/cover-storage';
 import { fetchStates } from '@/lib/savestates';
 import { gameSaveName } from '@/lib/utils';
 import { playedAgo } from '@/lib/recent';
@@ -33,13 +33,12 @@ interface RecentTileProps {
  * over the art. Clicking resumes; right-click opens the game's page.
  */
 export const RecentTile = memo(({ game, at, idx, onPlay, onOpen, className = '' }: RecentTileProps) => {
-    const coverSrc = useCoverSrc(game.coverArt);
-    const [coverFailed, setCoverFailed] = useState<string>();
+    const { src: coverSrc, onError } = useCover(game.coverArt);
     const shot = useLatestSaveShot(gameSaveName(game));
     const press = useTilePress(() => onPlay(game), () => onOpen(game, 'saves'));
 
     const faces: ReactNode[] = [];
-    if (coverSrc && coverFailed !== coverSrc) {
+    if (coverSrc) {
         // Box art comes in every shape, so the whole cover sits centred on a
         // blurred, darkened copy of itself that fills the frame: no black bars.
         faces.push(
@@ -60,7 +59,7 @@ export const RecentTile = memo(({ game, at, idx, onPlay, onOpen, className = '' 
                     fill
                     sizes="(min-width: 768px) 280px, 50vw"
                     draggable={false}
-                    onError={() => setCoverFailed(coverSrc)}
+                    onError={onError}
                     className="p-[6%]"
                     style={{ objectFit: 'contain' }}
                 />

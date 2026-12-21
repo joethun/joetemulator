@@ -1,22 +1,17 @@
 import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from 'react';
 import { loadJSON, saveJSON } from '@/lib/local-storage';
+import { createListeners } from '@/lib/utils';
 
 let hydrated = false;
-const listeners = new Set<() => void>();
+const { subscribe, emit } = createListeners();
 
 function markHydrated() {
     if (hydrated) return;
     hydrated = true;
-    listeners.forEach(l => l());
+    emit();
 }
 
-export function useHydrated(): boolean {
-    return useSyncExternalStore(
-        cb => { listeners.add(cb); return () => { listeners.delete(cb); }; },
-        () => hydrated,
-        () => false,
-    );
-}
+export const useHydrated = (): boolean => useSyncExternalStore(subscribe, () => hydrated, () => false);
 
 export function useLocalStorage<T>(key: string, initialValue: T) {
     const [value, setValue] = useState<T>(initialValue);

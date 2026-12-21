@@ -63,8 +63,8 @@ interface NavCardProps {
     trailingIcon?: LucideIcon;
     /** Render as a button. Mutually exclusive with `href`. */
     onClick?: () => void;
-    /** Render as an external link. `null` renders a disabled link. */
-    href?: string | null;
+    /** Render as an external link. */
+    href?: string;
     /** A destructive action: the title turns red. */
     danger?: boolean;
     /** Lets controller focus find this item again after its list remounts. */
@@ -100,19 +100,8 @@ export function NavCard({ title, subtitle, idx, leadingIcon: Leading, trailingIc
         );
     }
 
-    const enabled = href != null;
     return (
-        <a
-            href={href ?? undefined}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-pad-id={padId}
-            aria-disabled={!enabled}
-            onClick={enabled ? undefined : (e) => e.preventDefault()}
-            {...(enabled ? tilt : {})}
-            className={className}
-            style={{ ...style, opacity: enabled ? 1 : 0.45, cursor: enabled ? undefined : 'not-allowed' }}
-        >
+        <a href={href} target="_blank" rel="noopener noreferrer" data-pad-id={padId} {...tilt} className={className} style={style}>
             {content}
         </a>
     );

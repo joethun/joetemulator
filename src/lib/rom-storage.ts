@@ -1,11 +1,10 @@
 import { loadString, saveString } from '@/lib/local-storage';
 import { opfsDir, readFile, removeByPrefix } from '@/lib/opfs';
 
-const GAME_DIR = 'games';
 const CHUNK_SIZE = 64 * 1024 * 1024;
 const MIGRATED_KEY = 'joet_emulator_roms_migrated';
 
-const getDir = () => opfsDir(GAME_DIR);
+const getDir = opfsDir('games');
 
 // Disc 0 keeps the legacy `${id}.rom` name so existing libraries stay valid.
 const romName = (id: number, disc = 0) => disc ? `${id}.disc${disc}.rom` : `${id}.rom`;

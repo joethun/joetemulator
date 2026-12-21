@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useState, useEffect, useCallback, type ReactNode } from 'react';
+import { memo, useState, useEffect, useCallback, useRef } from 'react';
 import { Trash2, Download, Play, Save, HardDrive, type LucideIcon } from 'lucide-react';
 import {
     fetchStates, removeState, importState, downloadState,
@@ -9,6 +9,7 @@ import {
     type SaveState, type SaveKind, type SlotRef,
 } from '@/lib/savestates';
 import { EmptyState, SectionHeader, stagger } from '@/components/emulator/shared';
+import { Button } from '@/components/Button';
 import { Pivot } from '@/components/Pivot';
 import { SaveStateCover } from '@/components/emulator/SaveStateCover';
 import { confirmAction } from '@/components/ConfirmDialog';
@@ -19,24 +20,19 @@ interface SaveStatesPanelProps {
     gameTitle: string;
     onDuplicateError: (msg: string) => void;
     /** Load a slot: into the running game, or (on a game's page) start the game from it. */
-    onLoad?: (slot: SlotRef) => void;
+    onLoad: (slot: SlotRef) => void;
     /** Label on the load action. */
     loadLabel?: string;
-    /** Ref forwarded so the parent (menu footer) can trigger the file picker. */
-    importRef: React.RefObject<HTMLInputElement | null>;
     /** Tab shown on open. */
     initialTab: SaveKind;
-    /** Extra classes for the horizontal padding of the tabs and list. */
-    inset?: string;
-    /** Shown at the end of the tab row (an import button, say). */
-    toolbar?: ReactNode;
     /** Change it to read the list again (after a save is made elsewhere). */
     refreshKey?: number;
 }
 
 export const SaveStatesPanel = memo(({
-    gameName, gameTitle, onDuplicateError, onLoad, loadLabel = 'Load', importRef, initialTab, inset = '', toolbar, refreshKey = 0,
+    gameName, gameTitle, onDuplicateError, onLoad, loadLabel = 'Load', initialTab, refreshKey = 0,
 }: SaveStatesPanelProps) => {
+    const importRef = useRef<HTMLInputElement>(null);
     const [states, setStates] = useState<SaveState[]>([]);
     const [loadedGame, setLoadedGame] = useState<string | null>(null);
     const [pendingCovers, setPendingCovers] = useState<Set<string>>(() => new Set());
@@ -121,7 +117,7 @@ export const SaveStatesPanel = memo(({
         <div className="flex flex-col gap-6 flex-1 min-h-0 min-w-0">
             <input ref={importRef} type="file" className="hidden" onChange={handleImport} />
 
-            <div className={`flex items-center justify-between gap-4 shrink-0 ${inset}`}>
+            <div className="flex items-center justify-between gap-4 shrink-0">
                 <Pivot
                     items={KINDS.map(kind => ({ key: kind, label: KIND_UI[kind].label }))}
                     active={tab}
@@ -129,10 +125,10 @@ export const SaveStatesPanel = memo(({
                     ariaLabel="Kind of save"
                     className="min-w-0"
                 />
-                {toolbar}
+                <Button onClick={() => importRef.current?.click()} className="shrink-0">import</Button>
             </div>
 
-            <div className={`flex-1 overflow-y-auto min-h-0 ${inset}`}>
+            <div className="flex-1 overflow-y-auto min-h-0">
                 <div className="flex flex-col min-w-0 h-full" style={{ minHeight: '240px' }}>
                     {loading ? null : shown.length === 0 ? (
                         <EmptyState icon={KIND_UI[tab].icon} title={KIND_UI[tab].emptyTitle} text={KIND_UI[tab].emptyText} className="py-6" />
@@ -175,7 +171,7 @@ interface StateCardProps {
     fallbackAspect: number;
     coverPending: boolean;
     onDelete: (s: SaveState) => void;
-    onLoad?: (s: SaveState) => void;
+    onLoad: (s: SaveState) => void;
     loadLabel: string;
 }
 
@@ -198,28 +194,19 @@ const StateCard = memo(({
     s, idx, gameName, fallbackAspect, coverPending, onDelete, onLoad, loadLabel,
 }: StateCardProps) => (
     <article className="group relative flex flex-col w-full min-w-0 bg-surface metro-enter" style={{ animationDelay: stagger(idx) }}>
-        {onLoad ? (
-            <button type="button" onClick={() => onLoad(s)} aria-label={`${loadLabel} save from ${fmtTime(s.savedAt)}`} data-pad-a={loadLabel.toLowerCase()} {...tilt} className="pad-hover relative block">
-                <SaveStateCover
-                    src={s.thumbnail}
-                    fallbackAspect={fallbackAspect}
-                    showNoImage={!s.thumbnail && !coverPending}
-                    onAspectKnown={aspect => { if (!s.coverAspect) stampCoverAspect(s.key, aspect); }}
-                />
-                <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 group-hover:opacity-100 in-pad-focus:opacity-100 transition-opacity">
-                    <span className="w-11 h-11 rounded-full border-2 border-current flex items-center justify-center">
-                        <Play className="w-5 h-5 ml-0.5" fill="currentColor" strokeWidth={0} />
-                    </span>
-                </span>
-            </button>
-        ) : (
+        <button type="button" onClick={() => onLoad(s)} aria-label={`${loadLabel} save from ${fmtTime(s.savedAt)}`} data-pad-a={loadLabel.toLowerCase()} {...tilt} className="pad-hover relative block">
             <SaveStateCover
                 src={s.thumbnail}
                 fallbackAspect={fallbackAspect}
                 showNoImage={!s.thumbnail && !coverPending}
                 onAspectKnown={aspect => { if (!s.coverAspect) stampCoverAspect(s.key, aspect); }}
             />
-        )}
+            <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 group-hover:opacity-100 in-pad-focus:opacity-100 transition-opacity">
+                <span className="w-11 h-11 rounded-full border-2 border-current flex items-center justify-center">
+                    <Play className="w-5 h-5 ml-0.5" fill="currentColor" strokeWidth={0} />
+                </span>
+            </span>
+        </button>
         <div className="min-h-11 pl-3 flex items-center gap-0.5 shrink-0">
             <span className="text-sm sm:text-[15px] leading-tight whitespace-nowrap flex-1 min-w-0">{fmtTime(s.savedAt)}</span>
             <IconButton icon={Download} label="Download" onClick={() => void downloadState(gameName, s.key, s.savedAt, s.kind)} />

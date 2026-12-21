@@ -22,14 +22,8 @@ export async function selectFiles(): Promise<File[]> {
     });
 }
 
-// Hex lookup table — much faster than Array.from().map(b => b.toString(16))
-const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
-const toHex = (buf: ArrayBuffer) => {
-    const bytes = new Uint8Array(buf);
-    let s = '';
-    for (let i = 0; i < bytes.length; i++) s += HEX[bytes[i]];
-    return s;
-};
+const toHex = (buf: ArrayBuffer) =>
+    Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
 
 // ROM extensions, ordered by priority. Rank by index; `ext in ROM_EXT_RANK` is the presence check.
 const ROM_EXT_RANK: Record<string, number> = Object.fromEntries([
@@ -153,7 +147,7 @@ function fetchDat(lrSys: string): Promise<Record<string, string>> {
  * in the picker), so it's cached by the time calculateAutoCoverArt is called.
  */
 export function prewarmDat(core: string): void {
-    fetchDat(datSystem(getSystemNameByCore(core)));
+    fetchDat(datSystem(getSystemNameByCore(core))).catch(() => { /* retried when it's needed */ });
 }
 
 // Region preference order for name-based fallback
@@ -202,11 +196,13 @@ export async function calculateAutoCoverArt(rom: File, fileName: string, core: s
     const systemName = getSystemNameByCore(core);
     const lrSys = datSystem(systemName);
 
+    // Some systems have no DAT. Nothing can match then, so don't read the rom,
+    // which may be a disc image of hundreds of MB.
+    const datMap = await fetchDat(lrSys).catch(() => null);
+    if (!datMap) return null;
+
     try {
-        const [bytes, datMap] = await Promise.all([
-            extractRomFromZip(rom).then(async r => r?.bytes ?? new Uint8Array(await rom.arrayBuffer())),
-            fetchDat(lrSys).catch(() => ({} as Record<string, string>)),
-        ]);
+        const bytes = (await extractRomFromZip(rom))?.bytes ?? new Uint8Array(await rom.arrayBuffer());
 
         const lookup = async (): Promise<string | null> => {
             if (bytes.byteLength <= MAX_CRC_BYTES) {

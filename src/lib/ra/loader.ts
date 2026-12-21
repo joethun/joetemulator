@@ -1,5 +1,6 @@
 import { CORES_REQUIRING_THREADS, CORES_REQUIRING_WEBGL2 } from '@/lib/ra/cores';
 import type { CoreInfo, CoreVariant, ModuleFactory, ResolvedCore } from '@/lib/ra/types';
+import { once } from '@/lib/utils';
 
 interface SevenZipFS {
     writeFile(path: string, data: Uint8Array): void;
@@ -72,8 +73,16 @@ function pickVariant(libretroName: string): CoreVariant {
 // has Node-only branches that confuse the bundler). The wasm binary is fetched
 // alongside it and reused per extraction so each archive gets a fresh FS but
 // pays the wasm cost only once.
-let sevenZipFactoryPromise: Promise<SevenZipFactory> | null = null;
-let sevenZipBinaryPromise:  Promise<ArrayBuffer>    | null = null;
+const load7z = once(() => Promise.all([
+    loadGlobalScript('/lib/7zz.js', 'SevenZip'),
+    fetchBytes('/lib/7zz.wasm'),
+]));
+
+async function fetchBytes(url: string): Promise<ArrayBuffer> {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+    return res.arrayBuffer();
+}
 
 /** Side-load a classic script (once per page) and resolve with the global it defines. */
 export function loadGlobalScript<K extends keyof Window>(src: string, name: K): Promise<NonNullable<Window[K]>> {
@@ -89,22 +98,9 @@ export function loadGlobalScript<K extends keyof Window>(src: string, name: K): 
     });
 }
 
-const get7zFactory = (): Promise<SevenZipFactory> => {
-    sevenZipFactoryPromise ??= loadGlobalScript('/lib/7zz.js', 'SevenZip');
-    return sevenZipFactoryPromise;
-};
-
-const get7zBinary = (): Promise<ArrayBuffer> => {
-    sevenZipBinaryPromise ??= fetch('/lib/7zz.wasm').then(r => {
-        if (!r.ok) throw new Error(`HTTP ${r.status} fetching 7zz.wasm`);
-        return r.arrayBuffer();
-    });
-    return sevenZipBinaryPromise;
-};
-
 /** Extract a 7z (or any format 7zz reads) archive's top-level files in memory. */
 export async function extractArchive(archive: Uint8Array): Promise<Map<string, Uint8Array>> {
-    const [factory, wasmBinary] = await Promise.all([get7zFactory(), get7zBinary()]);
+    const [factory, wasmBinary] = await load7z();
     const sevenZip = await factory({
         wasmBinary,
         print:    () => {},
@@ -172,11 +168,9 @@ export async function loadCore(
     const archiveUrl = `/cores/${libretroName}${VARIANT_SUFFIX[variant]}-wasm.data`;
 
     onProgress?.(`Loading ${libretroName} (${variant})…`);
-    const res = await fetch(archiveUrl);
-    if (!res.ok) throw new Error(`HTTP ${res.status} for ${archiveUrl}`);
-    const archive = new Uint8Array(await res.arrayBuffer());
-
-    const files = await extractArchive(archive);
+    // The decoder loads alongside the archive. If it fails, extractArchive reports it.
+    load7z().catch(() => {});
+    const files = await extractArchive(new Uint8Array(await fetchBytes(archiveUrl)));
 
     const coreJsonBytes = files.get('core.json');
     if (!coreJsonBytes) throw new Error(`core.json missing in ${archiveUrl}`);

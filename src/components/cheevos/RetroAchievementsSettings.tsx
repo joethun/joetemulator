@@ -12,13 +12,11 @@ interface Props {
     onToggleEnabled: () => void;
     hardcore: boolean;
     onToggleHardcore: () => void;
-    /** Fade-in delay, continuing the settings list's stagger. */
-    animationDelay: string;
 }
 
 /** RetroAchievements setting: account row (login opens a dialog) + Hardcore Mode. */
 export const RetroAchievementsSettings = memo(({
-    enabled, onToggleEnabled, hardcore, onToggleHardcore, animationDelay,
+    enabled, onToggleEnabled, hardcore, onToggleHardcore,
 }: Props) => {
     const user = useCheevosSelector(s => s.user);
     // Username of a stored login we haven't verified yet this page load.
@@ -62,7 +60,6 @@ export const RetroAchievementsSettings = memo(({
             <SettingsCard
                 title="RetroAchievements"
                 description="Earn achievements while you play, with your RetroAchievements account."
-                animationDelay={animationDelay}
                 checked={enabled} onToggle={onToggleEnabled}
                 isExpanded={enabled}
             >

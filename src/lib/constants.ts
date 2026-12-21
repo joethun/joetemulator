@@ -26,21 +26,14 @@ export const SYSTEM_PICKER: Record<string, Record<string, string>> = {
   }
 };
 
-const coreToNameMap = new Map<string, string>();
-const coreToCategoryMap = new Map<string, string>();
-
-for (const [category, systems] of Object.entries(SYSTEM_PICKER)) {
-  for (const [name, core] of Object.entries(systems)) {
-    coreToNameMap.set(core, name);
-    coreToCategoryMap.set(core, category);
-  }
-}
+const SYSTEM_BY_CORE = new Map(Object.entries(SYSTEM_PICKER).flatMap(([category, systems]) =>
+  Object.entries(systems).map(([name, core]) => [core, { name, category }] as const)));
 
 export const getSystemNameByCore = (core: string): string =>
-  coreToNameMap.get(core) || 'Unknown System';
+  SYSTEM_BY_CORE.get(core)?.name ?? 'Unknown System';
 
-export const getSystemCategory = (core?: string): string =>
-  (core && coreToCategoryMap.get(core)) || 'Other';
+export const getSystemCategory = (core = ''): string =>
+  SYSTEM_BY_CORE.get(core)?.category ?? 'Other';
 
 const SYSTEM_ASPECT_RATIOS: Record<string, number> = {
   // Nintendo

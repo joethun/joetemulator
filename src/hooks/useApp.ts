@@ -64,6 +64,5 @@ export function useApp() {
         systemPickerOpen: picker.shouldRender,
         systemPickerClosing: picker.isClosing,
         openSystemPicker, closeSystemPicker,
-
     };
 }

@@ -24,16 +24,16 @@ const tileDelay = (i: number) => stagger(Math.min(i, 24));
 
 export interface RecentGame { game: Game; at: number }
 
-interface LibraryHubProps {
+interface LibraryHubProps extends GameTileHandlers {
     /** Games in the library, including in-flight uploads. */
     total: number;
     /** Games matching the search. */
     count: number;
-    groupedGames: Record<string, Game[]>;
+    groups: { title: string; games: Game[] }[];
     searchQuery: string;
     /** Most recently played first. */
     recent: RecentGame[];
-    handlers: GameTileHandlers & { onAddGame: () => void };
+    onAddGame: () => void;
 }
 
 /** Scroll position kept across a visit to a game's page, which unmounts the hub. */
@@ -53,9 +53,8 @@ function keepScroll(el: HTMLDivElement | null) {
  * per system, top to bottom.
  */
 export const LibraryHub = memo(function LibraryHub({
-    total, count, groupedGames, searchQuery, recent, handlers,
+    total, count, groups, searchQuery, recent, onOpen, onPlay, onAddGame,
 }: LibraryHubProps) {
-
     if (!total)
         return (
             <div className="px-5 md:px-12 max-w-3xl py-4 md:py-10">
@@ -67,7 +66,7 @@ export const LibraryHub = memo(function LibraryHub({
                     Games and saves stay in your browser.
                 </p>
                 <div className="mt-10 metro-enter" style={{ animationDelay: '0.12s' }}>
-                    <Button variant="primary" onClick={handlers.onAddGame}>
+                    <Button variant="primary" onClick={onAddGame}>
                         <Plus className="w-4 h-4" strokeWidth={2.5} />
                         add games
                     </Button>
@@ -83,9 +82,7 @@ export const LibraryHub = memo(function LibraryHub({
         );
 
     const showRecent = !searchQuery && recent.length > 0;
-    const groups = Object.entries(groupedGames);
-    let offset = showRecent ? Math.min(recent.length, RECENT_MAX) : 0;
-    const groupOffsets = groups.map(([, games]) => { const start = offset; offset += games.length; return start; });
+    const groupOffsets = offsets(showRecent ? Math.min(recent.length, RECENT_MAX) : 0, groups);
 
     return (
         <div ref={keepScroll} className="flex flex-col gap-10 md:gap-12 px-5 md:px-12 pb-6 md:pb-16">
@@ -94,30 +91,34 @@ export const LibraryHub = memo(function LibraryHub({
                     <GroupHeader title="jump back in" idx={0} />
                     <div className={RECENT_GRID}>
                         {recent.slice(0, RECENT_MAX).map(({ game, at }, i) => (
-                            <RecentTile key={game.id} game={game} at={at} idx={i} onPlay={handlers.onPlay} onOpen={handlers.onOpen} className={i === 3 ? 'md:max-lg:hidden' : ''} />
+                            <RecentTile key={game.id} game={game} at={at} idx={i} onPlay={onPlay} onOpen={onOpen} className={i === 3 ? 'md:max-lg:hidden' : ''} />
                         ))}
                     </div>
                 </section>
             )}
 
-            {groups.map(([cat, games], gi) => (
-                <section key={cat} aria-label={cat}>
-                    <GroupHeader title={cat} detail={String(games.length)} idx={groupOffsets[gi]} />
+            {groups.map(({ title, games }, gi) => (
+                <section key={title} aria-label={title}>
+                    <GroupHeader title={title} detail={String(games.length)} idx={groupOffsets[gi]} />
                     <div className={GROUP_GRID}>
-                        {games.map((g, localIdx) => {
-                            const idx = groupOffsets[gi] + localIdx;
-                            return (
-                                <div key={g.id} className="metro-enter" style={{ animationDelay: tileDelay(idx) }}>
-                                    <GameCard game={g} onOpen={handlers.onOpen} onPlay={handlers.onPlay} priority={idx < 12} />
-                                </div>
-                            );
-                        })}
+                        {games.map((g, i) => (
+                            <div key={g.id} className="metro-enter" style={{ animationDelay: tileDelay(groupOffsets[gi] + i) }}>
+                                <GameCard game={g} onOpen={onOpen} onPlay={onPlay} />
+                            </div>
+                        ))}
                     </div>
                 </section>
             ))}
         </div>
     );
 });
+
+/** Where each group starts, counting tiles down the page from `first`. */
+function offsets(first: number, groups: LibraryHubProps['groups']): number[] {
+    const out = [first];
+    for (const { games } of groups) out.push(out[out.length - 1] + games.length);
+    return out;
+}
 
 function GroupHeader({ title, detail, idx }: { title: string; detail?: string; idx: number }) {
     return (

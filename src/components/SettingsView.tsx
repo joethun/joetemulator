@@ -9,7 +9,7 @@ import { NavCard } from '@/components/emulator/shared';
 import { PixelDuck } from '@/components/PixelDuck';
 import { ThemeGrid } from '@/components/ThemeGrid';
 import { Pivot } from '@/components/Pivot';
-import type { SettingsSection } from '@/hooks/useGameRoute';
+import { SETTINGS_SECTIONS, type SettingsSection } from '@/hooks/useGameRoute';
 
 const SAVE_INTERVALS = [30, 60, 120, 300, 600] as const;
 
@@ -19,12 +19,7 @@ const LINKS = [
     { title: 'EmulatorJS', subtitle: 'The emulation project this builds on.', href: 'https://github.com/EmulatorJS/EmulatorJS' },
 ];
 
-const SECTIONS: { key: SettingsSection; label: string }[] = [
-    { key: 'theme', label: 'theme' },
-    { key: 'saves', label: 'saves' },
-    { key: 'achievements', label: 'achievements' },
-    { key: 'about', label: 'about' },
-];
+const SECTIONS = SETTINGS_SECTIONS.map(key => ({ key, label: key }));
 
 interface SettingsPageProps {
     settings: AppSettings;
@@ -47,7 +42,6 @@ export function SettingsPage({ settings, section, onSection }: SettingsPageProps
                 {section === 'saves' && <SaveSettings settings={settings} />}
                 {section === 'achievements' && (
                     <RetroAchievementsSettings
-                        animationDelay="0s"
                         enabled={settings.raEnabled} onToggleEnabled={() => settings.setRaEnabled(!settings.raEnabled)}
                         hardcore={settings.raHardcore} onToggleHardcore={() => settings.setRaHardcore(!settings.raHardcore)}
                     />
