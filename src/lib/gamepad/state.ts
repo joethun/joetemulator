@@ -2,9 +2,13 @@ import { useEffect } from 'react';
 import { createListeners } from '@/lib/utils';
 
 /**
- * What the person is driving the page with. 'gamepad' is written to
- * <html data-input="gamepad"> so CSS can draw the controller's focus ring
- * and set the mouse cursor aside.
+ * What the person is driving the page with, written to <html> for CSS (globals.css):
+ *  - data-no-pointer from when the controller is used until the mouse is: where
+ *    it was left isn't where anyone is pointing, so nothing under it lights up.
+ *  - data-no-ring from then until a key is pressed: the controller moves focus,
+ *    but has its own highlight (data-pad-focused); only the keyboard shows a ring.
+ * A key and the mouse each bring back only their own, so taking turns with a
+ * controller never lights two things at once.
  */
 type InputMode = 'pointer' | 'keyboard' | 'gamepad';
 
@@ -17,8 +21,10 @@ export const getInputMode = () => mode;
 export function setInputMode(next: InputMode) {
     if (next === mode) return;
     mode = next;
-    if (next === 'gamepad') document.documentElement.dataset.input = 'gamepad';
-    else delete document.documentElement.dataset.input;
+    const root = document.documentElement;
+    const pad = next === 'gamepad';
+    if (next !== 'keyboard') root.toggleAttribute('data-no-pointer', pad);
+    if (next !== 'pointer') root.toggleAttribute('data-no-ring', pad);
     listeners.emit();
 }
 

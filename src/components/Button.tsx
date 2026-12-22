@@ -9,7 +9,7 @@ type Variant = 'default' | 'primary' | 'danger';
 /** Each look. pad-focus:… repeats the hover, so a controller shows what the mouse would. */
 const VARIANT: Record<Variant, string> = {
     default: 'border-fg/80 text-fg enabled:hover:bg-fg/10 enabled:active:bg-accent enabled:active:border-accent enabled:active:text-on-accent pad-focus:bg-fg/10',
-    primary: 'bg-accent border-accent text-on-accent enabled:hover:brightness-110 enabled:active:brightness-90 pad-focus:brightness-110',
+    primary: 'bg-accent border-transparent text-on-accent enabled:hover:bg-accent-bright enabled:active:bg-accent-dim pad-focus:bg-accent-bright',
     danger: 'border-danger text-danger enabled:hover:bg-danger enabled:hover:text-white pad-focus:bg-danger pad-focus:text-white',
 };
 
@@ -25,7 +25,7 @@ export function Button({ variant = 'default', className = '', type = 'button', c
             type={type}
             {...tilt}
             {...rest}
-            className={`pad-hover h-10 min-w-24 px-5 inline-flex items-center justify-center gap-2 border-2 text-[15px] font-semibold whitespace-nowrap select-none transition-[background-color,border-color,color,filter] duration-150 disabled:opacity-40 disabled:cursor-not-allowed ${VARIANT[variant]} ${className}`}
+            className={`pad-hover h-10 min-w-24 px-5 inline-flex items-center justify-center gap-2 border-2 text-[15px] font-semibold whitespace-nowrap select-none transition-[background-color,border-color,color] duration-150 disabled:opacity-40 disabled:cursor-not-allowed ${VARIANT[variant]} ${className}`}
         >
             {children}
         </button>

@@ -5,6 +5,8 @@
    chosen colour; these defaults cover the first paint before settings load. */
 :root {
   --accent: #0050ef;
+  --accent-bright: #0058ff;
+  --accent-dim: #0048d7;
   --on-accent: #ffffff;
   --page: #000000;
   --surface: #1f1f1f;
@@ -13,6 +15,7 @@
   --subtle: #a3a3a3;
   --line: rgba(255, 255, 255, 0.28);
   --danger: #e51400;
+  --danger-bright: #fc1600; /* 10% brighter, as --accent-bright is */
   color-scheme: dark;
 }
 
@@ -22,6 +25,8 @@
 @theme inline {
   --font-sans: "Segoe UI", var(--font-open-sans), ui-sans-serif, system-ui, sans-serif;
   --color-accent: var(--accent);
+  --color-accent-bright: var(--accent-bright);
+  --color-accent-dim: var(--accent-dim);
   --color-on-accent: var(--on-accent);
   --color-page: var(--page);
   --color-surface: var(--surface);
@@ -30,6 +35,7 @@
   --color-subtle: var(--subtle);
   --color-line: var(--line);
   --color-danger: var(--danger);
+  --color-danger-bright: var(--danger-bright);
   --ease-metro: cubic-bezier(0.1, 0.9, 0.2, 1);
 }
 
@@ -97,13 +103,14 @@ input::placeholder {
     outline-offset: 2px;
   }
 
-  /* With a controller, items light up as on hover rather than with Tab's ring… */
-  :root[data-input="gamepad"] :focus-visible {
+  /* With a controller, items light up as on hover rather than with Tab's ring,
+     which stays away until a key is pressed… */
+  :root[data-no-ring] :focus-visible {
     outline: none;
   }
 
   /* …except where hover shows nothing: there, the ring Tab draws, just the same. */
-  :root[data-input="gamepad"] [data-pad-focused]:not(.pad-hover) {
+  :root[data-no-ring] [data-pad-focused]:not(.pad-hover) {
     outline: 2px solid var(--fg);
     outline-offset: 2px;
   }
@@ -116,12 +123,13 @@ input::placeholder {
 
 /* A controller drives focus, so the resting mouse pointer steps aside: no
    cursor, and no hover lighting up a tile it happens to sit over. The first
-   movement of the mouse hands the page back to it. The emulator turns
-   pointer events back on for itself, so a mouse-driven game still gets them. */
-:root[data-input="gamepad"] {
+   movement of the mouse hands the page back to it; a key press doesn't. The
+   emulator turns pointer events back on for itself, so a mouse-driven game
+   still gets them. */
+:root[data-no-pointer] {
   cursor: none;
 }
-:root[data-input="gamepad"] body {
+:root[data-no-pointer] body {
   pointer-events: none;
 }
 
@@ -203,6 +211,13 @@ input::placeholder {
 .tile-press[data-selected] .tile-frame::after,
 .tile-press[data-pad-focused] .tile-frame::after {
   border-color: color-mix(in srgb, var(--fg) 80%, transparent);
+}
+/* Tab's ring goes around the whole tile, so it's the only rule while it shows,
+   with the mouse on the tile or the last rule still fading. */
+:root:not([data-no-ring]) .tile-frame:focus-visible::after,
+:root:not([data-no-ring]) .tile-press:focus-visible .tile-frame::after {
+  border-color: transparent;
+  transition: none;
 }
 
 /* Live tiles ("jump back in"): the next face slides up from below as the

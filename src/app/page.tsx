@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useGameLibrary } from '@/hooks/useGameLibrary';
 import { gameSaveName } from '@/lib/utils';
 import { accentCss } from '@/lib/theme';
@@ -12,7 +12,6 @@ import { useGameList } from '@/hooks/useGameList';
 import { useEmulator } from '@/hooks/useEmulator';
 import { usePageHandlers } from '@/hooks/usePageHandlers';
 import { useGameRoute, useHubRoute, type GameTab } from '@/hooks/useGameRoute';
-import { useTimer } from '@/hooks/useTimer';
 import { HubHeader, AppBar } from '@/components/HubHeader';
 import { LibraryHub, type RecentGame } from '@/components/LibraryHub';
 import { GamePage } from '@/components/GamePage';
@@ -37,7 +36,8 @@ export default function Home() {
     const lastPlayed = useLastPlayed();
 
     const [dragging, setDragging] = useState(false);
-    const dragEnd = useTimer();
+    /** The element dragged files were last over. */
+    const dragOver = useRef<EventTarget | null>(null);
 
     const openGame = route.gameId != null ? lib.games.find(g => g.id === route.gameId) : undefined;
 
@@ -102,17 +102,27 @@ export default function Home() {
         .map(game => ({ game, at: lastPlayed[game.id] }))
         .sort((a, b) => b.at - a.at);
 
-    // dragover repeats every few frames while files hover the page; the overlay
-    // stays up until it stops (left the window, or dropped).
+    // The overlay stays up from when files come over the page until they leave
+    // it or are dropped. Going from one element to the next, the new one is
+    // entered before the old one is left, so leaving the one entered last means
+    // leaving the page. (dragover stopping doesn't: some browsers only send it
+    // while the pointer moves.)
+    const onDragEnter = (e: React.DragEvent) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        dragOver.current = e.target;
+        setDragging(true);
+    };
     const onDragOver = (e: React.DragEvent) => {
         h.handleDragOver(e);
-        if (!e.dataTransfer?.types?.includes('Files')) return;
-        setDragging(true);
-        dragEnd.set(() => setDragging(false), 250);
+        onDragEnter(e);
     };
-    const onDrop = (e: React.DragEvent) => {
-        dragEnd.clear();
+    const endDrag = () => {
+        dragOver.current = null;
         setDragging(false);
+    };
+    const onDragLeave = (e: React.DragEvent) => { if (e.target === dragOver.current) endDrag(); };
+    const onDrop = (e: React.DragEvent) => {
+        endDrag();
         h.handleDrop(e);
     };
 
@@ -131,8 +141,12 @@ export default function Home() {
             <div
                 // The library scrolls with the window; a game's page fits the screen on desktop.
                 className={`min-h-dvh flex flex-col bg-page text-fg ${openGame ? 'md:h-dvh md:overflow-hidden' : ''}`}
+                onDragEnter={onDragEnter}
                 onDragOver={onDragOver}
+                onDragLeave={onDragLeave}
                 onDrop={onDrop}
+                // No pointer events come during a drag, so one means it's over, even if its end was missed.
+                onPointerMove={dragging ? endDrag : undefined}
             >
                 {openGame ? (
                     <div key={`game-${openGame.id}`} data-pad-back="back" className="flex-1 min-h-0 flex flex-col metro-enter" style={enterStyle}>

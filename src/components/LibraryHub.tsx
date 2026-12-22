@@ -63,7 +63,6 @@ export const LibraryHub = memo(function LibraryHub({
                 </p>
                 <p className="text-lg text-subtle mt-5 max-w-xl metro-enter" style={{ animationDelay: '0.06s' }}>
                     Drop game files anywhere on this page, or pick them from your computer.
-                    Games and saves stay in your browser.
                 </p>
                 <div className="mt-10 metro-enter" style={{ animationDelay: '0.12s' }}>
                     <Button variant="primary" onClick={onAddGame}>

@@ -38,7 +38,8 @@ export const SettingsCard = memo(({
                 style={{ gridTemplateRows: isExpanded ? '1fr' : '0fr', opacity: isExpanded ? 1 : 0 }}
                 inert={!isExpanded}
             >
-                <div className="overflow-hidden">
+                {/* Clipped to unfold; a little wider than its content, so the ring around a focused switch isn't cut off. */}
+                <div className="overflow-hidden -mx-1 px-1">
                     <div className="mt-5 ml-1 pl-5 border-l-2 border-accent space-y-4">
                         {children}
                     </div>

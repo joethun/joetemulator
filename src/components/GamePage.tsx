@@ -138,7 +138,8 @@ export const GamePage = memo(function GamePage({
                         )}
 
                         {active === 'details' && (
-                            <div className="md:overflow-y-auto min-h-0 max-w-2xl">
+                            // Padded so the ring Tab draws isn't cut off at the edges.
+                            <div className="md:overflow-y-auto min-h-0 max-w-2xl -mx-1 px-1 pb-1">
                                 <input ref={coverInputRef} type="file" accept="image/*" className="hidden"
                                     onChange={e => {
                                         const file = e.target.files?.[0];

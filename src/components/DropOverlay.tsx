@@ -14,7 +14,6 @@ export const DropOverlay = memo(({ visible }: { visible: boolean }) => (
             style={{ transform: visible ? 'none' : 'translateY(-24px)' }}
         />
         <p className="text-5xl sm:text-7xl font-light lowercase tracking-tight">drop to add</p>
-        <p className="mt-3 text-lg opacity-80">Games stay on this device, in your browser.</p>
     </div>
 ));
 DropOverlay.displayName = 'DropOverlay';

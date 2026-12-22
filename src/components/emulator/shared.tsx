@@ -65,7 +65,7 @@ interface NavCardProps {
     onClick?: () => void;
     /** Render as an external link. */
     href?: string;
-    /** A destructive action: the title turns red. */
+    /** A destructive action: the title is red. */
     danger?: boolean;
     /** Lets controller focus find this item again after its list remounts. */
     padId?: string;
@@ -73,8 +73,8 @@ interface NavCardProps {
 
 /** A Windows Phone list item: big title, subtle line under it, optional small tile. */
 export function NavCard({ title, subtitle, idx, leadingIcon: Leading, trailingIcon: Trailing, onClick, href, danger, padId }: NavCardProps) {
-    // A controller lights the title as hover does. A destructive item has no hover, so it takes Tab's ring.
-    const className = `${danger ? '' : 'pad-hover '}group w-full flex items-center gap-4 py-3 pr-2 text-left metro-enter`;
+    // A controller lights the title as hover does: in the accent, or for a destructive item in a brighter red.
+    const className = 'pad-hover group w-full flex items-center gap-4 py-3 pr-2 text-left metro-enter';
     const style = { animationDelay: stagger(idx, 0.05) };
 
     const content = (
@@ -85,7 +85,7 @@ export function NavCard({ title, subtitle, idx, leadingIcon: Leading, trailingIc
                 </span>
             )}
             <span className="flex-1 min-w-0">
-                <span className={`block text-2xl font-light leading-tight lowercase transition-colors ${danger ? 'text-danger' : 'group-hover:text-accent group-pad-focus:text-accent'}`}>{title}</span>
+                <span className={`block text-2xl font-light leading-tight lowercase transition-colors ${danger ? 'text-danger group-hover:text-danger-bright group-pad-focus:text-danger-bright' : 'group-hover:text-accent group-pad-focus:text-accent'}`}>{title}</span>
                 <span className="block text-sm text-subtle mt-0.5 break-words">{subtitle}</span>
             </span>
             {Trailing && <Trailing className="w-5 h-5 shrink-0 text-subtle" strokeWidth={1.75} />}
