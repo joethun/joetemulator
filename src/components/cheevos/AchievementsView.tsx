@@ -10,22 +10,24 @@ import { EmptyState, FlyingDots, ProgressBar, SectionHeader, stagger } from '@/c
  * Game summary plus the Unlocked / Locked / Unsupported sections.
  * Shared by the in-game Achievements panel and a game's page in the library.
  */
-export function AchievementsView({ summary, buckets, focusId, hardcore }: {
+export function AchievementsView({ summary, buckets, focusId, hardcore, action }: {
     summary: AchievementsSummary;
     buckets: RAAchievementBucket[];
     /** Show hardcore rarity rather than softcore. */
     hardcore: boolean;
     /** Scrolled into view and outlined. */
     focusId?: number | null;
+    /** A button to the right of the progress (under it on phones). */
+    action?: React.ReactNode;
 }) {
     const { title, badgeUrl, unlocked, total, pointsUnlocked, pointsTotal } = summary;
     const pct = total ? Math.round((unlocked / total) * 100) : 0;
 
     return (
         <div className="flex flex-col gap-8 min-w-0">
-            <div className="flex items-center gap-4 metro-enter">
+            <div className="flex flex-wrap items-center gap-4 metro-enter">
                 <Badge url={badgeUrl} size={64} />
-                <div className="flex-1 min-w-0">
+                <div className="flex-1 min-w-48">
                     <p className="text-xs font-semibold uppercase tracking-[0.08em] text-subtle break-words">{title}</p>
                     <p className="text-4xl font-light leading-tight">
                         {pct}<span className="text-xl">%</span>
@@ -34,6 +36,7 @@ export function AchievementsView({ summary, buckets, focusId, hardcore }: {
                         {unlocked} of {total} unlocked · {pointsUnlocked} of {pointsTotal} points
                     </p>
                 </div>
+                {action}
             </div>
             <ProgressBar value={pct} className="-mt-4" />
 
@@ -119,7 +122,9 @@ function AchievementRow({ achievement: a, bucketType, idx, focused, hardcore }: 
     return (
         <div
             ref={ref}
-            className={`py-3 px-2 -mx-2 flex items-center gap-4 transition-colors duration-500 metro-enter ${highlighted ? 'bg-accent text-on-accent' : ''}`}
+            // Nothing to press, but a controller steps through the list row by row.
+            data-pad-stop
+            className={`py-3 px-2 -mx-2 flex items-center gap-4 pad-hover metro-enter ${highlighted ? 'bg-accent text-on-accent' : 'pad-focus:bg-surface'} ${focused ? 'transition-colors duration-500' : ''}`}
             style={{ opacity: unsupported ? 0.5 : 1, animationDelay: stagger(idx) }}
         >
             {/* RA serves a greyscale "_lock" variant for locked achievements. */}

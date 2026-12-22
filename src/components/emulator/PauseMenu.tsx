@@ -187,7 +187,7 @@ export const PauseMenu = memo(({
                                     refreshKey={savesVersion}
                                 />
                             ) : (
-                                <div className="flex-1 min-h-0 overflow-y-auto">
+                                <div className="flex-1 min-h-0 overflow-y-auto -mx-2 px-2">
                                     <AchievementsPanel focusId={focusAchievementId} />
                                 </div>
                             )}

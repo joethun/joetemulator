@@ -23,9 +23,11 @@ export function GameAchievementsPanel({ game, hardcore }: { game: Game; hardcore
     if (!current) return <AchievementsEmptyState kind="loading" text={CHEEVOS_MESSAGE.identifying} />;
     if (current.kind !== 'ok') return <AchievementsEmptyState kind={current.kind} text={current.message} />;
     return (
-        <div className="flex flex-col gap-8">
-            <AchievementsView summary={current.summary} buckets={current.buckets} hardcore={hardcore} />
-            <div><RetroAchievementsPageButton gameId={current.gameId} /></div>
-        </div>
+        <AchievementsView
+            summary={current.summary}
+            buckets={current.buckets}
+            hardcore={hardcore}
+            action={<RetroAchievementsPageButton gameId={current.gameId} />}
+        />
     );
 }

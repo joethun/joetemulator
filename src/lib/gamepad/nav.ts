@@ -1,7 +1,7 @@
 import {
     activeScope, cycleSelect, defaultFocus, focusElement, isNavigable, isTextField,
-    firstAfter, planMove, pulse, scrollStep, scrollTargetFor, tablistsIn, tabsOf,
-    type Dir,
+    firstAfter, planMove, planPage, pulse, scrollStep, scrollTargetFor, stepGlides, stopGlides, tablistsIn, tabsOf,
+    type Dir, type MovePlan,
 } from '@/lib/gamepad/focus';
 import {
     deleteBack, insertText, keyAt, moveCaret, moveOsk, oskRows, selectionOf, type OskKey, type OskLayer,
@@ -20,9 +20,10 @@ import { createListeners } from '@/lib/utils';
  *   B                    back: the Escape key, which every panel already handles
  *   X                    the secondary action a right-click does (a game's page, clearing a binding)
  *   Y                    search, where there's a search box
- *   LB / RB              the page's tabs; LT / RT the tabs inside them
+ *   LB / RB              the page's tabs
+ *   LT / RT              the tabs inside them; where there are none, a screenful up or down
  *   Start                the screen's main action (play, add, done…)
- *   right stick          scroll
+ *   right stick          scroll, faster the longer it's held all the way
  *
  * While a game is being played or a binding is listening (padNavSuspended),
  * the pad belongs to them and this only keeps track of what's held.
@@ -35,7 +36,7 @@ import { createListeners } from '@/lib/utils';
 const BTN = { a: 0, b: 1, x: 2, y: 3, lb: 4, rb: 5, lt: 6, rt: 7, select: 8, start: 9 } as const;
 const DPAD: [number, Dir][] = [[12, 'up'], [13, 'down'], [14, 'left'], [15, 'right']];
 
-/** Holding a direction repeats it: after this long… */
+/** Holding a direction (or a trigger that pages) repeats it: after this long… */
 const REPEAT_DELAY_MS = 380;
 /** …this often, and after a few repeats, faster. */
 const REPEAT_MS = 110;
@@ -47,10 +48,20 @@ const STICK_OFF = 0.35;
 const SCROLL_DEADZONE = 0.2;
 /** Right-stick scroll speed at full tilt, in pixels a second. */
 const SCROLL_SPEED = 1600;
+/** Held there, it speeds up: after this many seconds, over this many more, to this many times as fast.
+ *  Some games have hundreds of achievements, half a minute's scrolling at one speed. */
+const BOOST_AFTER_S = 0.5;
+const BOOST_OVER_S = 1.5;
+const BOOST = 6;
+/** What counts as held all the way (sticks rarely reach 1). */
+const FULL_TILT = 0.75;
 const HINTS_EVERY_MS = 250;
 const RESTORE_EVERY_MS = 150;
 /** After a bumper switches tabs, focus that lost its place goes to what the new tab shows, for this long. */
 const TAB_HINT_MS = 800;
+
+/** A trigger held to page up or down. */
+type Page = 'page-up' | 'page-down';
 
 /** Which button labels to show, from the pad's maker. */
 export type GlyphStyle = 'xbox' | 'ps' | 'nintendo';
@@ -114,7 +125,7 @@ class PadNav {
     private raf = 0;
     private lastFrame = 0;
     private prevButtons = new Set<number>();
-    private heldDir: Dir | null = null;
+    private held: Dir | Page | null = null;
     private stickDir: Dir | null = null;
     private nextRepeat = 0;
     private repeats = 0;
@@ -133,6 +144,10 @@ class PadNav {
     private hintsAt = 0;
     private restoreAt = 0;
     private scrollCache: { el: Element | null; vertical: boolean; until: number } | null = null;
+    /** Seconds the right stick has been held all the way. */
+    private fullTilt = 0;
+    /** The part of a pixel still to scroll: browsers drop it, and on a fast screen a gentle tilt is never more than that. */
+    private scrollRest = 0;
 
     subscribe = this.listeners.subscribe;
     getSnapshot = () => this.snapshot;
@@ -188,7 +203,8 @@ class PadNav {
             this.raf = 0;
             this.lastFrame = 0;
             this.prevButtons.clear();
-            this.heldDir = null;
+            this.held = null;
+            stopGlides();
             this.closeOsk();
             this.mark(null);
             if (getInputMode() === 'gamepad') setInputMode('pointer');
@@ -228,14 +244,16 @@ class PadNav {
         if (Math.max(Math.abs(lx), Math.abs(ly)) < (this.stickDir ? STICK_OFF : STICK_ON)) this.stickDir = null;
         else this.stickDir = Math.abs(lx) > Math.abs(ly) ? (lx > 0 ? 'right' : 'left') : (ly > 0 ? 'down' : 'up');
         dir ??= this.stickDir;
+        const page: Page | null = dir ? null : buttons.has(BTN.lt) ? 'page-up' : buttons.has(BTN.rt) ? 'page-down' : null;
+        const held = dir ?? page;
 
         let fire = false;
-        if (dir !== this.heldDir) {
-            this.heldDir = dir;
+        if (held !== this.held) {
+            this.held = held;
             this.repeats = 0;
             this.nextRepeat = now + REPEAT_DELAY_MS;
-            fire = dir !== null;
-        } else if (dir && now >= this.nextRepeat) {
+            fire = held !== null;
+        } else if (held && now >= this.nextRepeat) {
             this.repeats++;
             this.nextRepeat = now + (this.repeats > FAST_AFTER ? REPEAT_FAST_MS : REPEAT_MS);
             fire = true;
@@ -249,6 +267,7 @@ class PadNav {
 
         // ----- The pad belongs to a game or a binding -----
         if (padNavSuspended()) {
+            stopGlides();
             this.closeOsk();
             this.mark(null);
             // A direction still held from the game waits a moment before it moves anything.
@@ -256,7 +275,7 @@ class PadNav {
             this.publish(null);
             return;
         }
-        if (getInputMode() !== 'gamepad') { this.mark(null); return; }
+        if (getInputMode() !== 'gamepad') { stopGlides(); this.mark(null); return; }
 
         // ----- Keep focus somewhere sensible -----
         const scope = activeScope();
@@ -291,15 +310,19 @@ class PadNav {
             this.search(scope);
         } else if (pressed('lb') || pressed('rb')) {
             this.switchTab(scope, 0, pressed('rb') ? 1 : -1, now);
-        } else if (pressed('lt') || pressed('rt')) {
-            this.switchTab(scope, 1, pressed('rt') ? 1 : -1, now);
         } else if (pressed('start')) {
             this.primary(scope);
+        } else if (fire && page) {
+            // One press, one tab; only paging repeats while held.
+            if (!tablistsIn(scope)[1]) this.page(scope, focused, page === 'page-up' ? 'up' : 'down', now);
+            else if (pressed('lt') || pressed('rt')) this.switchTab(scope, 1, page === 'page-up' ? -1 : 1, now);
         }
 
         focused = this.focusIn(scope);
         this.mark(focused);
         if (scrollX || scrollY) this.scroll(scope, focused, scrollX, scrollY, dt, now);
+        else this.fullTilt = this.scrollRest = 0;
+        stepGlides(dt);
 
         if (activity || now >= this.hintsAt) {
             this.hintsAt = now + HINTS_EVERY_MS;
@@ -354,16 +377,21 @@ class PadNav {
             cycleSelect(focused, dir === 'right' ? 1 : -1, false);
             return;
         }
-        const plan = planMove(focused, dir, scope);
-        if (!plan) return;
-        if (plan.kind === 'scroll') {
-            scrollStep(plan.container, dir, plan.by);
-            return;
-        }
-        focusElement(plan.target);
+        this.follow(planMove(focused, dir, scope), dir);
+    }
+
+    private page(scope: HTMLElement, focused: HTMLElement | null, dir: 'up' | 'down', now: number) {
+        const scroller = this.scroller(scope, focused, true, now);
+        if (scroller) this.follow(planPage(focused, dir, scroller, scope), dir);
+    }
+
+    private follow(plan: MovePlan, dir: Dir) {
+        if (plan?.kind === 'scroll') scrollStep(plan.container, dir, plan.by);
+        else if (plan) focusElement(plan.target);
     }
 
     private press(el: HTMLElement) {
+        if (el.hasAttribute('data-pad-stop')) return;
         if (isTextField(el)) { this.openOsk(el); return; }
         if (el instanceof HTMLSelectElement) { cycleSelect(el, 1, true); return; }
         pulse(el);
@@ -423,14 +451,25 @@ class PadNav {
 
     private scroll(scope: HTMLElement, focused: HTMLElement | null, sx: number, sy: number, dt: number, now: number) {
         const vertical = Math.abs(sy) >= Math.abs(sx);
-        // Finding the scroller means reading styles, so it's kept for a moment.
-        const cache = this.scrollCache;
-        const fresh = cache && cache.vertical === vertical && now < cache.until && (!cache.el || cache.el.isConnected);
-        const el = fresh ? cache.el : scrollTargetFor(scope, focused, vertical);
-        if (!fresh) this.scrollCache = { el, vertical, until: now + 300 };
+        const tilt = vertical ? sy : sx;
+        this.fullTilt = Math.abs(tilt) >= FULL_TILT ? this.fullTilt + dt : 0;
+        const el = this.scroller(scope, focused, vertical, now);
         if (!el) return;
-        const by = (vertical ? sy : sx) * SCROLL_SPEED * dt;
-        el.scrollBy({ [vertical ? 'top' : 'left']: by, behavior: 'instant' });
+        stopGlides();
+        const boost = 1 + (BOOST - 1) * Math.min(1, Math.max(0, this.fullTilt - BOOST_AFTER_S) / BOOST_OVER_S);
+        const by = tilt * SCROLL_SPEED * boost * dt + this.scrollRest;
+        const whole = Math.trunc(by);
+        this.scrollRest = by - whole;
+        if (whole) el.scrollBy({ [vertical ? 'top' : 'left']: whole, behavior: 'instant' });
+    }
+
+    /** What the right stick and the triggers scroll. Finding it means reading styles, so it's kept for a moment. */
+    private scroller(scope: HTMLElement, focused: HTMLElement | null, vertical: boolean, now: number): Element | null {
+        const cache = this.scrollCache;
+        if (cache && cache.vertical === vertical && now < cache.until && (!cache.el || cache.el.isConnected)) return cache.el;
+        const el = scrollTargetFor(scope, focused, vertical);
+        this.scrollCache = { el, vertical, until: now + 300 };
+        return el;
     }
 
     // ---------- On-screen keyboard ----------
@@ -515,7 +554,7 @@ class PadNav {
         if (showing && this.osk) osk = this.oskView();
         else if (showing && scope) {
             const focused = this.focusIn(scope);
-            hints = hintsFor(scope, focused);
+            hints = hintsFor(scope, focused, () => !!this.scroller(scope, focused, true, performance.now()));
             dimHints = underHints(focused);
         }
         const key = JSON.stringify([connected, this.glyphs, hints, dimHints, osk]);
@@ -527,12 +566,13 @@ class PadNav {
 }
 
 /** The buttons that do something here, and what. */
-function hintsFor(scope: HTMLElement, focused: HTMLElement | null): Hint[] {
+function hintsFor(scope: HTMLElement, focused: HTMLElement | null, scrolls: () => boolean): Hint[] {
     const hints: Hint[] = [];
     if (focused instanceof HTMLSelectElement) hints.push({ button: 'dpad', label: 'change' });
     if (focused) {
         const a = focused.dataset.padA ?? (
-            isTextField(focused) ? 'type'
+            focused.hasAttribute('data-pad-stop') ? ''
+                : isTextField(focused) ? 'type'
                 : focused instanceof HTMLSelectElement ? 'next'
                     : focused.getAttribute('role') === 'switch' ? 'toggle'
                         : 'select');
@@ -550,6 +590,7 @@ function hintsFor(scope: HTMLElement, focused: HTMLElement | null): Hint[] {
     const lists = tablistsIn(scope);
     if (lists.length > 0) hints.push({ button: 'bumpers', label: 'tabs' });
     if (lists.length > 1) hints.push({ button: 'triggers', label: 'sections' });
+    else if (scrolls()) hints.push({ button: 'triggers', label: 'page' });
 
     const primary = firstNavigable(scope, '[data-pad-start]');
     if (primary && primary !== focused) hints.push({ button: 'start', label: primary.dataset.padStart || 'go' });

@@ -4,6 +4,7 @@
  *
  * Markers components can put on elements:
  *  - data-pad-stop: focusable by the controller though not by Tab (a list row to read).
+ *    A does nothing on it.
  *  - data-pad-skip: never focused by the controller, nor anything inside it.
  *  - data-autofocus: where focus starts when a layer opens.
  *  - data-pad-default: a region (the main content) where focus starts otherwise.
@@ -162,6 +163,17 @@ function rootScrolls(vertical: boolean): boolean {
     return overflow !== 'hidden' && overflow !== 'clip';
 }
 
+const overflows = (el: Element, vertical: boolean) =>
+    (vertical ? el.scrollHeight > el.clientHeight + 1 : el.scrollWidth > el.clientWidth + 1);
+
+/** Whether el is a scroll box with something to scroll to. */
+function isScroller(el: Element, vertical: boolean): boolean {
+    if (!overflows(el, vertical)) return false;
+    const style = getComputedStyle(el);
+    const overflow = vertical ? style.overflowY : style.overflowX;
+    return overflow === 'auto' || overflow === 'scroll';
+}
+
 /**
  * Scrollers around el on one axis, innermost first, that are inside scope.
  * The window comes last, and only for the page itself: a fixed panel doesn't
@@ -171,11 +183,8 @@ function scrollChain(el: Element, vertical: boolean, scope: HTMLElement): Elemen
     const chain: Element[] = [];
     for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
         if (!scope.contains(a)) break;
-        const style = getComputedStyle(a);
-        const overflow = vertical ? style.overflowY : style.overflowX;
-        const overflows = vertical ? a.scrollHeight > a.clientHeight + 1 : a.scrollWidth > a.clientWidth + 1;
-        if ((overflow === 'auto' || overflow === 'scroll') && overflows) chain.push(a);
-        if (style.position === 'fixed') return chain;
+        if (isScroller(a, vertical)) chain.push(a);
+        if (getComputedStyle(a).position === 'fixed') return chain;
     }
     const root = document.scrollingElement;
     if (scope === document.body && root && rootScrolls(vertical)) chain.push(root);
@@ -184,19 +193,61 @@ function scrollChain(el: Element, vertical: boolean, scope: HTMLElement): Elemen
 
 function canScrollToward(el: Element, dir: Dir): boolean {
     switch (dir) {
-        case 'down': return el.scrollTop + el.clientHeight < el.scrollHeight - 1;
-        case 'up': return el.scrollTop > 1;
+        case 'down': return restingTop(el) + el.clientHeight < el.scrollHeight - 1;
+        case 'up': return restingTop(el) > 1;
         case 'right': return el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
         case 'left': return el.scrollLeft > 1;
     }
 }
 
-const behavior = (smooth: boolean): ScrollBehavior => (smooth && !reducedMotion() ? 'smooth' : 'instant');
+/**
+ * Scrollers on their way somewhere: where each has got to, and where it's
+ * going. The browser's own smooth scroll starts again from a standstill each
+ * time it's given a new place to go, so with a direction held it falls behind
+ * the focus it's meant to show. These keep their pace instead, moved a frame
+ * at a time by stepGlides.
+ */
+const glides = new Map<Element, { at: number; to: number }>();
+
+/** About how long a glide takes to cover two thirds of what's left, in seconds. */
+const GLIDE_S = 0.07;
+
+/** Where el will be scrolled to once it stops moving. */
+const restingTop = (el: Element) => glides.get(el)?.to ?? el.scrollTop;
+
+function scrollToTop(el: Element, top: number, smooth: boolean) {
+    const to = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
+    if (smooth && !reducedMotion()) {
+        glides.set(el, { at: glides.get(el)?.at ?? el.scrollTop, to });
+        return;
+    }
+    glides.delete(el);
+    el.scrollTo({ top: to, behavior: 'instant' });
+}
+
+/** Move every glide on by dt seconds. */
+export function stepGlides(dt: number) {
+    for (const [el, glide] of glides) {
+        // Gone, or something else scrolled it: leave it be.
+        if (!el.isConnected || Math.abs(el.scrollTop - glide.at) > 2) { glides.delete(el); continue; }
+        glide.at += (glide.to - glide.at) * (1 - Math.exp(-dt / GLIDE_S));
+        if (Math.abs(glide.to - glide.at) < 1) {
+            glide.at = glide.to;
+            glides.delete(el);
+        }
+        el.scrollTo({ top: glide.at, behavior: 'instant' });
+    }
+}
+
+/** Stop where things are: the right stick, or the mouse, has taken over. */
+export function stopGlides() {
+    glides.clear();
+}
 
 export function scrollStep(el: Element, dir: Dir, by: number) {
     const sign = dir === 'down' || dir === 'right' ? 1 : -1;
-    const vertical = dir === 'up' || dir === 'down';
-    el.scrollBy({ [vertical ? 'top' : 'left']: sign * by, behavior: behavior(true) });
+    if (isVertical(dir)) scrollToTop(el, restingTop(el) + sign * by, true);
+    else el.scrollBy({ left: sign * by, behavior: reducedMotion() ? 'instant' : 'smooth' });
 }
 
 /**
@@ -216,34 +267,38 @@ function reveal(el: HTMLElement, smooth: boolean) {
         let delta = 0;
         if (rect.top < view.top + top) delta = rect.top - (view.top + top);
         else if (rect.bottom > view.bottom - bottom) delta = rect.bottom - (view.bottom - bottom);
-        if (!delta) continue;
-        scroller.scrollBy({ top: delta, behavior: behavior(smooth) });
+        // In view already: a glide that would carry it out again stops.
+        if (!delta) { glides.delete(scroller); continue; }
+        scrollToTop(scroller, scroller.scrollTop + delta, smooth);
         rect = new DOMRect(rect.x, rect.y - delta, rect.width, rect.height);
     }
 }
 
 export function focusElement(el: HTMLElement, smooth = true) {
+    // A row to read only takes focus once a controller lands on it, so clicking one stays just a click.
+    if (el.hasAttribute('data-pad-stop') && !el.hasAttribute('tabindex')) el.tabIndex = -1;
     el.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
     reveal(el, smooth);
 }
 
-/** The scroller the right stick moves: the one around focus, else the biggest in the layer. */
+/** The scroller the right stick and the triggers move: the one around focus, else the biggest in the layer. */
 export function scrollTargetFor(scope: HTMLElement, from: Element | null, vertical: boolean): Element | null {
-    if (from) {
-        const chain = scrollChain(from, vertical, scope);
-        if (chain.length) return chain[0];
-    }
-    if (scope === document.body) return rootScrolls(vertical) ? document.scrollingElement : null;
+    // The window counts as around everything on the page, but on a page that
+    // fits the screen (a game's, say) it's a list inside that scrolls.
+    const around = scrollChain(from ?? scope, vertical, scope).find(el => overflows(el, vertical));
+    if (around) return around;
     let best: Element | null = null;
     let area = 0;
-    for (const el of scope.querySelectorAll('*')) {
-        const style = getComputedStyle(el);
-        const overflow = vertical ? style.overflowY : style.overflowX;
-        if (overflow !== 'auto' && overflow !== 'scroll') continue;
-        if (vertical ? el.scrollHeight <= el.clientHeight + 1 : el.scrollWidth <= el.clientWidth + 1) continue;
-        const r = el.getBoundingClientRect();
-        if (r.width * r.height > area) { best = el; area = r.width * r.height; }
-    }
+    // What's inside a scroller is smaller than it is, so there's no need to look there.
+    const visit = (parent: Element) => {
+        for (const el of parent.children) {
+            if (!isScroller(el, vertical)) { visit(el); continue; }
+            const r = el.getBoundingClientRect();
+            if (r.width * r.height > area) { best = el; area = r.width * r.height; }
+        }
+    };
+    if (isScroller(scope, vertical) && scope !== document.body) return scope;
+    visit(scope);
     return best;
 }
 
@@ -354,22 +409,61 @@ function beyond(r: Box, view: Box, dir: Dir): number {
     }
 }
 
-/**
- * Where a move starts. After the right stick scrolled focus off screen, a
- * move back toward the screen starts from its edge, so it lands on the
- * first thing showing rather than scrolling back to where focus was.
- */
-function startBox(current: HTMLElement, dir: Dir): Box {
-    const r = current.getBoundingClientRect();
-    if (dir === 'down' && r.bottom < 0) return { left: r.left, right: r.right, top: 0, bottom: 0 };
-    if (dir === 'up' && r.top > window.innerHeight) {
-        const h = window.innerHeight;
-        return { left: r.left, right: r.right, top: h, bottom: h };
-    }
-    return r;
+/** The part of a scroller that will be on screen once it stops moving, as places on screen now. */
+function restingView(scroller: Element): Box {
+    const view = viewOf(scroller);
+    const toGo = restingTop(scroller) - scroller.scrollTop;
+    return { ...view, top: view.top + toGo, bottom: view.bottom + toGo };
 }
 
-type MovePlan =
+/** The top edge of a view for a move down from outside it, the bottom edge for a move up. */
+const edgeOf = (view: Box, x: Box, dir: Dir): Box => {
+    const y = dir === 'down' ? view.top : view.bottom;
+    return { left: x.left, right: x.right, top: y, bottom: y };
+};
+
+/**
+ * Where a move starts. After the right stick scrolled focus out of view, a
+ * move up or down starts from the view's edge, so it lands on the first thing
+ * showing rather than scrolling all the way back to where focus was.
+ */
+function startOf(current: HTMLElement, dir: Dir, scope: HTMLElement): { from: Box; atEdge: boolean } {
+    const from = current.getBoundingClientRect();
+    if (!isVertical(dir)) return { from, atEdge: false };
+    const [scroller] = scrollChain(current, true, scope);
+    const view = scroller ? restingView(scroller) : viewport();
+    const atEdge = from.bottom <= view.top || from.top >= view.bottom;
+    return { from: atEdge ? edgeOf(view, from, dir) : from, atEdge };
+}
+
+/** Whether el is in the main content, or current isn't: a long jump from the library's games shouldn't end on its search box. */
+const sameRegion = (current: Element | null, el: Element) =>
+    current?.closest('[data-pad-default]')?.contains(el) ?? true;
+
+/**
+ * Tells what's in a bar pinned over the page (the phone app bar). Those sit
+ * there wherever the page is scrolled, so they'd always look nearest. The
+ * page's own content comes first; they're reached once there's no more page
+ * that way.
+ */
+function pinnedIn(scope: HTMLElement): (el: Element) => boolean {
+    const pinned = new Map<Element, boolean>();
+    return el => {
+        const seen: Element[] = [];
+        let result = false;
+        for (let a: Element | null = el; a && a !== scope; a = a.parentElement) {
+            const known = pinned.get(a);
+            if (known !== undefined) { result = known; break; }
+            seen.push(a);
+            const position = getComputedStyle(a).position;
+            if (position === 'fixed' || position === 'sticky') { result = true; break; }
+        }
+        for (const a of seen) pinned.set(a, result);
+        return result;
+    };
+}
+
+export type MovePlan =
     | { kind: 'focus'; target: HTMLElement }
     | { kind: 'scroll'; container: Element; by: number }
     | null;
@@ -384,31 +478,14 @@ type MovePlan =
 export function planMove(current: HTMLElement, dir: Dir, scope: HTMLElement): MovePlan {
     const all = candidatesIn(scope);
     const rects = new Map(all.map(el => [el, el.getBoundingClientRect()]));
-    const from = startBox(current, dir);
-    const vertical = dir === 'up' || dir === 'down';
-
-    // Pinned bars (the phone app bar) sit over the page wherever it's
-    // scrolled, so they'd always look nearest. The page's own content comes
-    // first; they're reached once there's no more page that way.
-    const pinned = new Map<Element, boolean>();
-    const isPinned = (el: Element): boolean => {
-        const seen: Element[] = [];
-        let result = false;
-        for (let a: Element | null = el; a && a !== scope; a = a.parentElement) {
-            const known = pinned.get(a);
-            if (known !== undefined) { result = known; break; }
-            seen.push(a);
-            const position = getComputedStyle(a).position;
-            if (position === 'fixed' || position === 'sticky') { result = true; break; }
-        }
-        for (const a of seen) pinned.set(a, result);
-        return result;
-    };
+    const { from, atEdge } = startOf(current, dir, scope);
+    const vertical = isVertical(dir);
+    const isPinned = pinnedIn(scope);
 
     for (const scroller of scrollChain(current, vertical, scope)) {
-        const view = viewOf(scroller);
+        const view = restingView(scroller);
         const pool = isRoot(scroller) ? all.filter(el => !isPinned(el)) : all.filter(el => scroller.contains(el));
-        const best = nearest(from, dir, pool, rects, current);
+        const best = nearest(from, dir, atEdge ? pool.filter(el => sameRegion(current, el)) : pool, rects, current);
         const span = vertical ? view.bottom - view.top : view.right - view.left;
         const step = Math.max(80, span * 0.5);
         const canScroll = canScrollToward(scroller, dir);
@@ -421,6 +498,39 @@ export function planMove(current: HTMLElement, dir: Dir, scope: HTMLElement): Mo
 
     const best = nearest(from, dir, all, rects, current);
     return best ? { kind: 'focus', target: best } : null;
+}
+
+/** How much of a screenful paging moves by: a little of the last one stays, to keep your place. */
+const PAGE_SHARE = 0.85;
+
+/**
+ * What a trigger does: focus moves a screenful up or down the scroller, to
+ * whatever is nearest there, or to the last thing that way. Where there's
+ * nothing to focus within reach, it scrolls a screenful instead.
+ */
+export function planPage(current: HTMLElement | null, dir: 'up' | 'down', scroller: Element, scope: HTMLElement): MovePlan {
+    const view = restingView(scroller);
+    const by = (view.bottom - view.top) * PAGE_SHARE;
+    const inside = !!current && scroller.contains(current);
+    const from = inside ? startOf(current, dir, scope).from : edgeOf(view, view, dir);
+    const shift = dir === 'down' ? by : -by;
+    const goal = { left: from.left, right: from.right, top: from.top + shift, bottom: from.bottom + shift };
+
+    const isPinned = pinnedIn(scope);
+    let best: HTMLElement | null = null;
+    let bestScore = Infinity;
+    let off = 0;
+    for (const el of candidatesIn(scope)) {
+        if (el === current || !scroller.contains(el) || (isRoot(scroller) && isPinned(el)) || !sameRegion(current, el)) continue;
+        const r = el.getBoundingClientRect();
+        if (!isCandidate(from, r, dir)) continue;
+        const away = Math.abs(r.top - goal.top);
+        const score = 13 * away ** 2 + across(goal, r, dir) ** 2;
+        if (score < bestScore) { best = el; bestScore = score; off = away; }
+    }
+    const canScroll = canScrollToward(scroller, dir);
+    if (best && (off <= by || !canScroll)) return { kind: 'focus', target: best };
+    return canScroll ? { kind: 'scroll', container: scroller, by } : null;
 }
 
 // ---------- Acting on elements ----------

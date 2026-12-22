@@ -131,7 +131,8 @@ export const GamePage = memo(function GamePage({
                         )}
 
                         {active === 'achievements' && (
-                            <div className="md:overflow-y-auto min-h-0 pb-2">
+                            // Rows light up a little wider than their text; the margin leaves them room.
+                            <div className="md:overflow-y-auto min-h-0 pb-2 -mx-2 px-2">
                                 <GameAchievementsPanel key={game.id} game={game} hardcore={raHardcore} />
                             </div>
                         )}
