@@ -333,6 +333,10 @@ int rcw_init(int log_level) {
   callbacks.verbose_message = log_level >= RC_CLIENT_LOG_LEVEL_VERBOSE ? hash_message : NULL;
   init_hash_callbacks(&callbacks);
   rc_client_set_hash_callbacks(g_client, &callbacks);
+  /* Changing discs hashes the new one without the client's callbacks: it only
+   * looks at these. Without them no swapped disc is ever found. */
+  rc_hash_init_custom_filereader(&callbacks.filereader);
+  rc_hash_init_custom_cdreader(&callbacks.cdreader);
   return 1;
 }
 

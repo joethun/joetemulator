@@ -1,5 +1,5 @@
 import {
-    DEFAULT_BINDINGS, sourceKey,
+    ANALOG_BASE, DEFAULT_BINDINGS, sourceKey,
     type GamepadBinding, type GamepadSource, type InputBindings, type KeyMap,
 } from '@/lib/ra/input';
 import { loadJSON, saveJSON, removeKey, isObject, isPosInt, parseNumberRecord } from '@/lib/local-storage';
@@ -59,10 +59,22 @@ function parseGamepadBindings(value: unknown): Record<number, GamepadBinding> {
     return out;
 }
 
+/** Stored bindings, marked once they've had the default stick keys offered. */
+type StoredBindings = Partial<InputBindings> & { stickKeys?: true };
+
+/** Bindings saved before the sticks had default keys get them, on keys still free. */
+function addStickKeys(keyMap: KeyMap): KeyMap {
+    if (Object.values(keyMap).some(b => b.player === 0 && b.button >= ANALOG_BASE)) return keyMap;
+    const sticks = Object.entries(DEFAULT_BINDINGS.keyMap)
+        .filter(([code, b]) => b.button >= ANALOG_BASE && !(code in keyMap));
+    return { ...keyMap, ...Object.fromEntries(sticks) };
+}
+
 export function loadStoredBindings(): Required<InputBindings> {
-    const parsed = loadJSON<Partial<InputBindings> | null>(STORAGE_KEY, null);
+    const parsed = loadJSON<StoredBindings | null>(STORAGE_KEY, null);
     if (!parsed) return DEFAULT_BINDINGS;
-    const keyMap = parseKeyMap(parsed.keyMap);
+    const stored = parseKeyMap(parsed.keyMap);
+    const keyMap = parsed.stickKeys || !Object.keys(stored).length ? stored : addStickKeys(stored);
     const gamepadBindings = parseGamepadBindings(parsed.gamepadBindings);
     return {
         keyMap:             Object.keys(keyMap).length ? keyMap : DEFAULT_BINDINGS.keyMap,
@@ -79,7 +91,8 @@ export function loadStoredBindings(): Required<InputBindings> {
     };
 }
 
-export const saveStoredBindings = (b: InputBindings): void => saveJSON(STORAGE_KEY, b);
+export const saveStoredBindings = (b: InputBindings): void =>
+    saveJSON(STORAGE_KEY, { ...b, stickKeys: true } satisfies StoredBindings);
 
 export function resetStoredBindings(): Required<InputBindings> {
     removeKey(STORAGE_KEY);

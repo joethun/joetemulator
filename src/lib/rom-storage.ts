@@ -1,4 +1,5 @@
 import { loadString, saveString } from '@/lib/local-storage';
+import type { RomFile } from '@/lib/discs';
 import { opfsDir, readFile, removeByPrefix } from '@/lib/opfs';
 
 const CHUNK_SIZE = 64 * 1024 * 1024;
@@ -39,11 +40,13 @@ export async function getGameFile(gameId: number, disc = 0): Promise<File | null
 
 /** Load every stored disc of a game, pairing disc slot `i` with `discNames[i]`
  *  (an empty name falls back to the OPFS file's own name). Missing discs are
- *  skipped with a warning. */
-export async function getGameDiscs(gameId: number, discNames: string[]): Promise<Array<{ name: string; bytes: Uint8Array }>> {
+ *  skipped with a warning. With `streamed`, discs are left on disk for the
+ *  core to read from. */
+export async function getGameDiscs(gameId: number, discNames: string[], streamed = false): Promise<RomFile[]> {
     const discs = await Promise.all(discNames.map(async (name, disc) => {
         const file = await getGameFile(gameId, disc);
         if (!file) { console.warn('missing disc file:', name || gameId); return null; }
+        if (streamed) return { name: name || file.name, bytes: new Uint8Array(0), file };
         return { name: name || file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
     }));
     return discs.filter(d => d !== null);

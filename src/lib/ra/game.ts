@@ -1,5 +1,10 @@
-import { DEFAULT_COVER_ASPECT } from '@/lib/savestates';
+import type { MemoryReadFn } from '@/lib/cheevos/memory';
+import { bootFiles, type BootFiles, type RomFile } from '@/lib/discs';
+import { DEFAULT_COVER_ASPECT, snapshotCover } from '@/lib/savestates';
 import { fnv1a } from '@/lib/utils';
+import { parseControllerPortInfo, type ControllerPort } from '@/lib/ra/controllers';
+import { writeFile } from '@/lib/ra/fs';
+import { writeShaderFiles } from '@/lib/ra/shaders';
 import type { LibretroModule } from '@/lib/ra/types';
 
 const STATE_FILE = '/game.state';
@@ -40,19 +45,39 @@ const bindCore = (mod: LibretroModule) => ({
     restart:            mod.cwrap<void>  ('system_restart',     'null',   []),
 });
 
+/** Runs a game on a core, the way RetroArch runs most of them. DolphinController overrides what it does its own way. */
 export class GameController {
     private readonly fn: ReturnType<typeof bindCore>;
     private readonly saveRamCapacity: number | undefined;
+    protected disposed = false;
+    /** Reads the core's memory for achievements, where its heap won't do. */
+    readMemory?: MemoryReadFn;
 
     constructor(
-        private readonly mod: LibretroModule,
-        /** The GL canvas the core renders into. Read directly to grab cover snapshots. */
-        public readonly videoCanvas: HTMLCanvasElement,
+        protected readonly mod: LibretroModule,
+        /** The canvas the game is drawn on. Read directly to grab cover snapshots. */
+        protected readonly videoCanvas: HTMLCanvasElement,
         libretroName: string,
     ) {
         this.saveRamCapacity = SAVE_RAM_CAPACITY[libretroName];
         this.fn = bindCore(mod);
     }
+
+    /** Put the game where the core can read it. Returns what there is to boot. */
+    install(roms: RomFile[]): BootFiles {
+        const boot = bootFiles(roms);
+        for (const f of boot.files) writeFile(this.mod, '/' + f.name, f.bytes);
+        return boot;
+    }
+
+    /** Start the game. */
+    boot(path: string): void | Promise<void> { this.mod.callMain([path]); }
+
+    /** Let go of what's held outside the core. Call once the core has stopped. */
+    dispose(): void { this.disposed = true; }
+
+    /** Call `fn` for each frame the last main-loop iteration emulated. */
+    eachFrame(fn: () => void): void { fn(); }
 
     // ASYNCIFY: cores like ppsspp serialize on the emu thread and the main-thread call
     // yields via emscripten_sleep, so cwrap returns a Promise. Sync cores return a string
@@ -81,13 +106,51 @@ export class GameController {
         this.mod.FS.syncfs(false, () => {});
     }
 
+    /** Write every in-game save out and wait until it's stored, before leaving the game. */
+    persistSaves(): Promise<void> {
+        // A core that never finished booting has nothing to write.
+        try {
+            this.writeSaves();
+        } catch (e) {
+            console.error('writing in-game saves failed:', e);
+        }
+        return new Promise(resolve => this.mod.FS.syncfs(false, err => {
+            if (err) console.error('saving in-game saves failed:', err);
+            resolve();
+        }));
+    }
+
+    /** Have the core write every in-game save to its file. */
+    protected writeSaves(): void { this.saveSRAM(); }
+
     simulateInput(player: number, button: number, value: number): void {
         this.fn.simulateInput(player, button, value);
     }
 
+    /**
+     * Plug a player's controller in or out, for games that change what they
+     * offer by how many there are. Absent for the cores that read every player
+     * regardless, which is most of them.
+     */
+    setPlayerConnected?(player: number, connected: boolean): void;
+
     toggleFastForward(enabled: boolean): void { this.fn.fastForward(enabled ? 1 : 0); }
-    toggleShader(enabled: boolean):      void { this.fn.toggleShader(enabled ? 1 : 0); }
     setVariable(option: string, value: string): void { this.fn.setVariable(option, value); }
+
+    /** Draw the game through a shader, or without one for SHADER_DISABLED. */
+    async setShader(name: string): Promise<void> {
+        const enabled = await writeShaderFiles(this.mod, name);
+        // The session may have been torn down while the shader data loaded.
+        if (!this.disposed) this.fn.toggleShader(enabled ? 1 : 0);
+    }
+
+    /** The canvas holds just the picture, stretched to fill it, rather than having bars around it. */
+    protected get fillsCanvas(): boolean { return false; }
+
+    /** Copy the picture for a save's thumbnail. See snapshotCover. */
+    snapshot(): HTMLCanvasElement | null {
+        return snapshotCover(this.videoCanvas, this.getDisplayAspect(), this.fillsCanvas);
+    }
 
     /** Raw EmulatorJS core-options dump. Returns '' if the core hasn't exported the function. */
     getCoreOptionsRaw(): string { return this.fn.getCoreOpts() ?? ''; }
@@ -97,9 +160,9 @@ export class GameController {
         try { this.fn.setPortDevice(port, device); } catch { /* core may not export */ }
     }
 
-    /** Raw EmulatorJS port-info dump. Lines: `port:deviceId:description`. */
-    getControllerPortInfoRaw(): string {
-        try { return this.fn.getPortInfo() ?? ''; } catch { return ''; }
+    /** The controller ports and what can be plugged into each. */
+    getControllerPorts(): ControllerPort[] {
+        try { return parseControllerPortInfo(this.fn.getPortInfo() ?? ''); } catch { return []; }
     }
 
     /** Discs in the core's disk-control playlist (m3u/pbp). 0 or 1 when not multi-disc. */

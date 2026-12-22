@@ -1,17 +1,17 @@
-import { bootFiles, type BootFiles } from '@/lib/discs';
+import type { BootFiles, RomFile } from '@/lib/discs';
 import { ensureAudioPatch } from '@/lib/ra/audio';
 import { resolveLibretroCore } from '@/lib/ra/cores';
+import { DolphinController, openDolphin, type DolphinSetup } from '@/lib/ra/dolphin-controller';
 import {
     parseCoreOptions, loadStoredCoreOptions, saveStoredCoreOption, clearStoredCoreOptions,
     type CoreOption,
 } from '@/lib/ra/core-options';
 import {
-    parseControllerPortInfo, loadStoredControllerDevices, saveStoredControllerDevice,
-    resolveDeviceForPort, type ControllerPort,
+    loadStoredControllerDevices, saveStoredControllerDevice, resolveDeviceForPort, type ControllerPort,
 } from '@/lib/ra/controllers';
 import {
     mountSaveFS, unmountSaveFS, writeFile, writeCoreOptionsFile,
-    RETROARCH_CFG, RA_CFG_PATH,
+    retroarchCfg, RA_CFG_PATH,
 } from '@/lib/ra/fs';
 import { GameController } from '@/lib/ra/game';
 import {
@@ -20,10 +20,8 @@ import {
 } from '@/lib/ra/input';
 import { getRetroIdsForCore } from '@/lib/ra/control-schemes';
 import { disposeCoreScripts, loadCore } from '@/lib/ra/loader';
-import {
-    writeShaderFiles, getStoredShader, setStoredShader, SHADER_DISABLED,
-} from '@/lib/ra/shaders';
-import type { EmulatorPhase, LibretroModule, ResolvedCore } from '@/lib/ra/types';
+import { getStoredShader, setStoredShader, SHADER_DISABLED } from '@/lib/ra/shaders';
+import type { DolphinModule, EmulatorPhase, LibretroModule, ResolvedCore } from '@/lib/ra/types';
 
 const SRM_SYNC_INTERVAL_MS = 10_000;
 
@@ -51,11 +49,13 @@ export interface RuntimeOptions {
     /** Game files in playlist order, primary disc/rom first (its name keys
      *  the generated .m3u and the .srm). Multi-disc sets boot from an .m3u so
      *  the core's disk-control interface can swap discs. */
-    roms: Array<{ name: string; bytes: Uint8Array }>;
+    roms: RomFile[];
     gameBaseName: string;
     bindings?: Partial<InputBindings>;
     handlers?: InputHandlers;
     onPhase?: (phase: EmulatorPhase, message?: string) => void;
+    /** The core died after it started; the session can't continue. */
+    onCrash?: (error: Error) => void;
 }
 
 export class Runtime {
@@ -69,6 +69,8 @@ export class Runtime {
     private gameBaseName: string | null = null;
     private frameHook: (() => void) | null = null;
     private boot: BootFiles | null = null;
+    /** Set for GameCube and Wii games only. */
+    private dolphin: DolphinSetup | null = null;
     /**
      * Each option's value as the core came up, before the user's saved choices
      * were replayed: what a fresh start gives you, so what "default" means here.
@@ -79,16 +81,18 @@ export class Runtime {
 
     get controller(): GameController | null { return this.gc; }
     get libretroName(): string | null { return this.resolved?.libretroName ?? null; }
+    /** Dolphin fell back to its slow software renderer for lack of WebGPU. */
+    get slowVideo(): boolean { return !!this.dolphin && !this.dolphin.video; }
     getControllerPorts(): readonly ControllerPort[] { return this.controllerPorts; }
-    /** Path the core booted and every file written for it (incl. a generated .m3u). */
+    /** Path the core booted and every file it was given (incl. a generated .m3u). */
     get bootInfo(): BootFiles | null { return this.boot; }
 
-    /** Called after every main-loop iteration (i.e. after each retro_run).
-     *  Used by RetroAchievements to evaluate achievements once per frame. */
+    /** Called for each frame, after every main-loop iteration (i.e. after each
+     *  retro_run). Used by RetroAchievements to evaluate achievements. */
     setFrameHook(fn: (() => void) | null): void { this.frameHook = fn; }
 
     async start(opts: RuntimeOptions): Promise<void> {
-        const { canvas, system, coreOverride, roms, gameBaseName, bindings, handlers, onPhase } = opts;
+        const { canvas, system, coreOverride, roms, gameBaseName, bindings, handlers, onPhase, onCrash } = opts;
         this.gameBaseName = gameBaseName;
 
         // Patch AudioContext before the core's module factory creates one.
@@ -106,8 +110,9 @@ export class Runtime {
         const { libretroName, coreInfo, wasmUrl, moduleFactory } = resolved;
 
         onPhase?.('booting');
+        const dolphin = this.dolphin = libretroName === 'dolphin' ? await openDolphin(canvas, roms) : null;
         const mod = await moduleFactory({
-            canvas,
+            canvas: dolphin?.video?.placeholder ?? canvas,
             // Emscripten registers `specialHTMLTargets["!parent"] = Module.parent` and looks
             // it up via findEventTarget. Without this, the core eventually calls
             // document.querySelector("!parent") and throws SyntaxError.
@@ -123,19 +128,20 @@ export class Runtime {
             noInitialRun: true,
             // MainLoop.init() registers this once, when the factory runs, so
             // it must be in the config — assigning it later has no effect.
-            postMainLoop: () => this.frameHook?.(),
+            postMainLoop: () => { if (this.frameHook) this.gc?.eachFrame(this.frameHook); },
         });
         this.mod = mod;
 
         await mountSaveFS(mod);
-        writeFile(mod, RA_CFG_PATH, RETROARCH_CFG);
+        writeFile(mod, RA_CFG_PATH, retroarchCfg(coreInfo));
         writeCoreOptionsFile(mod, coreInfo);
-        const boot = bootFiles(roms);
-        for (const f of boot.files) writeFile(mod, '/' + f.name, f.bytes);
-        this.boot = boot;
 
-        const gc = new GameController(mod, canvas, libretroName);
+        const storedDevices = loadStoredControllerDevices(gameBaseName);
+        const gc = dolphin
+            ? new DolphinController(mod as DolphinModule, canvas, dolphin, storedDevices, onCrash)
+            : new GameController(mod, canvas, libretroName);
         this.gc = gc;
+        const boot = this.boot = gc.install(roms);
         this.allowedRetroIds = getRetroIdsForCore(system);
         const merged = { ...DEFAULT_BINDINGS, ...bindings };
         this.input = new InputController(
@@ -144,8 +150,8 @@ export class Runtime {
             handlers ?? {},
         );
 
+        await gc.boot(boot.path);
         onPhase?.('running');
-        mod.callMain([boot.path]);
         mod.resumeMainLoop();
         canvas.focus();
         this.input.attach();
@@ -157,14 +163,13 @@ export class Runtime {
             gc.setVariable(key, value);
         }
 
-        // Probe controller-port devices. Only PSX exposes a picker in the UI
-        // and benefits from forcing a device (digital pad → DualShock so the
-        // analog stick is recognised on PCSX-ReARMed). Other cores' first
-        // reported device is sometimes "None"; leave them on the core's
-        // natural default instead of overriding it.
-        this.controllerPorts = parseControllerPortInfo(gc.getControllerPortInfoRaw());
+        // Probe controller-port devices. Only PSX benefits from forcing one
+        // (digital pad → DualShock so the analog stick is recognised on
+        // PCSX-ReARMed). Other cores' first reported device is sometimes
+        // "None"; leave them on the core's natural default instead of
+        // overriding it.
+        this.controllerPorts = gc.getControllerPorts();
         if (system === 'psx') {
-            const storedDevices = loadStoredControllerDevices(gameBaseName);
             for (const port of this.controllerPorts) {
                 const device = resolveDeviceForPort(port, storedDevices);
                 if (device != null) {
@@ -215,12 +220,9 @@ export class Runtime {
     }
 
     async setShader(name: string): Promise<void> {
-        const { mod, gc, resolved } = this;
-        if (!mod || !gc || !resolved) return;
-        setStoredShader(resolved.libretroName, name);
-        const enabled = await writeShaderFiles(mod, name);
-        // The session may have been torn down while the shader data loaded.
-        if (this.gc === gc) gc.toggleShader(enabled);
+        if (!this.gc || !this.resolved) return;
+        setStoredShader(this.resolved.libretroName, name);
+        await this.gc.setShader(name);
     }
 
     setCoreOption(key: string, value: string): void {
@@ -261,8 +263,11 @@ export class Runtime {
         if (this.mod) {
             unmountSaveFS(this.mod);
             // Emscripten's abort() throws a RuntimeError to halt execution — swallow it.
-            try { this.mod.abort?.(); } catch { /* expected */ }
+            try { (this.mod.retireDolphin ?? this.mod.abort)?.(); } catch { /* expected */ }
         }
+        this.gc?.dispose();
+        this.dolphin?.video?.dispose();
+        this.dolphin = null;
         this.mod = null;
         this.gc = null;
         this.input = null;

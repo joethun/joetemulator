@@ -22,7 +22,7 @@
 
 | Manufacturer | Systems |
 |---|---|
-| Nintendo | NES, SNES, N64, Game Boy, GBC, GBA, DS, Virtual Boy |
+| Nintendo | NES, SNES, N64, GameCube, Wii, Game Boy, GBC, GBA, DS, Virtual Boy |
 | Sega | Master System, Genesis, Game Gear, CD, 32X, Saturn |
 | Sony | PlayStation, PSP |
 | Atari | 2600, 5200, 7800, Lynx, Jaguar |

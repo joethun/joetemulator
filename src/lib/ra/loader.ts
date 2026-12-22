@@ -1,4 +1,4 @@
-import { CORES_REQUIRING_THREADS, CORES_REQUIRING_WEBGL2 } from '@/lib/ra/cores';
+import { CORES_REQUIRING_JSPI, CORES_REQUIRING_THREADS, CORES_REQUIRING_WEBGL2 } from '@/lib/ra/cores';
 import type { CoreInfo, CoreVariant, ModuleFactory, ResolvedCore } from '@/lib/ra/types';
 import { once } from '@/lib/utils';
 
@@ -62,6 +62,9 @@ function pickVariant(libretroName: string): CoreVariant {
     }
     if (CORES_REQUIRING_WEBGL2.has(libretroName) && !webgl2) {
         throw new Error(`Core "${libretroName}" requires WebGL2.`);
+    }
+    if (CORES_REQUIRING_JSPI.has(libretroName) && !('Suspending' in WebAssembly)) {
+        throw new Error('This system needs a newer browser, such as an up-to-date Chrome or Edge.');
     }
     if (threads && webgl2) return 'thread';
     if (threads)           return 'thread-legacy';

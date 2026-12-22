@@ -11,6 +11,9 @@ export const RAM_BLOCK_IDS = [RETRO_MEMORY_SYSTEM_RAM, RETRO_MEMORY_SAVE_RAM, RE
 /** [core-heap pointer, size] for a libretro memory id; [0, 0] when absent. */
 export type MemoryInfoFn = (id: number) => [number, number];
 
+/** Copies core-heap memory to `dst`. False when it's not memory it can read. */
+export type MemoryReadFn = (ptr: number, dst: Uint8Array, dstPtr: number, length: number) => boolean;
+
 /** One retro_memory_descriptor, as the 7 words rcw_memory_init expects. */
 type Descriptor = [flags: number, ptr: number, offset: number, start: number, select: number, disconnect: number, len: number];
 
@@ -75,7 +78,11 @@ export class CoreMemory {
      *  memref each frame), so each read skips the host lookup. */
     private frameHeap: Uint8Array | null = null;
 
-    constructor(private readonly heap: () => Uint8Array) {}
+    constructor(
+        private readonly heap: () => Uint8Array,
+        /** Read through this first, where the core keeps a steadier copy than its heap. */
+        private readonly readCopy?: MemoryReadFn,
+    ) {}
 
     setRegions(regions: Region[]): void { this.regions = regions; }
 
@@ -102,10 +109,12 @@ export class CoreMemory {
             const avail = size - address;
             const n = Math.min(avail, numBytes);
             const src = ptr + address;
-            if (n <= 4) {
-                for (let i = 0; i < n; i++) dst[dstPtr + read + i] = heap[src + i];
-            } else {
-                dst.set(heap.subarray(src, src + n), dstPtr + read);
+            if (!this.readCopy?.(src, dst, dstPtr + read, n)) {
+                if (n <= 4) {
+                    for (let i = 0; i < n; i++) dst[dstPtr + read + i] = heap[src + i];
+                } else {
+                    dst.set(heap.subarray(src, src + n), dstPtr + read);
+                }
             }
             read += n;
             numBytes -= n;

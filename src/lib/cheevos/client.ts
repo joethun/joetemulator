@@ -1,11 +1,12 @@
 import { loadRcheevos, takeJSON, takeString, withStrings, type RcModule } from '@/lib/cheevos/module';
 import {
-    CoreMemory, flattenDescriptors, parseCoreMemoryMap, syntheticMemoryMap, type MemoryInfoFn,
+    CoreMemory, flattenDescriptors, parseCoreMemoryMap, syntheticMemoryMap, type MemoryInfoFn, type MemoryReadFn,
 } from '@/lib/cheevos/memory';
 import {
     RA_BUCKET, RA_CATEGORY_CORE, RA_GROUPING_LOCK_STATE, RC_EXPIRED_TOKEN, RC_INVALID_CREDENTIALS,
     isWarningAchievement, type RAAchievementBucket, type RAEvent, type RAGame, type RAUser,
 } from '@/lib/cheevos/types';
+import type { FileContents, GameFile } from '@/lib/discs';
 
 /** Same-origin pass-through to retroachievements.org/dorequest.php (see
  *  src/app/api/retroachievements/route.ts) — the Connect API sends no CORS
@@ -21,6 +22,8 @@ interface CompletionResult { result: number; error: string | null }
 /** Where rcheevos gets the running game's memory from. */
 export interface MemorySource {
     heap: () => Uint8Array;
+    /** Tried before `heap`, where the core keeps a steadier copy of its memory. */
+    read?: MemoryReadFn;
     info: MemoryInfoFn;
     /** The core's registered memory map (raw export string), or null when
      *  the core wasn't built with the export. */
@@ -43,8 +46,8 @@ class CheevosClient {
     private completions = new Map<number, (r: CompletionResult) => void>();
     private nextReqId = 1;
 
-    private files = new Map<string, Uint8Array>();
-    private handles = new Map<number, { data: Uint8Array; pos: number }>();
+    private files = new Map<string, FileContents>();
+    private handles = new Map<number, { data: FileContents; pos: number }>();
     private nextHandle = 1;
 
     private memorySource: MemorySource | null = null;
@@ -105,7 +108,7 @@ class CheevosClient {
     setHardcore(enabled: boolean): void { this.mod?._rcw_set_hardcore(enabled ? 1 : 0); }
 
     /** Files the hasher may open, keyed by the path rcheevos will ask for. */
-    setFiles(files: Array<{ name: string; bytes: Uint8Array }>): void {
+    setFiles(files: GameFile[]): void {
         this.files = new Map(files.map(f => ['/' + f.name, f.bytes]));
     }
 
@@ -116,7 +119,7 @@ class CheevosClient {
     async loadGame(consoleId: number, bootPath: string, source: MemorySource): Promise<CompletionResult> {
         const mod = await this.init();
         this.memorySource = source;
-        this.memory = new CoreMemory(source.heap);
+        this.memory = new CoreMemory(source.heap, source.read);
         this.readMode = 'uninitialized';
         this.loading = true;
         try {
@@ -356,7 +359,7 @@ class CheevosClient {
         } finally { mod._free(ptr); }
     }
 
-    private resolvePath(path: string): Uint8Array | undefined {
+    private resolvePath(path: string): FileContents | undefined {
         const direct = this.files.get(path);
         if (direct) return direct;
         // cue/m3u entries can differ in case or use a directory prefix.

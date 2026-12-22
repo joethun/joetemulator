@@ -62,6 +62,7 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
     const title = game?.title ?? session.currentTitle;
     const systemName = session.currentCore ? getSystemNameByCore(session.currentCore) : undefined;
     const pad = usePadNav();
+    const pointerIsMouse = session.currentCore === 'wii';
 
     // While the game runs (or loads), the controller plays it; the menus take it back.
     useSuspendPadNav(isVisible && !anyPanelOpen && !error);
@@ -116,6 +117,8 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
         if (anyPanelOpen) { hide(); return; }
 
         const onMove = (e: MouseEvent) => {
+            // On the Wii the mouse is the pointer, so only its corner brings up the button.
+            if (pointerIsMouse && (e.clientX > 240 || e.clientY < window.innerHeight - 120)) return;
             setShowButton(true);
             // Stay up while the pointer rests on the button; hide after idle elsewhere.
             if (e.target instanceof Element && e.target.closest('[data-app-bar]')) hideTimer.clear();
@@ -126,7 +129,7 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
             window.removeEventListener('mousemove', onMove);
             hideTimer.clear();
         };
-    }, [isVisible, anyPanelOpen, pointerLocked, isLoading, isTouch, hideTimer]);
+    }, [isVisible, anyPanelOpen, pointerLocked, isLoading, isTouch, hideTimer, pointerIsMouse]);
 
     // Touch auto-hide: the tapped-open button fades out after an idle window (there's
     // no mousemove to drive the desktop timer); a tap on the game (the touch listener
@@ -240,7 +243,7 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
     // synthetic click (if the browser fires one) can't double-toggle the bar.
     const handleCanvasClick = () => {
         const canvas = canvasRef.current;
-        if (!canvas || isLoading || anyPanelOpen || isTouch) return;
+        if (!canvas || isLoading || anyPanelOpen || isTouch || pointerIsMouse) return;
         if (document.pointerLockElement === canvas) return;
         // why: rejection (browser refusal, sandbox restriction) is non-fatal — keep gameplay going.
         const result = canvas.requestPointerLock();

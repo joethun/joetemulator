@@ -5,11 +5,12 @@ import { Runtime, type RuntimeOptions, type DiscInfo } from '@/lib/ra/runtime';
 import type { EmulatorPhase } from '@/lib/ra/types';
 import {
     isStateDuplicate, claimSlot, getSlotKeys,
-    getStateBytes, putStateBytes, saveStateThumbnail, snapshotCover,
+    getStateBytes, putStateBytes, saveStateThumbnail,
     notifyEmulator, getStateCheevosProgress, putStateCheevosProgress,
     isBlankSave, type SlotRef,
 } from '@/lib/savestates';
 import { CheevosSession } from '@/lib/cheevos/session';
+import { getSystemNameByCore } from '@/lib/constants';
 import { loadCredentials, pushCheevosToast, pushHardcoreToast, type RACredentials } from '@/lib/cheevos/store';
 import {
     loadStoredBindings, saveStoredBindings, resetStoredBindings,
@@ -154,6 +155,7 @@ function startCheevos(rt: Runtime, system: string, hardcore: boolean, credential
     return new CheevosSession({
         host: {
             heap: () => rt.controller?.heap ?? new Uint8Array(0),
+            readMemory: rt.controller?.readMemory,
             memoryInfo: id => rt.controller?.getMemoryInfo(id) ?? [0, 0],
             memoryMap: () => rt.controller?.getMemoryMapRaw() ?? null,
             frameCount: () => rt.controller?.frameCount() ?? 0,
@@ -223,7 +225,7 @@ export function useEmulator(): EmulatorSession {
             const progress = cheevosRef.current?.serializeProgress() ?? null;
             if (source === 'auto' && await isStateDuplicate(game, bytes)) return;
             // Capture now — save-on-exit tears the canvas down before any async work.
-            const snapshot = snapshotCover(gc.videoCanvas, gc.getDisplayAspect());
+            const snapshot = gc.snapshot();
 
             const slotKey = claimSlot(game);
             await Promise.all([putStateBytes(slotKey, bytes), putStateCheevosProgress(slotKey, progress)]);
@@ -250,7 +252,7 @@ export function useEmulator(): EmulatorSession {
         if (isBlankSave(bytes)) return;
         try {
             // Capture now — an exit tears the canvas down before any async work.
-            const snapshot = snapshotCover(gc.videoCanvas, gc.getDisplayAspect());
+            const snapshot = gc.snapshot();
             gc.flushSRAM();
             if (await isStateDuplicate(game, bytes, 'save')) return;
             const slotKey = claimSlot(game, 'save');
@@ -345,6 +347,7 @@ export function useEmulator(): EmulatorSession {
         if (watch && runtimeRef.current.controller?.saveRamHash() !== watch.captured) {
             await captureSaveFile(true);
         }
+        await runtimeRef.current.controller?.persistSaves();
         if (saveOnExitRef.current) await saveState('exit');
     }, [saveState, captureSaveFile]);
 
@@ -403,7 +406,22 @@ export function useEmulator(): EmulatorSession {
                 onMenu: () => window.dispatchEvent(new Event(EMULATOR_MENU_EVENT)),
             },
             onPhase: (p, m) => patchStatus(m ? { phase: p, message: m } : { phase: p }),
+            onCrash: e => {
+                console.error('emulator crashed:', e);
+                // There's no longer a machine to snapshot.
+                statesEnabledRef.current = false;
+                patchStatus({ error: e.message, phase: 'error' });
+            },
         });
+        if (rt.slowVideo) {
+            // Not the Vulkan flag, which also gets WebGPU: on Wayland it hides every WebGL canvas.
+            pushCheevosToast({
+                kind: 'info',
+                label: getSystemNameByCore(runtimeOpts.system),
+                title: 'Slow graphics',
+                description: 'WebGPU is off, so this game will run slowly. On Linux, enable "Unsafe WebGPU Support" and "Override software rendering list" in chrome://flags.',
+            });
+        }
 
         patchStatus({ phase: 'running', paused: false, libretroCore: rt.libretroName });
 

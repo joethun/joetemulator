@@ -244,14 +244,29 @@ async function migrateFromIndexedDB(dir: FileSystemDirectoryHandle): Promise<voi
 
 // ─── State data ──────────────────────────────────────────────────────────────
 
+/** States from this size up are stored gzipped: a console's memory shrinks a lot. */
+const COMPRESS_FROM_BYTES = 8 * 1024 * 1024;
+
+const isGzip = (bytes: Uint8Array) => bytes[0] === 0x1f && bytes[1] === 0x8b;
+
+const pipeBytes = async (bytes: Uint8Array, through: CompressionStream | DecompressionStream): Promise<Uint8Array> =>
+    new Uint8Array(await new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(through)).arrayBuffer());
+
 export async function getStateBytes(key: string, kind: SaveKind = 'state'): Promise<Uint8Array | null> {
-    try { return await readSlotBytes(key, dataExt(kind)); }
+    try {
+        const bytes = await readSlotBytes(key, dataExt(kind));
+        return kind === 'state' && bytes && isGzip(bytes) ? await pipeBytes(bytes, new DecompressionStream('gzip')) : bytes;
+    }
     catch (e) { console.error('read state failed:', e); return null; }
 }
 
 /** Store a slot's bytes. Resolves false if the write didn't land. */
 export async function putStateBytes(key: string, bytes: Uint8Array, kind: SaveKind = 'state'): Promise<boolean> {
-    try { await writeFile(await getDir(), slotFile(key, dataExt(kind)), bytes); }
+    try {
+        const stored = kind === 'state' && bytes.length >= COMPRESS_FROM_BYTES
+            ? await pipeBytes(bytes, new CompressionStream('gzip')) : bytes;
+        await writeFile(await getDir(), slotFile(key, dataExt(kind)), stored);
+    }
     catch (e) { console.error('write state failed:', e); return false; }
     // Fingerprint only a state that actually landed: a hash left behind by a
     // failed write would make the next identical autosave look like a
@@ -333,18 +348,76 @@ function dispatchThumbnail(detail: SaveStateThumbnailDetail): void {
 }
 
 /**
+ * Whether drawImage works on a WebGL canvas. With Vulkan turned on by itself,
+ * some Chromium browsers copy nothing, and lose the canvas's frame in trying,
+ * so this finds out, once, on a canvas of its own.
+ */
+let webGLCopies: boolean | null = null;
+const canCopyWebGL = (): boolean => webGLCopies ??= testWebGLCopy();
+
+function testWebGLCopy(): boolean {
+    const probe = document.createElement('canvas');
+    const copy = document.createElement('canvas');
+    probe.width = probe.height = copy.width = copy.height = 1;
+    const gl = probe.getContext('webgl');
+    const ctx = copy.getContext('2d', { willReadFrequently: true });
+    if (!gl || !ctx) return true;
+    gl.clearColor(1, 1, 1, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    ctx.drawImage(probe, 0, 0);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return ctx.getImageData(0, 0, 1, 1).data[3] !== 0;
+}
+
+/** Part of a WebGL canvas, read back through its own context. Null if it has none. */
+function readWebGL(source: HTMLCanvasElement, x: number, y: number, w: number, h: number): HTMLCanvasElement | null {
+    // Returns the context the core already made, or null when it made the other kind.
+    const gl = (source.getContext('webgl2') ?? source.getContext('webgl')) as WebGL2RenderingContext | null;
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext('2d', { willReadFrequently: true });
+    if (!gl || !ctx) return null;
+
+    const framebuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+    const isWebGL2 = gl instanceof WebGL2RenderingContext;
+    const packBuffer = isWebGL2 ? gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING) : null;
+    const image = ctx.createImageData(w, h);
+    const rows = new Uint8Array(w * h * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (packBuffer) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    // WebGL counts rows from the bottom.
+    gl.readPixels(x, source.height - y - h, w, h, gl.RGBA, gl.UNSIGNED_BYTE, rows);
+    // The core carries on drawing with this context.
+    if (packBuffer) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, packBuffer);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+
+    const stride = w * 4;
+    for (let row = 0; row < h; row++) {
+        image.data.set(rows.subarray((h - 1 - row) * stride, (h - row) * stride), row * stride);
+    }
+    for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255;
+    ctx.putImageData(image, 0, 0);
+    return out;
+}
+
+/**
  * Snapshot the GL canvas synchronously. Must run while the canvas is still
  * alive; the returned offscreen canvas survives the core being destroyed.
+ * `filled` means the whole source is picture; otherwise bars that don't fit
+ * `aspect` are cropped off.
  */
 export function snapshotCover(
     source: HTMLCanvasElement,
     aspect: number,
+    filled = false,
 ): HTMLCanvasElement | null {
     const srcW = source.width;
     const srcH = source.height;
     if (!(srcW > 0 && srcH > 0 && aspect > 0)) return null;
 
-    const srcAspect = srcW / srcH;
+    // A filled canvas is drawn whole: stretching it to `aspect` undoes how it was squeezed in.
+    const srcAspect = filled ? aspect : srcW / srcH;
     let sx = 0;
     let sy = 0;
     let sw = srcW;
@@ -364,10 +437,15 @@ export function snapshotCover(
         const out = document.createElement('canvas');
         out.width = w;
         out.height = h;
-        const ctx = out.getContext('2d');
+        // In memory: some browsers can't copy Dolphin's canvas to one on the GPU, and
+        // leave it empty.
+        const ctx = out.getContext('2d', { willReadFrequently: true });
         if (!ctx) return null;
         ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(source, sx, sy, sw, sh, 0, 0, w, h);
+        const pixels = filled || canCopyWebGL() ? null
+            : readWebGL(source, Math.round(sx), Math.round(sy), Math.round(sw), Math.round(sh));
+        if (pixels) ctx.drawImage(pixels, 0, 0, w, h);
+        else ctx.drawImage(source, sx, sy, sw, sh, 0, 0, w, h);
         return out;
     } catch {
         return null;
@@ -432,17 +510,19 @@ function getTimestamp(key: string): Date | null {
 }
 
 /**
- * Content fingerprint. States (tens of MB, hashed on every autosave tick) get a
- * cheap one: length plus 64 evenly-spaced samples. Save files are small, and a
- * new in-game save often changes only a few bytes, so they hash every byte —
- * sampling would mistake a real new save for a duplicate.
+ * Content fingerprint, over every byte: two states of the same game can differ
+ * in very little (most of a console's memory sits still), and sampling would
+ * mistake a new one for a duplicate. States run to tens of MB, so they hash a
+ * 32-bit word at a time.
  */
 function hashBytes(bytes: Uint8Array, kind: SaveKind): string {
     if (kind === 'save') return `${bytes.length}:fnv:${fnv1a(bytes)}`;
-    const step = Math.max(1, Math.floor(bytes.length / 64));
-    let h = bytes.length;
-    for (let i = 0; i < bytes.length; i += step) h = (h * 31 + bytes[i]) >>> 0;
-    return `${bytes.length}:${h}`;
+    const aligned = bytes.byteOffset % 4 ? bytes.slice() : bytes;
+    const words = new Uint32Array(aligned.buffer, aligned.byteOffset, aligned.length >> 2);
+    let h = 0x811c9dc5;
+    for (let i = 0; i < words.length; i++) h = Math.imul(h ^ words[i], 0x01000193);
+    for (let i = words.length * 4; i < aligned.length; i++) h = Math.imul(h ^ aligned[i], 0x01000193);
+    return `${bytes.length}:w:${h >>> 0}`;
 }
 
 /** Record a slot's fingerprint, and return it. */
@@ -596,7 +676,7 @@ export async function downloadState(gameName: string, key: string, savedAt: Date
         return;
     }
     const [state, thumb] = await Promise.all([
-        readSlotFile(key, STATE_EXT),
+        getStateBytes(key),
         readSlotFile(key, THUMB_EXT),
     ]);
     if (!state) return;
@@ -608,12 +688,12 @@ export async function downloadState(gameName: string, key: string, savedAt: Date
 
     if (thumb) {
         const blob = buildZip([
-            { path: BUNDLE_STATE_ENTRY, data: new Uint8Array(await state.arrayBuffer()) },
+            { path: BUNDLE_STATE_ENTRY, data: state },
             { path: BUNDLE_THUMB_ENTRY, data: new Uint8Array(await thumb.arrayBuffer()) },
         ]);
         triggerDownload(blob, `${baseName}.zip`);
     } else {
-        triggerDownload(state, `${baseName}.state`);
+        triggerDownload(new Blob([state as Uint8Array<ArrayBuffer>]), `${baseName}.state`);
     }
 }
 

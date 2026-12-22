@@ -62,6 +62,8 @@ export type ToastKind = 'achievement' | 'mastery' | 'leaderboard' | 'info' | 'er
 export interface CheevosToast {
     id: number;
     kind: ToastKind;
+    /** Small heading over the title, instead of the kind's own. */
+    label?: string;
     title: string;
     description?: string;
     badgeUrl?: string | null;

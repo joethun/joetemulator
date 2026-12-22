@@ -17,7 +17,8 @@ export const NUM_PLAYERS = 4;
 const NUM_BUTTONS = 16;
 const NUM_ANALOG = 8;
 export const ANALOG_BASE = 16;
-const ANALOG_MAX = 0x7fff;
+/** Value of a stick held all the way in one direction. */
+export const ANALOG_MAX = 0x7fff;
 /** Below this stick magnitude we report 0 — kills small idle drift so the diff doesn't churn. */
 const ANALOG_DEADZONE = 0.12;
 /** Threshold for treating an axis source as "pressed" when driving a digital retropad id. */
@@ -80,6 +81,15 @@ const DEFAULT_KEYMAP: KeyMap = {
     KeyM:       { player: 0, button: RetroPad.L3 },
     Enter:      { player: 0, button: RetroPad.START },
     KeyV:       { player: 0, button: RetroPad.SELECT },
+    // The sticks, away from the hand on the buttons.
+    KeyI:       { player: 0, button: ANALOG_BASE + RetroAnalog.L_UP },
+    KeyK:       { player: 0, button: ANALOG_BASE + RetroAnalog.L_DOWN },
+    KeyJ:       { player: 0, button: ANALOG_BASE + RetroAnalog.L_LEFT },
+    KeyL:       { player: 0, button: ANALOG_BASE + RetroAnalog.L_RIGHT },
+    KeyT:       { player: 0, button: ANALOG_BASE + RetroAnalog.R_UP },
+    KeyG:       { player: 0, button: ANALOG_BASE + RetroAnalog.R_DOWN },
+    KeyF:       { player: 0, button: ANALOG_BASE + RetroAnalog.R_LEFT },
+    KeyH:       { player: 0, button: ANALOG_BASE + RetroAnalog.R_RIGHT },
 };
 
 const btn = (index: number): GamepadSource => ({ kind: 'button', index });
@@ -202,6 +212,9 @@ const sourceDeflection = (pad: PadView, s: GamepadSource): number => {
     return raw >= 1 ? 1 : raw;
 };
 
+const keyboardPlayers = (b: InputBindings): ReadonlySet<number> =>
+    new Set(Object.values(b.keyMap).map(bind => bind.player));
+
 export class InputController {
     private readonly pressed = new Set<string>();
     /** Flat per-frame state for gamepad-driven buttons: index = player*16 + button. */
@@ -210,7 +223,10 @@ export class InputController {
     /** Last-emitted analog magnitude per (player, analog-button-offset) for diffing. */
     private readonly gpAnalogCurrent = new Int16Array(NUM_PLAYERS * NUM_ANALOG);
     private readonly gpAnalogDesired = new Int16Array(NUM_PLAYERS * NUM_ANALOG);
+    /** Players with something to play with: a pad, or keys bound to them. */
+    private readonly connected = Array.from({ length: NUM_PLAYERS }, (_, player) => player === 0);
     private rafId: number | null = null;
+    private keyboardPlayers: ReadonlySet<number>;
     private attached = false;
     private ffActive = false;
     /** While the game is paused, keys and pads stop reaching it (so menus can use them). */
@@ -229,9 +245,14 @@ export class InputController {
         private readonly gc: GameController,
         private bindings: InputBindings,
         private handlers: InputHandlers = {},
-    ) {}
+    ) {
+        this.keyboardPlayers = keyboardPlayers(bindings);
+    }
 
-    setBindings(bindings: InputBindings): void { this.bindings = bindings; }
+    setBindings(bindings: InputBindings): void {
+        this.bindings = bindings;
+        this.keyboardPlayers = keyboardPlayers(bindings);
+    }
 
     /** Stop (or restart) passing input to the game. Hotkeys keep working. */
     setSuspended(on: boolean): void {
@@ -388,6 +409,13 @@ export class InputController {
         desired.fill(0);
         analogDesired.fill(0);
         if (this.latched.size) this.unlatchReleased(pads);
+
+        for (let player = 1; player < NUM_PLAYERS; player++) {
+            const on = !!pads[assignment?.[player] ?? player] || this.keyboardPlayers.has(player);
+            if (on === this.connected[player]) continue;
+            this.connected[player] = on;
+            this.gc.setPlayerConnected?.(player, on);
+        }
 
         // Suspended: everything stays released (only the hotkeys below are read).
         for (let player = 0; !this.suspended && player < NUM_PLAYERS; player++) {

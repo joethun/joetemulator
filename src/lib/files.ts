@@ -1,5 +1,6 @@
 import { getSystemNameByCore } from '@/lib/constants';
 import { computeRomCrc } from '@/lib/crc32';
+import { isDolphinSystem, readNintendoDisc } from '@/lib/nintendo-disc';
 import { stripExt } from '@/lib/utils';
 import { openZipEntry, readZipDirectory } from '@/lib/zip';
 
@@ -97,6 +98,8 @@ const LR_MAP: Record<string, string> = {
     'SNES': 'Nintendo - Super Nintendo Entertainment System',
     'Virtual Boy': 'Nintendo - Virtual Boy',
     'N64': 'Nintendo - Nintendo 64',
+    'GameCube': 'Nintendo - GameCube',
+    'Wii': 'Nintendo - Wii',
     'DS': 'Nintendo - Nintendo DS',
     'Master System': 'Sega - Master System - Mark III',
     'Genesis': 'Sega - Mega Drive - Genesis',
@@ -202,6 +205,14 @@ export async function calculateAutoCoverArt(rom: File, fileName: string, core: s
     if (!datMap) return null;
 
     try {
+        // GameCube and Wii discs are too big to hash, but carry their game code:
+        // their DATs are keyed by its first four characters.
+        if (isDolphinSystem(core)) {
+            const code = (await readNintendoDisc(rom))?.id.slice(0, 4).toLowerCase();
+            const name = (code && datMap[code]) || findByName(stripParenTags(stripExt(fileName)), datMap);
+            return name ? libretroCoverUrl(lrSys, name) : null;
+        }
+
         const bytes = (await extractRomFromZip(rom))?.bytes ?? new Uint8Array(await rom.arrayBuffer());
 
         const lookup = async (): Promise<string | null> => {

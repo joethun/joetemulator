@@ -1,3 +1,5 @@
+import { WII_DEVICE } from '@/lib/ra/wii-remote';
+
 interface ButtonDef {
     id: number;
     label: string;
@@ -20,6 +22,51 @@ const ARCADE: ButtonDef[] = [
     b(2, 'INSERT COIN', 'Other'),
 ];
 
+const LEFT_STICK: ButtonDef[] = [b(19, 'STICK UP'), b(18, 'STICK DOWN'), b(17, 'STICK LEFT'), b(16, 'STICK RIGHT')];
+const POINTER: ButtonDef[] = [b(23, 'POINTER UP'), b(22, 'POINTER DOWN'), b(21, 'POINTER LEFT'), b(20, 'POINTER RIGHT')];
+const TWO_STICKS: ButtonDef[] = [
+    b(19, 'L STICK UP'), b(18, 'L STICK DOWN'), b(17, 'L STICK LEFT'), b(16, 'L STICK RIGHT'),
+    b(23, 'R STICK UP'), b(22, 'R STICK DOWN'), b(21, 'R STICK LEFT'), b(20, 'R STICK RIGHT'),
+];
+
+const WII_REMOTE: ButtonDef[] = [
+    b(8, 'A'), b(0, 'B'), b(13, 'B (TRIGGER)'), b(1, '1'), b(9, '2'),
+    b(2, 'MINUS'), b(3, 'PLUS'), b(14, 'HOME'), b(11, 'SHAKE'), b(15, 'CENTER POINTER'),
+    ...DPAD, ...POINTER,
+];
+
+const WII_NUNCHUK: ButtonDef[] = [...WII_REMOTE, b(10, 'C'), b(12, 'Z'), ...LEFT_STICK];
+
+const GAMECUBE: ButtonDef[] = [
+    b(8, 'A'), b(0, 'B'), b(9, 'X'), b(1, 'Y'), b(11, 'Z'), b(3, 'START'),
+    b(12, 'L'), b(13, 'R'),
+    b(4, 'D-PAD UP'), b(5, 'D-PAD DOWN'), b(6, 'D-PAD LEFT'), b(7, 'D-PAD RIGHT'),
+    ...LEFT_STICK,
+    b(23, 'C-STICK UP'), b(22, 'C-STICK DOWN'), b(21, 'C-STICK LEFT'), b(20, 'C-STICK RIGHT'),
+];
+
+/** Systems whose buttons depend on the type of controller, by its device id. */
+const DEVICE_SCHEMES: Record<string, Record<number, ButtonDef[]>> = {
+    // See wii-remote.ts.
+    wii: {
+        [WII_DEVICE.REMOTE]: WII_REMOTE,
+        [WII_DEVICE.NUNCHUK]: WII_NUNCHUK,
+        [WII_DEVICE.SIDEWAYS]: [
+            b(8, '2'), b(0, '1'), b(9, 'A'), b(1, 'B'),
+            b(2, 'MINUS'), b(3, 'PLUS'), b(14, 'HOME'), b(11, 'SHAKE'),
+            ...DPAD, ...LEFT_STICK,
+            b(23, 'TILT UP'), b(22, 'TILT DOWN'), b(21, 'TILT LEFT'), b(20, 'TILT RIGHT'),
+        ],
+        [WII_DEVICE.CLASSIC]: [
+            b(8, 'A'), b(0, 'B'), b(9, 'X'), b(1, 'Y'),
+            b(2, 'MINUS'), b(3, 'PLUS'), b(14, 'HOME'),
+            b(12, 'L'), b(13, 'R'), b(10, 'ZL'), b(11, 'ZR'),
+            ...DPAD, ...TWO_STICKS,
+        ],
+        [WII_DEVICE.GAMECUBE]: GAMECUBE,
+    },
+};
+
 const SCHEMES: Record<string, ButtonDef[]> = {
     gb: [
         b(8, 'A'), b(0, 'B'), b(2, 'SELECT'), b(3, 'START'),
@@ -38,6 +85,8 @@ const SCHEMES: Record<string, ButtonDef[]> = {
         b(19, 'STICK UP'), b(18, 'STICK DOWN'), b(17, 'STICK LEFT'), b(16, 'STICK RIGHT'),
         b(23, 'C-PAD UP'), b(22, 'C-PAD DOWN'), b(21, 'C-PAD LEFT'), b(20, 'C-PAD RIGHT'),
     ],
+    gamecube: GAMECUBE,
+    wii: WII_NUNCHUK,
     gba: [
         b(8, 'A'), b(0, 'B'), b(10, 'L'), b(11, 'R'),
         b(2, 'SELECT'), b(3, 'START'),
@@ -150,8 +199,7 @@ const SCHEMES: Record<string, ButtonDef[]> = {
         b(2, 'SELECT'), b(3, 'START'),
         ...DPAD,
         b(10, 'L1'), b(11, 'R1'), b(12, 'L2'), b(13, 'R2'),
-        b(19, 'L STICK UP'), b(18, 'L STICK DOWN'), b(17, 'L STICK LEFT'), b(16, 'L STICK RIGHT'),
-        b(23, 'R STICK UP'), b(22, 'R STICK DOWN'), b(21, 'R STICK LEFT'), b(20, 'R STICK RIGHT'),
+        ...TWO_STICKS,
     ],
     arcade: ARCADE,
     mame: ARCADE,
@@ -173,8 +221,12 @@ const ALIASES: Record<string, string> = {
     mame2003_plus: 'mame',
 };
 
-export const getButtonsForCore = (core: string): ButtonDef[] =>
-    SCHEMES[ALIASES[core] ?? core] ?? SCHEMES.default;
+/** Whether changing the type of controller changes what there is to bind. */
+export const buttonsVaryByDevice = (core: string): boolean => core in DEVICE_SCHEMES;
+
+/** The buttons to bind for a system, and for the type of controller where that changes them. */
+export const getButtonsForCore = (core: string, device?: number | null): ButtonDef[] =>
+    (device != null && DEVICE_SCHEMES[core]?.[device]) || (SCHEMES[ALIASES[core] ?? core] ?? SCHEMES.default);
 
 /**
  * Retropad ids the given core actually uses. Bindings driving any other id are
@@ -182,5 +234,8 @@ export const getButtonsForCore = (core: string): ButtonDef[] =>
  * Tab/KeyR/gamepad-buttons-6-7 → L2/R2 (retropad 12/13) silently activates
  * core-specific functions hidden behind those slots, like mGBA's Turbo A/B.
  */
-export const getRetroIdsForCore = (core: string): ReadonlySet<number> =>
-    new Set(getButtonsForCore(core).map(b => b.id));
+export const getRetroIdsForCore = (core: string): ReadonlySet<number> => {
+    // The type of controller can change mid-game, so allow what any of them uses.
+    const schemes = core in DEVICE_SCHEMES ? Object.values(DEVICE_SCHEMES[core]) : [getButtonsForCore(core)];
+    return new Set(schemes.flat().map(b => b.id));
+};

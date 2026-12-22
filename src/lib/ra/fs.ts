@@ -1,11 +1,12 @@
 import type { CoreInfo, LibretroModule } from '@/lib/ra/types';
 import { openExistingDB } from '@/lib/utils';
 
-const SAVES_DIR = '/data/saves';
+/** Where in-game saves go; kept between sessions. */
+export const SAVES_DIR = '/data/saves';
 export const RA_CFG_PATH = '/home/web_user/.config/retroarch/retroarch.cfg';
 const CORE_OPTS_DIR = '/home/web_user/retroarch/userdata/config';
 
-export const RETROARCH_CFG = [
+const RETROARCH_CFG = [
     'autosave_interval = 60',
     'screenshot_directory = "/"',
     'block_sram_overwrite = false',
@@ -27,7 +28,11 @@ export const RETROARCH_CFG = [
     'microphone_driver = "rwebmic"',
 ].join('\n') + '\n';
 
-function mkdirP(mod: LibretroModule, path: string): void {
+/** The RetroArch config: our settings plus any the core's archive asks for. */
+export const retroarchCfg = (info: CoreInfo): string =>
+    RETROARCH_CFG + (info.retroarchOpts ?? []).map(o => `${o.name} = "${o.default}"\n`).join('');
+
+export function mkdirP(mod: LibretroModule, path: string): void {
     let current = '';
     for (const part of path.split('/').filter(Boolean)) {
         current += '/' + part;
@@ -76,13 +81,18 @@ const IDBFS_STORE = 'FILE_DATA';
  * in SAVES_DIR or a per-core folder inside it (e.g. `FCEUmm/`).
  */
 export async function deleteSaveFiles(saveName: string): Promise<void> {
+    // A bare extension only: "Game.v2.srm" belongs to "Game.v2", not "Game".
+    await deleteStored(new RegExp(`^${SAVES_DIR}/(?:[^/]+/)?${escapeRegExp(saveName)}\\.[^./]+$`));
+}
+
+export const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Delete the files whose path matches from the store. Same caveat as deleteSaveFiles. */
+export async function deleteStored(ours: RegExp): Promise<void> {
     // No database means nothing was ever saved.
     const db = await openExistingDB(SAVES_DIR);
     if (!db) return;
     if (!db.objectStoreNames.contains(IDBFS_STORE)) { db.close(); return; }
-    const escaped = saveName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    // A bare extension only: "Game.v2.srm" belongs to "Game.v2", not "Game".
-    const ours = new RegExp(`^${SAVES_DIR}/(?:[^/]+/)?${escaped}\\.[^./]+$`);
     return new Promise((resolve, reject) => {
         const tx = db.transaction(IDBFS_STORE, 'readwrite');
         const store = tx.objectStore(IDBFS_STORE);

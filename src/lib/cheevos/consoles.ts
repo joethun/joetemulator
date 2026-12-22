@@ -10,6 +10,7 @@ const SYSTEM_CONSOLE: Record<string, number> = {
     gbc: 6,
     gba: 5,
     n64: 2,
+    gamecube: 16,
     melonds: 18,
     vb: 28,
     segaMS: 11,

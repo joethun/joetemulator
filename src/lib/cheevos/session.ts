@@ -1,7 +1,7 @@
 import { cheevos, CheevosError, type MemorySource } from '@/lib/cheevos/client';
 import { unpackForHashing } from '@/lib/cheevos/archive';
 import { consoleIdFor, libraryNameFor } from '@/lib/cheevos/consoles';
-import { RAM_BLOCK_IDS, type MemoryInfoFn } from '@/lib/cheevos/memory';
+import { RAM_BLOCK_IDS, type MemoryInfoFn, type MemoryReadFn } from '@/lib/cheevos/memory';
 import {
     CHEEVOS_MESSAGE, cacheHash, clearCredentials, getCheevosState, isHardcoreLocked, patchCheevosState,
     pushCheevosToast, resetCheevosSession, saveCredentials, type RACredentials,
@@ -9,11 +9,14 @@ import {
 import {
     RA_EVENT, RC_NO_GAME_LOADED, isWarningAchievement, type RAAchievement, type RAEvent, type RAUser,
 } from '@/lib/cheevos/types';
+import type { GameFile } from '@/lib/discs';
 import { fileExt } from '@/lib/files';
 
 /** What the session needs from the emulator runtime. */
 interface CheevosHost {
     heap: () => Uint8Array;
+    /** See MemorySource.read. */
+    readMemory?: MemoryReadFn;
     memoryInfo: MemoryInfoFn;
     /** Raw ejs_get_memory_map string; null when the core lacks the export. */
     memoryMap: () => string | null;
@@ -29,11 +32,11 @@ interface CheevosSessionOptions {
     host: CheevosHost;
     system: string;
     libretroName: string;
-    /** Every file written to the core's FS, including a generated .m3u. */
-    files: Array<{ name: string; bytes: Uint8Array }>;
+    /** Every file in the core's FS, including a generated .m3u. */
+    files: GameFile[];
     /** Path the core booted (the .m3u for multi-disc sets). */
     bootPath: string;
-    /** The .m3u's entries in disc order (empty for a single disc). */
+    /** A multi-disc set's discs in order (empty for a single disc). */
     discs: string[];
     hardcore: boolean;
     credentials: RACredentials;
@@ -170,6 +173,7 @@ export class CheevosSession {
 
         const source: MemorySource = {
             heap: opts.host.heap,
+            read: opts.host.readMemory,
             info: opts.host.memoryInfo,
             memoryMap: opts.host.memoryMap,
             libretroName: opts.libretroName,

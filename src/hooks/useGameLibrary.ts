@@ -2,7 +2,9 @@ import { useState, useEffect, useCallback } from 'react';
 import { Game } from '@/types';
 import { deleteGameFile, getGameFile, migrateLegacyRoms } from '@/lib/rom-storage';
 import { calculateAutoCoverArt, COVER_BASE_URL } from '@/lib/files';
+import { isDolphinSystem, readNintendoDisc } from '@/lib/nintendo-disc';
 import { deleteAllStates } from '@/lib/savestates';
+import { deleteDiscSaves } from '@/lib/ra/dolphin-saves';
 import { deleteSaveFiles } from '@/lib/ra/fs';
 import { deleteCustomCover, isCustomCoverRef, migrateDataUrlCover } from '@/lib/cover-storage';
 import { getSystemNameByCore } from '@/lib/constants';
@@ -40,6 +42,19 @@ async function refreshAutoCovers(games: Game[], update: (id: number, updates: Pa
         if (cover) update(g.id, autoCoverPatch(g, cover));
     }
     saveJSON(COVER_RECOVERY_KEY, COVER_RECOVERY_VERSION);
+}
+
+/** Delete what a GameCube or Wii game saved, unless another copy of it in the library uses it. */
+async function deleteConsoleSaves(game: Game, library: Game[]): Promise<void> {
+    const readDisc = async (g: Game) => {
+        const file = isDolphinSystem(g.core) ? await getGameFile(g.id) : null;
+        return file && readNintendoDisc(file);
+    };
+    const disc = await readDisc(game);
+    if (!disc) return;
+    const others = await Promise.all(library.filter(g => g.id !== game.id).map(readDisc));
+    if (others.some(d => d?.id === disc.id)) return;
+    await deleteDiscSaves(disc);
 }
 
 export function useGameLibrary() {
@@ -89,6 +104,8 @@ export function useGameLibrary() {
          *  save states and in-game saves. */
         deleteGame: async (game: Game) => {
             const name = gameSaveName(game);
+            // First, while the disc is still there to say which saves are its own.
+            await logFailure('console saves', deleteConsoleSaves(game, games));
             await Promise.all([
                 logFailure('game file', deleteGameFile(game.id)),
                 logFailure('cover', deleteCustomCover(game.id)),

@@ -1,0 +1,153 @@
+// Drives the Dolphin core. Whatever a GameCube or Wii game does its own way is an
+// override here, so the runtime and the rest of the app can treat it like any
+// other core. The parts it's put together from are in dolphin.ts,
+// dolphin-saves.ts and wii-remote.ts.
+
+import { discOrder, type BootFiles, type RomFile } from '@/lib/discs';
+import { readNintendoDisc, type DolphinSystem } from '@/lib/nintendo-disc';
+import { CanvasShader } from '@/lib/ra/canvas-shader';
+import type { ControllerPort } from '@/lib/ra/controllers';
+import {
+    DolphinDrive, DolphinMemory, discReaders, openDolphinVideo, showWide, streamDiscs, type DolphinVideo,
+} from '@/lib/ra/dolphin';
+import { linkSaves } from '@/lib/ra/dolphin-saves';
+import { GameController } from '@/lib/ra/game';
+import type { DolphinModule } from '@/lib/ra/types';
+import { WiiRemotes, plugGameCubePad } from '@/lib/ra/wii-remote';
+
+const RETRO_MEMORY_SYSTEM_RAM = 2;
+
+/** What has to be settled before the core's module is made. */
+export interface DolphinSetup {
+    system: DolphinSystem;
+    /** Null when the core draws in software, which is slow, for lack of WebGPU. */
+    video: DolphinVideo | null;
+}
+
+export async function openDolphin(canvas: HTMLCanvasElement, roms: RomFile[]): Promise<DolphinSetup> {
+    const disc = await readNintendoDisc(roms[0].file!);
+    if (!disc) throw new Error("This isn't a GameCube or Wii disc image. Use an .iso, .rvz or .wbfs file.");
+    return { system: disc.system, video: await openDolphinVideo(canvas) };
+}
+
+export class DolphinController extends GameController {
+    private readonly video: DolphinVideo | null;
+    /** Takes the controls while a Wii game runs. */
+    private readonly wii: WiiRemotes | null;
+    private discs: string[] = [];
+    private releaseDiscs: (() => void) | null = null;
+    /** These two are set once the game has booted. */
+    private memory: DolphinMemory | null = null;
+    private drive: DolphinDrive | null = null;
+    /** Applies shaders, as the WebGPU picture never passes through RetroArch. */
+    private overlay: CanvasShader | null = null;
+    private crashed = false;
+
+    /** Create once the saves directory is mounted. `devices` is each player's stored choice of controller. */
+    constructor(
+        protected override readonly mod: DolphinModule,
+        canvas: HTMLCanvasElement,
+        setup: DolphinSetup,
+        devices: Record<number, number>,
+        private readonly onCrash?: (error: Error) => void,
+    ) {
+        super(mod, canvas, 'dolphin');
+        this.video = setup.video;
+        linkSaves(mod);
+        this.wii = setup.system === 'wii' ? new WiiRemotes(mod, canvas, devices) : null;
+        if (this.wii) showWide(canvas);
+    }
+
+    // ── session ─────────────────────────────────────────────────────────
+
+    /** Dolphin reads no .m3u: it boots the first disc, and DolphinDrive swaps them. */
+    override install(roms: RomFile[]): BootFiles {
+        this.discs = discOrder(roms);
+        this.releaseDiscs = streamDiscs(this.mod, roms);
+        return { path: '/' + (this.discs[0] ?? roms[0].name), files: discReaders(this.mod, roms), discs: this.discs };
+    }
+
+    override async boot(path: string): Promise<void> {
+        const { mod } = this;
+        await this.video?.start(mod, e => this.crash(e));
+        mod.callMain([path]);
+        await mod.dolphinReady;
+        if (this.disposed) return;
+        mod.onDolphinStop = () => this.crash(new Error('Dolphin stopped unexpectedly.'));
+        this.memory = new DolphinMemory(mod);
+        this.readMemory = this.memory.read.bind(this.memory);
+        this.drive = new DolphinDrive(mod, this.memory, this.discs);
+        this.wii?.start();
+    }
+
+    private crash(error: Error): void {
+        if (this.disposed) return;
+        this.crashed = true;
+        this.mod.retireDolphin();
+        this.onCrash?.(error);
+    }
+
+    override dispose(): void {
+        super.dispose();
+        this.overlay?.dispose();
+        this.drive?.dispose();
+        this.wii?.dispose();
+        this.releaseDiscs?.();
+    }
+
+    protected override writeSaves(): void {
+        super.writeSaves();
+        // After a crash the core's workers are gone, and this would wait on them
+        // forever. Dolphin has already written any save over a second old.
+        if (!this.crashed) this.mod._FlushMemoryCards();
+    }
+
+    // ── controls ────────────────────────────────────────────────────────
+
+    override simulateInput(player: number, button: number, value: number): void {
+        if (!this.wii?.input(player, button, value)) super.simulateInput(player, button, value);
+    }
+
+    /** Dolphin starts with only the first player's plugged in. */
+    override setPlayerConnected(player: number, connected: boolean): void {
+        if (this.wii) this.wii.connect(player, connected);
+        else plugGameCubePad(this.mod, player, connected);
+    }
+
+    override getControllerPorts(): ControllerPort[] {
+        return this.wii?.ports ?? super.getControllerPorts();
+    }
+
+    override setControllerPortDevice(port: number, device: number): void {
+        if (this.wii) this.wii.setDevice(port, device);
+        else super.setControllerPortDevice(port, device);
+    }
+
+    // ── picture ─────────────────────────────────────────────────────────
+
+    protected override get fillsCanvas(): boolean { return !!this.video; }
+
+    override async setShader(name: string): Promise<void> {
+        if (!this.video) return super.setShader(name);
+        this.overlay ??= new CanvasShader(this.videoCanvas);
+        await this.overlay.set(name);
+    }
+
+    // ── discs ───────────────────────────────────────────────────────────
+
+    override getDiscCount(): number { return this.discs.length; }
+    override getCurrentDisc(): number { return this.drive?.current ?? 0; }
+    override setCurrentDisc(index: number): void { this.drive?.change(index); }
+
+    // ── memory, for achievements ────────────────────────────────────────
+
+    override eachFrame(fn: () => void): void { this.memory?.eachField(fn); }
+    override frameCount(): number { return this.memory?.currentField ?? 0; }
+
+    /** Its RAM is the only block it has. */
+    override getMemoryInfo(id: number): [number, number] {
+        return id === RETRO_MEMORY_SYSTEM_RAM && this.memory ? this.memory.block : [0, 0];
+    }
+
+    override getMemoryMapRaw(): null { return null; }
+}

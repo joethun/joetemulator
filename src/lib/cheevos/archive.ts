@@ -1,8 +1,7 @@
 import { consoleIdFor } from '@/lib/cheevos/consoles';
+import type { GameFile } from '@/lib/discs';
 import { extractRomFromZip, fileExt, rankRomEntries } from '@/lib/files';
 import { extractArchive } from '@/lib/ra/loader';
-
-type GameFile = { name: string; bytes: Uint8Array };
 
 /** RA hashes these consoles' archives as-is: arcade by the zip's file name,
  *  MS-DOS by the zip's contents (rhash's own zip hasher). */
@@ -30,7 +29,7 @@ export async function unpackForHashing(
         if (ext === 'zip') {
             rom = await extractRomFromZip(new File([primary.bytes as Uint8Array<ArrayBuffer>], primary.name));
         } else {
-            const members = await extractArchive(primary.bytes);
+            const members = await extractArchive(primary.bytes as Uint8Array);
             const best = rankRomEntries([...members].map(([path, bytes]) => ({ path, size: bytes.length, bytes })))[0];
             if (best) rom = { name: best.path, bytes: best.bytes };
         }

@@ -108,6 +108,7 @@ const Toast = memo(function Toast({ toast, onOpenAchievement }: {
         <ToastCard
             visible={visible}
             kind={toast.kind}
+            label={toast.label}
             title={toast.title}
             description={toast.description}
             badgeUrl={toast.badgeUrl}
@@ -151,11 +152,12 @@ function ProgressToast({ progress, onOpenAchievement }: {
     );
 }
 
-function ToastCard({ compact = false, visible, kind, title, description, badgeUrl, chip, onClick }: {
+function ToastCard({ compact = false, visible, kind, label, title, description, badgeUrl, chip, onClick }: {
     /** Smaller card for the progress indicator. */
     compact?: boolean;
     visible: boolean;
     kind: ToastKind;
+    label?: string;
     title: string;
     description?: string;
     badgeUrl?: string | null;
@@ -188,7 +190,7 @@ function ToastCard({ compact = false, visible, kind, title, description, badgeUr
                 </div>
             )}
             <div className="flex-1 min-w-0">
-                {!compact && <p className="text-xs font-semibold uppercase tracking-[0.08em] opacity-80">{KIND_LABEL[kind]}</p>}
+                {!compact && <p className="text-xs font-semibold uppercase tracking-[0.08em] opacity-80">{label ?? KIND_LABEL[kind]}</p>}
                 <h3 className={`leading-tight break-words ${compact ? 'text-sm' : 'text-lg'}`}>
                     {title}
                 </h3>

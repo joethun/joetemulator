@@ -1,0 +1,20 @@
+# Build image for scripts/cores/dolphin/build.sh, matching dolphin-web's CI
+# (ubuntu-24.04, Node 24.22.0, 7-Zip 26.06). The Emscripten and Rust toolchains
+# are pinned by the sources themselves and installed into the work directory.
+FROM docker.io/library/ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential git curl ca-certificates xz-utils bzip2 zip unzip jq \
+        python3 python3-venv python3-pip pkgconf cmake ninja-build file procps \
+    && rm -rf /var/lib/apt/lists/*
+RUN set -e; cd /tmp; n=node-v24.22.0-linux-x64.tar.xz; \
+    curl -fsSLO https://nodejs.org/dist/v24.22.0/$n; \
+    curl -fsSL https://nodejs.org/dist/v24.22.0/SHASUMS256.txt | grep " $n\$" | sha256sum -c -; \
+    tar -xJf $n -C /usr/local --strip-components=1 --no-same-owner; rm $n
+RUN set -e; cd /tmp; \
+    curl -fsSL https://github.com/ip7z/7zip/releases/download/26.06/7z2606-linux-x64.tar.xz -o 7z.tar.xz; \
+    echo "2b539cf067b2ad48e1baa5093dbaa8818b73542d1222a0ffde9dc5f2922ea62e  7z.tar.xz" | sha256sum -c -; \
+    tar -xJf 7z.tar.xz -C /usr/local/bin 7zz; ln -s 7zz /usr/local/bin/7z; rm 7z.tar.xz
+RUN set -e; cd /tmp; b=https://static.rust-lang.org/rustup/archive/1.29.0/x86_64-unknown-linux-gnu; \
+    curl -fsSLO $b/rustup-init; \
+    curl -fsSL $b/rustup-init.sha256 | awk '{print $1"  rustup-init"}' | sha256sum -c -; \
+    install -m755 rustup-init /usr/local/bin/rustup-init; rm rustup-init

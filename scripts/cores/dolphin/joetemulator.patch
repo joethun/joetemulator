@@ -1,0 +1,692 @@
+diff --git a/emulatorjs/patches/DirectIOFile.cpp.patch b/emulatorjs/patches/DirectIOFile.cpp.patch
+new file mode 100644
+index 0000000..7385edf
+--- /dev/null
++++ b/emulatorjs/patches/DirectIOFile.cpp.patch
+@@ -0,0 +1,202 @@
++# wasm-dolphin/vendor/dolphin/Source/Core/Common/DirectIOFile.cpp
++# SHA256 121713d64ee1ba9bee40c417454cbe397c4733e7fc59215e41106311095ef65e
++# Read registered disc images from the browser a part at a time.
++--- a/DirectIOFile.cpp
+++++ b/DirectIOFile.cpp
++@@ -32,6 +32,127 @@
++ 
++ #include "Common/Assert.h"
++ 
+++#ifdef __EMSCRIPTEN__
+++#include <algorithm>
+++#include <array>
+++#include <cstring>
+++#include <deque>
+++#include <mutex>
+++#include <vector>
+++
+++#include <emscripten/emscripten.h>
+++
+++// Disc images are too big to copy into memory, so the page registers a URL for
+++// one instead and the threads that read it fetch the parts they need. These
+++// requests block only their own thread, and work while the page itself waits.
+++// clang-format off
+++EM_JS(int, FetchRange, (const char* url, double offset, u8* out, int size), {
+++  const request = new XMLHttpRequest();
+++  request.open("GET", UTF8ToString(url), false);
+++  // The page's own thread may only ask for text, one byte per character here.
+++  const page = typeof document !== "undefined";
+++  if (page) request.overrideMimeType("text/plain; charset=x-user-defined");
+++  else request.responseType = "arraybuffer";
+++  request.setRequestHeader("Range", "bytes=" + offset + "-" + (offset + size - 1));
+++  try { request.send(); } catch (e) { return 0; }
+++  if (request.status !== 206) return 0;
+++  const body = request.response;
+++  if ((page ? body.length : body.byteLength) !== size) return 0;
+++  if (page) for (let i = 0; i < size; ++i) HEAPU8[(out >>> 0) + i] = body.charCodeAt(i);
+++  else HEAPU8.set(new Uint8Array(body), out >>> 0);
+++  return 1;
+++});
+++// clang-format on
+++
+++namespace
+++{
+++constexpr int STREAM_FD = 0x40000000;
+++constexpr u64 BLOCK_SIZE = 256 * 1024;
+++
+++struct Stream
+++{
+++  std::string path;
+++  std::string url;
+++  u64 size;
+++};
+++// Entries are only added, and a deque leaves the others in place.
+++std::deque<Stream> s_streams;
+++
+++struct Block
+++{
+++  int stream = -1;
+++  u64 index = 0;
+++  u64 used = 0;
+++  std::vector<u8> data;
+++};
+++std::array<Block, 48> s_blocks;
+++u64 s_clock = 0;
+++std::mutex s_lock;
+++
+++int FindStream(const std::string& path)
+++{
+++  const std::lock_guard lock(s_lock);
+++  for (size_t i = s_streams.size(); i-- > 0;)
+++    if (s_streams[i].path == path)
+++      return STREAM_FD + int(i);
+++  return -1;
+++}
+++
+++bool ReadStream(int fd, u64 offset, u8* out, u64 size)
+++{
+++  const std::lock_guard lock(s_lock);
+++  const int id = fd - STREAM_FD;
+++  const Stream& stream = s_streams[id];
+++  if (offset > stream.size || size > stream.size - offset)
+++    return false;
+++  while (size)
+++  {
+++    const u64 index = offset / BLOCK_SIZE;
+++    const u64 within = offset % BLOCK_SIZE;
+++    // Long reads go straight to their destination, up to the last whole block.
+++    if (within == 0 && size >= 2 * BLOCK_SIZE)
+++    {
+++      const u64 whole = std::min<u64>(size / BLOCK_SIZE, 64) * BLOCK_SIZE;
+++      if (!FetchRange(stream.url.c_str(), double(offset), out, int(whole)))
+++        return false;
+++      offset += whole;
+++      out += whole;
+++      size -= whole;
+++      continue;
+++    }
+++    auto block = std::ranges::find_if(
+++        s_blocks, [&](const Block& b) { return b.stream == id && b.index == index; });
+++    if (block == s_blocks.end())
+++    {
+++      block = std::ranges::min_element(s_blocks, {}, &Block::used);
+++      block->stream = -1;
+++      block->data.resize(std::min(BLOCK_SIZE, stream.size - index * BLOCK_SIZE));
+++      if (!FetchRange(stream.url.c_str(), double(index * BLOCK_SIZE), block->data.data(),
+++                      int(block->data.size())))
+++        return false;
+++      block->stream = id;
+++      block->index = index;
+++    }
+++    block->used = ++s_clock;
+++    const u64 count = std::min(size, block->data.size() - within);
+++    std::memcpy(out, block->data.data() + within, count);
+++    offset += count;
+++    out += count;
+++    size -= count;
+++  }
+++  return true;
+++}
+++}  // namespace
+++
+++// Reads of `path` come from `url` from now on.
+++extern "C" EMSCRIPTEN_KEEPALIVE void DolphinWeb_StreamFile(const char* path, const char* url,
+++                                                           double size)
+++{
+++  const std::lock_guard lock(s_lock);
+++  s_streams.push_back({path, url, u64(size)});
+++}
+++#endif
+++
++ namespace File
++ {
++ DirectIOFile::DirectIOFile() = default;
++@@ -140,6 +261,15 @@ bool DirectIOFile::Open(const std::string& path, AccessMode access_mode, OpenMod
++ 
++     return IsOpen();
++   }
+++#endif
+++#ifdef __EMSCRIPTEN__
+++  if (const int stream = FindStream(path); stream != -1)
+++  {
+++    if (access_mode != AccessMode::Read)
+++      return false;
+++    m_fd = stream;
+++    return true;
+++  }
++ #endif
++   int flags = O_RDWR;
++   if (access_mode == AccessMode::Read)
++@@ -171,6 +301,13 @@ bool DirectIOFile::Close()
++ #if defined(_WIN32)
++   return CloseHandle(std::exchange(m_handle, INVALID_HANDLE_VALUE)) != 0;
++ #else
+++#ifdef __EMSCRIPTEN__
+++  if (m_fd >= STREAM_FD)
+++  {
+++    m_fd = -1;
+++    return true;
+++  }
+++#endif
++   return close(std::exchange(m_fd, -1)) == 0;
++ #endif
++ }
++@@ -219,6 +356,10 @@ bool DirectIOFile::OffsetRead(u64 offset, u8* out_ptr, u64 size)
++ #if defined(_WIN32)
++   return OverlappedTransfer<ReadFile>(m_handle, offset, out_ptr, size);
++ #else
+++#ifdef __EMSCRIPTEN__
+++  if (m_fd >= STREAM_FD)
+++    return ReadStream(m_fd, offset, out_ptr, size);
+++#endif
++   return pread(m_fd, out_ptr, size, off_t(offset)) == ssize_t(size);
++ #endif
++ }
++@@ -239,6 +380,13 @@ u64 DirectIOFile::GetSize() const
++   if (GetFileSizeEx(m_handle, &result) != 0)
++     return result.QuadPart;
++ #else
+++#ifdef __EMSCRIPTEN__
+++  if (m_fd >= STREAM_FD)
+++  {
+++    const std::lock_guard lock(s_lock);
+++    return s_streams[m_fd - STREAM_FD].size;
+++  }
+++#endif
++   struct stat st{};
++   if (fstat(m_fd, &st) == 0)
++     return st.st_size;
++@@ -307,7 +455,12 @@ DirectIOFile DirectIOFile::Duplicate() const
++     ERROR_LOG_FMT(COMMON, "DuplicateHandle: {}", Common::GetLastErrorString());
++   }
++ #else
++-  result.m_fd = dup(m_fd);
+++#ifdef __EMSCRIPTEN__
+++  if (m_fd >= STREAM_FD)
+++    result.m_fd = m_fd;
+++  else
+++#endif
+++    result.m_fd = dup(m_fd);
++ #endif
++ 
++   ASSERT(result.IsOpen());
+diff --git a/emulatorjs/platform/loop.c b/emulatorjs/platform/loop.c
+index c34fe5f..b3fd3c4 100644
+--- a/emulatorjs/platform/loop.c
++++ b/emulatorjs/platform/loop.c
+@@ -11,6 +11,7 @@
+ #include "browser.h"
+ #include <stdatomic.h>
+ #include <stdbool.h>
++#include <stdint.h>
+ #include "../../platform/field-clock.h"
+ 
+ extern void emscripten_mainloop(void);
+@@ -18,12 +19,15 @@ extern bool EJS_PAUSED;
+ extern bool EJS_IS_FASTFORWARD(void);
+ extern bool EJS_IS_SLOWMOTION(void);
+ extern void main_exit(void *args);
++extern void DolphinWeb_FieldRate(uint32_t *numerator, uint32_t *denominator) __attribute__((weak));
+ 
+ // Only the browser posts work. Zero means idle, a positive count covers
+ // the running tick and at most one pending tick. Negative states hand
+ // shutdown back to the browser after the worker's last frontend call.
++enum { FAST_FORWARD_MS = 14 };
+ enum { RETURN_TO_BROWSER = -1, EXIT_FRONTEND = -2, EXIT_CONSUMED = -3 };
+ static atomic_int ticks;
++static atomic_bool fencing;
+ static bool exiting; // worker only
+ static bool started; // browser only
+ static int (*eligible)(void);
+@@ -74,6 +78,12 @@ static void *run_loop(void *unused)
+       }
+       // A fenced browser operation can request shutdown between ticks.
+       if (eligible()) emscripten_mainloop();
++      // The browser ticks at most once per screen refresh. To fast-forward,
++      // spend most of that time on further fields, unless a fence is waiting.
++      const double until = emscripten_get_now() + FAST_FORWARD_MS;
++      while (!exiting && !atomic_load(&fencing) && !EJS_PAUSED && EJS_IS_FASTFORWARD() &&
++             eligible() && emscripten_get_now() < until)
++         emscripten_mainloop();
+       if (exiting || !eligible())
+       {
+          // RetroArch handles the shutdown request on its next iteration.
+@@ -132,14 +142,20 @@ int Browser_Fence(void)
+ {
+    if (!emscripten_is_main_browser_thread()) return 0;
+    const double deadline = emscripten_get_now() + 30000;
++   atomic_store(&fencing, true);
+    while (atomic_load(&ticks) > 0)
+    {
+-      if (emscripten_get_now() >= deadline) return 0;
++      if (emscripten_get_now() >= deadline)
++      {
++         atomic_store(&fencing, false);
++         return 0;
++      }
+       // Frontend calls may block and must not run on the signal-safe
+       // Emscripten system queue. Pump both queues while the browser waits.
+       emscripten_proxy_execute_queue(callbacks);
+       emscripten_thread_sleep(1);
+    }
++   atomic_store(&fencing, false);
+    return !finish_exit(atomic_load(&ticks));
+ }
+ 
+@@ -155,6 +171,10 @@ void Browser_Tick(void)
+       emscripten_mainloop();
+       return;
+    }
++   // Games switch between 50 and 60 Hz.
++   uint32_t numerator = 0, denominator = 0;
++   if (DolphinWeb_FieldRate) DolphinWeb_FieldRate(&numerator, &denominator);
++   if (numerator && denominator) fps = (double)numerator / denominator;
+    int due = 1;
+    if (normal_speed())
+       due = browser_due_fields(&field_clock, emscripten_get_now(), fps);
+diff --git a/emulatorjs/startup.js b/emulatorjs/startup.js
+index ef74cdc..318b7a5 100644
+--- a/emulatorjs/startup.js
++++ b/emulatorjs/startup.js
+@@ -29,6 +29,11 @@ if (typeof document !== 'undefined') {
+     }
+     async function prepareRegions() {
+       if (!runtime.dolphinRegions) return;
++      // The planner knows GameCube executables only.
++      if (runtime._DolphinWeb_IsWii?.()) {
++        regions = {metrics:() => ({state:'fallback'})};
++        return;
++      }
+       try {
+         const data = new URL(globalThis.EJS_pathtodata, document.baseURI);
+         const path = new URL('cores/dolphin-webgpu/mounted-regions.js', data);
+diff --git a/emulatorjs/target.cmake b/emulatorjs/target.cmake
+index 3681c41..38004bb 100644
+--- a/emulatorjs/target.cmake
++++ b/emulatorjs/target.cmake
+@@ -32,6 +32,15 @@ foreach(setting IN ITEMS EXPORT_NAME EXPORT_ES6 ENVIRONMENT EXPORTED_FUNCTIONS E
+   endif()
+   list(REMOVE_ITEM options ${matches})
+ endforeach()
++# A Wii game runs 17 threads and more. One beyond the pool can't start while
++# the browser's thread waits for the emulator.
++set(pool "${options}")
++list(FILTER pool INCLUDE REGEX "PTHREAD_POOL_SIZE=16")
++list(LENGTH pool count)
++if(NOT count EQUAL 1)
++  message(FATAL_ERROR "Review the pinned thread pool")
++endif()
++list(TRANSFORM options REPLACE "PTHREAD_POOL_SIZE=16" "PTHREAD_POOL_SIZE=24")
+ if(NOT "${DOLPHIN_WASM_JIT_CACHE_PRE_JS}" IN_LIST options)
+   message(FATAL_ERROR "Unexpected upstream JIT setup")
+ endif()
+diff --git a/engine/dolphin.cpp b/engine/dolphin.cpp
+index 22284b1..b588121 100644
+--- a/engine/dolphin.cpp
++++ b/engine/dolphin.cpp
+@@ -3,17 +3,29 @@
+ #include "port.h"
+ #include "field-control.h"
+ #include <algorithm>
++#include <atomic>
+ #include <cstdint>
+ #include <cstring>
++#include <memory>
++#include <optional>
++#include <string>
++#include <utility>
+ #include <emscripten/emscripten.h>
+ #include <emscripten/threading.h>
+ #include "AudioCommon/SoundStream.h"
+ #include "Common/Config/Config.h"
+ #include "Core/Config/MainSettings.h"
++#include "Core/Config/WiimoteSettings.h"
+ #include "Core/Core.h"
+ #include "Core/HW/CPU.h"
++#include "Core/HW/DVD/DVDInterface.h"
++#include "Core/HW/Memmap.h"
+ #include "Core/HW/ProcessorInterface.h"
++#include "Core/HW/VideoInterface.h"
++#include "Core/HW/Wiimote.h"
+ #include "Core/System.h"
++#include "InputCommon/ControllerInterface/ControllerInterface.h"
++#include "InputCommon/ControllerInterface/CoreDevice.h"
+ #include "VideoCommon/VideoEvents.h"
+ #ifdef DOLPHIN_BROWSER_CLOCK
+ #include "Core/CoreTiming.h"
+@@ -61,6 +73,130 @@ int MixAudio(int);
+ int SetPadState(int, int, std::uint32_t, int, int, int, int, int, int, int, int, std::uint32_t);
+ }
+ 
++namespace {
++// Lets the page read guest memory as it was at the end of each field. The CPU
++// runs on while the page looks, so reading RAM directly could catch a game
++// halfway through a frame. The page lists the words it wants; the emulation
++// thread copies them into a ring of fields, newest last.
++struct MemoryWatch {
++  static constexpr std::uint32_t capacity = 16384, fields = 8;
++  std::atomic<std::uint32_t> field;  // fields finished, the last one in slot field % fields
++  std::atomic<std::uint32_t> count;  // words listed, written by the page
++  std::uint32_t offsets[capacity];   // from the start of RAM, word aligned
++  std::uint32_t counts[fields];      // words copied for each field
++  std::uint32_t values[fields][capacity];
++
++  void publish() {
++    const auto next = field.load(std::memory_order_relaxed) + 1;
++    const auto listed = std::min(count.load(std::memory_order_acquire), capacity);
++    if (listed) {
++      auto& memory = Core::System::GetInstance().GetMemory();
++      const auto* ram = memory.GetRAM();
++      const auto size = memory.GetRamSizeReal();
++      auto* out = values[next % fields];
++      for (std::uint32_t i = 0; i < listed; ++i)
++        if (offsets[i] <= size - 4) std::memcpy(out + i, ram + offsets[i], 4);
++    }
++    counts[next % fields] = listed;
++    field.store(next, std::memory_order_release);
++  }
++} memory_watch;
++
++bool wii_disc;
++unsigned wii_remotes = 1;  // a bit per player
++
++// Controllers Dolphin's own input system can map onto its emulated Wii Remotes,
++// as it would a gamepad: device "Page/<player>/Pad", inputs "In0" up. The page
++// writes their values, each 0 to 1, and the mapping in WiimoteNew.ini.
++class PagePad final : public ciface::Core::Device {
++public:
++  static constexpr unsigned players = 4, inputs = 32;
++  static inline float values[players][inputs];
++
++  explicit PagePad(unsigned player) : player_(player) {
++    for (unsigned i = 0; i < inputs; ++i) AddInput(new Value(player, i));
++  }
++  std::string GetName() const override { return "Pad"; }
++  std::string GetSource() const override { return "Page"; }
++  std::optional<int> GetPreferredId() const override { return player_; }
++
++private:
++  class Value final : public Input {
++  public:
++    Value(unsigned player, unsigned index) : value_(values[player][index]), index_(index) {}
++    std::string GetName() const override { return "In" + std::to_string(index_); }
++    ControlState GetState() const override { return value_; }
++
++  private:
++    const volatile float& value_;
++    unsigned index_;
++  };
++  unsigned player_;
++};
++
++void apply_wii_remotes() {
++  for (unsigned i = 0; i < PagePad::players; ++i)
++    Config::SetBase(Config::GetInfoForWiimoteSource(i),
++                    wii_remotes >> i & 1 ? WiimoteSource::Emulated : WiimoteSource::None);
++}
++
++void start_wii_remotes() {
++  static bool started;
++  apply_wii_remotes();
++  // An SD card would be a 128 MB file in memory.
++  Config::SetBase(Config::MAIN_WII_SD_CARD, false);
++  if (std::exchange(started, true)) return;
++  for (unsigned i = 0; i < PagePad::players; ++i)
++    g_controller_interface.AddDevice(std::make_shared<PagePad>(i));
++  Wiimote::Initialize(Wiimote::InitializeMode::DO_NOT_WAIT_FOR_WIIMOTES);
++}
++}  // namespace
++
++extern "C" {
++EMSCRIPTEN_KEEPALIVE MemoryWatch* DolphinWeb_MemoryWatch() { return &memory_watch; }
++
++EMSCRIPTEN_KEEPALIVE std::uint8_t* DolphinWeb_Ram() {
++  return dolphin_engine_ready() ? Core::System::GetInstance().GetMemory().GetRAM() : nullptr;
++}
++
++EMSCRIPTEN_KEEPALIVE int DolphinWeb_IsWii() { return wii_disc; }
++
++// How often the console refreshes, which games change: many European ones run
++// at 60 Hz after booting at 50.
++EMSCRIPTEN_KEEPALIVE void DolphinWeb_FieldRate(std::uint32_t* numerator, std::uint32_t* denominator) {
++  if (!dolphin_engine_ready()) return;
++  const auto& video = Core::System::GetInstance().GetVideoInterface();
++  *numerator = video.GetTargetRefreshRateNumerator();
++  *denominator = video.GetTargetRefreshRateDenominator();
++}
++
++EMSCRIPTEN_KEEPALIVE float* DolphinWeb_WiiInputs() { return &PagePad::values[0][0]; }
++
++// Connects the Wii Remotes of the players in `remotes`, a bit each, mapped as
++// WiimoteNew.ini now says. Works before a game boots too.
++EMSCRIPTEN_KEEPALIVE int DolphinWeb_SetWiiRemotes(unsigned remotes) {
++  wii_remotes = remotes;
++  if (!wii_disc) return 1;
++  if (dolphin_engine_drain() != DOLPHIN_OK) return 0;
++  Wiimote::LoadConfig();
++  apply_wii_remotes();
++  return 1;
++}
++
++// Points ReadDisc and GetDataSize at another disc. The game's drive is separate.
++EMSCRIPTEN_KEEPALIVE int DolphinWeb_MountDisc(const char* path) { return MountDisc(path); }
++
++// Opens the lid, then inserts the disc a second of guest time later. Don't call
++// again before that: Dolphin holds one waiting disc.
++EMSCRIPTEN_KEEPALIVE int DolphinWeb_ChangeDisc(const char* path) {
++  if (!path || !*path || dolphin_engine_drain() != DOLPHIN_OK) return 0;
++  auto& system = Core::System::GetInstance();
++  const Core::CPUThreadGuard guard(system);
++  system.GetDVDInterface().ChangeDisc(guard, std::string(path));
++  return 1;
++}
++}
++
+ namespace dolphin_engine::port {
+ namespace {
+ Common::EventHook field_hook;
+@@ -71,6 +207,7 @@ void end_field(FieldControl& fields) {
+ #ifdef DOLPHIN_BROWSER_CLOCK
+   guest_clock.publish(Core::System::GetInstance().GetCoreTiming().GetTicks());
+ #endif
++  memory_watch.publish();
+   [[maybe_unused]] const bool continued = fields.end_field([] {
+     Core::System::GetInstance().GetCPU().Break();
+ #ifdef DOLPHIN_GUEST_PROFILE
+@@ -118,7 +255,9 @@ bool initialize(bool webgpu) {
+ }
+ 
+ bool mount(const char* path, dolphin_game& game) {
+-  if (!MountDisc(path) || std::strcmp(GetPlatform(), "GameCube") != 0) return false;
++  if (!MountDisc(path)) return false;
++  wii_disc = std::strcmp(GetPlatform(), "Wii") == 0;
++  if (!wii_disc && std::strcmp(GetPlatform(), "GameCube") != 0) return false;
+   game.pal = std::strcmp(GetRegion(), "PAL") == 0;
+   std::strncpy(game.id, GetGameId(), sizeof(game.id) - 1);
+   game.initial_frame = GetFrame(); // Exclude the pre-boot metadata image.
+@@ -131,6 +270,7 @@ bool boot(const char* path, FieldControl& fields) {
+   // on the same browser thread that is synchronously stopping the core.
+   // Apply this per boot. Never change the user's persistent configuration.
+   Config::SetCurrent(Config::MAIN_TIME_TRACKING, false);
++  if (wii_disc) start_wii_remotes();
+   SetPpcWasmJitWarmup(1, 60);
+   SetAudioMuted(0);
+   auto& events = Core::System::GetInstance().GetVideoEvents();
+diff --git a/libretro/core.cpp b/libretro/core.cpp
+index 7ee38e3..4f0044c 100644
+--- a/libretro/core.cpp
++++ b/libretro/core.cpp
+@@ -23,7 +23,13 @@
+ namespace {
+ constexpr unsigned max_width = 720, max_height = 576;
+ constexpr unsigned sample_rate = 48000;
+-constexpr size_t state_capacity = 64 * 1024 * 1024;
++// Only the Dolphin engine has these. Other engines run GameCube-sized games
++// at their region's usual rate.
++extern "C" __attribute__((weak)) int DolphinWeb_IsWii();
++extern "C" __attribute__((weak)) void DolphinWeb_FieldRate(std::uint32_t*, std::uint32_t*);
++bool is_wii() { return DolphinWeb_IsWii && DolphinWeb_IsWii(); }
++// A Wii has 88 MB of memory to save, a GameCube 40.
++size_t state_capacity() { return (is_wii() ? 192 : 64) * 1024 * 1024; }
+ constexpr char version[] = "aff2fd53-1";
+ struct StateHeader {
+   char version[16];
+@@ -43,7 +49,8 @@ dolphin_game title{};
+ core_frontend host{};
+ bool webgpu, direct_video;
+ bool sent_placeholder;
+-unsigned sample_remainder, input_sequence;
++std::uint64_t sample_remainder;
++unsigned sample_numerator, input_sequence;
+ std::uint32_t last_frame;
+ std::array<std::uint32_t, max_width * max_height> pixels;
+ unsigned width, height;
+@@ -163,9 +170,12 @@ void present() {
+ 
+ void mix_audio() {
+   // Rational accumulation prevents long-term drift at 60000/1001 fields/s.
+-  const unsigned numerator = pal ? 50 : 60000;
+-  sample_remainder += sample_rate * (pal ? 1 : 1001);
+-  const unsigned nominal = sample_remainder / numerator;
++  std::uint32_t numerator = pal ? 50 : 60000, denominator = pal ? 1 : 1001;
++  if (DolphinWeb_FieldRate) DolphinWeb_FieldRate(&numerator, &denominator);
++  if (sample_numerator != numerator) sample_remainder = 0;
++  sample_numerator = numerator;
++  sample_remainder += std::uint64_t(sample_rate) * denominator;
++  const auto nominal = static_cast<unsigned>(sample_remainder / numerator);
+   sample_remainder %= numerator;
+ #ifdef DOLPHIN_GUEST_SERVICE
+   const unsigned frames = worker_service::trial.field_frames(nominal, host.audio_frames);
+@@ -228,7 +238,7 @@ ENTRY void retro_get_system_info(retro_system_info* info) {
+   *info = {"Dolphin Web", version, "iso|gcm|rvz", true, false};
+ }
+ ENTRY void retro_get_system_av_info(retro_system_av_info* info) {
+-  info->geometry = {640, 480, max_width, max_height, 4.0f / 3};
++  info->geometry = {640, 480, max_width, max_height, is_wii() ? 16.0f / 9 : 4.0f / 3};
+   info->timing = {pal ? 50.0 : 60000.0 / 1001, sample_rate};
+ }
+ ENTRY unsigned retro_get_region() { return pal ? RETRO_REGION_PAL : RETRO_REGION_NTSC; }
+@@ -277,7 +287,8 @@ ENTRY bool retro_load_game(const retro_game_info* game) {
+   }
+   loaded = true;
+   pal = title.pal != 0;
+-  sample_remainder = input_sequence = 0;
++  sample_remainder = 0;
++  input_sequence = 0;
+   last_frame = title.initial_frame;
+   return true;
+ }
+@@ -421,14 +432,14 @@ ENTRY void retro_deinit() {
+   plugged = {true, false, false, false};
+ }
+ 
+-ENTRY size_t retro_serialize_size() { return DolphinWeb_Ready() ? state_capacity : 0; }
++ENTRY size_t retro_serialize_size() { return DolphinWeb_Ready() ? state_capacity() : 0; }
+ ENTRY bool retro_serialize(void* data, size_t size) {
+-  if (!DolphinWeb_Ready() || !data || size < state_capacity) return false;
++  if (!DolphinWeb_Ready() || !data || size < state_capacity()) return false;
+   StateHeader header{};
+   std::strncpy(header.version, version, sizeof(header.version) - 1);
+   std::memcpy(header.game, title.id, sizeof(header.game));
+   auto* payload = static_cast<uint8_t*>(data) + sizeof(header);
+-  constexpr size_t limit = state_capacity - sizeof(header);
++  const size_t limit = state_capacity() - sizeof(header);
+   if (!accepted(dolphin_engine_save(payload, limit, &header.length))) return false;
+   std::memcpy(data, &header, sizeof(header));
+   std::memset(payload + header.length, 0, limit - header.length);
+@@ -440,7 +451,7 @@ ENTRY bool retro_unserialize(const void* data, size_t size) {
+   std::memcpy(&header, data, sizeof(header));
+   if (std::strncmp(header.version, version, sizeof(header.version)) ||
+       std::strncmp(header.game, title.id, sizeof(header.game)) ||
+-      !header.length || header.length > state_capacity - sizeof(header) ||
++      !header.length || header.length > state_capacity() - sizeof(header) ||
+       header.length > size - sizeof(header)) return false;
+   const auto* payload = static_cast<const uint8_t*>(data) + sizeof(header);
+   if (!accepted(dolphin_engine_load(payload, header.length))) return false;
+diff --git a/libretro/target.cmake b/libretro/target.cmake
+index 211ad30..a7b0ed5 100644
+--- a/libretro/target.cmake
++++ b/libretro/target.cmake
+@@ -37,6 +37,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+     # Share FIFO semantics with the worker without its region or probe flags.
+     replace_guest_source(core "^PowerPC/CachedInterpreter/CachedInterpreter[.]cpp$")
+     replace_guest_source(audiocommon "^Mixer[.]cpp$")
++    replace_guest_source(common "^DirectIOFile[.]cpp$")
+     replace_guest_source(glslang "/SPIRV/SpvTools[.]cpp$")
+     replace_guest_source(videocommon "^CommandProcessor[.]cpp$")
+     replace_guest_source(videocommon "^Fifo[.]cpp$")
+diff --git a/scripts/game-settings.mjs b/scripts/game-settings.mjs
+index 89516a7..8a745fe 100644
+--- a/scripts/game-settings.mjs
++++ b/scripts/game-settings.mjs
+@@ -16,6 +16,9 @@ export function playerPolicy(policy) {
+   return {...policy, keys};
+ }
+ 
++// The port links GameCube discs only. Wii ones start with R or S.
++const discIds = '^[GDPURS]';
++
+ const option = '-DDOLPHIN_WEB_GAMESETTINGS_DIR=';
+ 
+ export function settingsIndex(args, buildDir) {
+@@ -60,7 +63,7 @@ export async function configureGameSettings(args, root, source, config) {
+   const index = settingsIndex(args, config.buildDir);
+   const {loadAllowlist, buildGameSettings} =
+     await import(pathToFileURL(resolve(source, 'tools/gamesettings-filter.mjs')));
+-  const policy = playerPolicy(loadAllowlist());
++  const policy = {...playerPolicy(loadAllowlist()), discIds};
+   const profiles = resolve(config.sourceDir, 'Data/Sys/GameSettings');
+   args[index] = option + stageSettings(root, dir => buildGameSettings(profiles, dir, policy));
+ }
+diff --git a/scripts/stage_sources.py b/scripts/stage_sources.py
+index c6e2d2b..e4d9987 100644
+--- a/scripts/stage_sources.py
++++ b/scripts/stage_sources.py
+@@ -24,6 +24,7 @@ GROUPS = {
+         'wasm-dolphin/vendor/dolphin/Source/Core/VideoCommon/PixelEngine.cpp',
+         'wasm-dolphin/vendor/dolphin/Source/Core/VideoBackends/WebGPU/WebGPUCommandStream.cpp',
+         'wasm-dolphin/vendor/dolphin/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp',
++        'wasm-dolphin/vendor/dolphin/Source/Core/Common/DirectIOFile.cpp',
+     ),
+     'native': (
+         'ejs-retroarch/runloop.c',
+diff --git a/test/game-settings-audit.mjs b/test/game-settings-audit.mjs
+index 4ce5303..0b754d7 100644
+--- a/test/game-settings-audit.mjs
++++ b/test/game-settings-audit.mjs
+@@ -64,7 +64,8 @@ test('the player retains all upstream overrides and adds only requested CPU cull
+       assert.ok(readFileSync(join(settingsDirectory, name), 'utf8') === after, 'Unexpected linked profile');
+     }
+   }
+-  assert.deepEqual(readdirSync(settingsDirectory).sort(), expected);
++  // Wii discs are linked under the same policy. This inventory is the GameCube's.
++  assert.deepEqual(readdirSync(settingsDirectory).filter(name => eligible.test(name)).sort(), expected);
+   const assignments = [...counts.values()].reduce((a, b) => a + b, 0);
+   assert.deepEqual({examined:inputs.size, keys:counts.size, assignments, retained, changes},
+     {examined:596, keys:43, assignments:512, retained:193, changes:8});
+diff --git a/test/linked-settings.mjs b/test/linked-settings.mjs
+index de1b58d..caf78de 100644
+--- a/test/linked-settings.mjs
++++ b/test/linked-settings.mjs
+@@ -6,7 +6,7 @@ import {settingsDigest} from '../scripts/game-settings.mjs';
+ 
+ // Review the policy and its upstream inputs together when changing the pin.
+ // The aggregate covers names and contents without listing any game IDs here.
+-const digest = '213cbac36858f8d5eec4fc6a7fa5f55954f08054257a93c013e8e7348d4f237c';
++const digest = 'fb9330b1ee1a88ab83ff1bb1b620274ed326a353556254722ebbb6179c80d123';
+ 
+ export const settingsDirectory = 'libretro-build/gamesettings-' + digest;
+ 
+@@ -14,7 +14,7 @@ export function checkLinkedSettings(wasm) {
+   const dir = settingsDirectory;
+   assert.equal(settingsDigest(dir), digest);
+   const files = readdirSync(dir).sort();
+-  assert.equal(files.length, 194);
++  assert.equal(files.length, 441);
+   const prefix = '/dolphin-sys/GameSettings/';
+   let count = 0, culled = 0;
+   for (let at = wasm.indexOf(prefix); at !== -1; at = wasm.indexOf(prefix, at + prefix.length)) ++count;
+@@ -27,6 +27,6 @@ export function checkLinkedSettings(wasm) {
+     if (body.includes('CPUCull = True\n')) ++culled;
+     return prefix + file + '\0' + body;
+   });
+-  assert.equal(culled, 8);
++  assert.equal(culled, 13);
+   assert.ok(wasm.includes(records.join('') + '/dolphin-sys/'), 'Incomplete or stale game settings');
+ }

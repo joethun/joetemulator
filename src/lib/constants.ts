@@ -2,7 +2,7 @@ export const SYSTEM_PICKER: Record<string, Record<string, string>> = {
   "Nintendo": {
     "NES": "nes", "Game Boy": "gb", "Game Boy Color": "gbc",
     "Game Boy Advance": "gba", "SNES": "snes", "Virtual Boy": "vb",
-    "N64": "n64", "DS": "melonds",
+    "N64": "n64", "GameCube": "gamecube", "Wii": "wii", "DS": "melonds",
   },
   "Sega": {
     "Master System": "segaMS", "Genesis": "segaMD",
@@ -44,6 +44,8 @@ const SYSTEM_ASPECT_RATIOS: Record<string, number> = {
   "SNES": 1.434,
   "Virtual Boy": 1.008,
   "N64": 1.434,
+  "GameCube": 0.715,
+  "Wii": 0.711,
   "DS": 1.114,
 
   // Sega

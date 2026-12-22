@@ -7,6 +7,7 @@ import type { useAppSettings } from '@/hooks/useAppSettings';
 import type { useEmulator } from '@/hooks/useEmulator';
 import { selectFiles, prewarmDat, calculateAutoCoverArt } from '@/lib/files';
 import { getSystemNameByCore } from '@/lib/constants';
+import { isDolphinSystem } from '@/lib/nintendo-disc';
 import { getCorePref } from '@/lib/ra/cores';
 import { getGameFile, getGameDiscs } from '@/lib/rom-storage';
 import { saveCustomCover } from '@/lib/cover-storage';
@@ -50,7 +51,7 @@ export function usePageHandlers({ lib, app, files, settings, session }: Deps) {
     };
 
     const launch = async (game: Game, slot?: SlotRef) => {
-        const roms = await getGameDiscs(game.id, game.discNames ?? [game.fileName ?? '']);
+        const roms = await getGameDiscs(game.id, game.discNames ?? [game.fileName ?? ''], isDolphinSystem(game.core));
         if (!roms.length || !game.core) { console.error('missing file or core:', game); return; }
         markPlayed(game.id);
 

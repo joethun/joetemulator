@@ -17,6 +17,8 @@ const SYSTEM_TO_CORES: Record<string, readonly string[]> = {
     gb:              ['gambatte'],
     gba:             ['mgba'],
     gbc:             ['gambatte'],
+    gamecube:        ['dolphin'],
+    wii:             ['dolphin'],
     genesis_plus_gx: ['genesis_plus_gx'],
     intellivision:   ['freeintv'],
     jaguar:          ['virtualjaguar'],
@@ -46,15 +48,17 @@ const SYSTEM_TO_CORES: Record<string, readonly string[]> = {
     ws:              ['mednafen_wswan'],
 };
 
-export const CORES_REQUIRING_THREADS = new Set(['ppsspp', 'dosbox_pure', 'melondsds']);
-export const CORES_REQUIRING_WEBGL2 = new Set(['ppsspp', 'melondsds']);
+export const CORES_REQUIRING_THREADS = new Set(['ppsspp', 'dosbox_pure', 'melondsds', 'dolphin']);
+export const CORES_REQUIRING_WEBGL2 = new Set(['ppsspp', 'melondsds', 'dolphin']);
+/** Cores that suspend wasm on promises (WebAssembly JSPI). */
+export const CORES_REQUIRING_JSPI = new Set(['dolphin']);
 
 // Single-player consoles (handhelds + Game Gear) get no player switcher.
 const SINGLE_PLAYER = new Set([
     'gb', 'gbc', 'gba', 'melonds', 'vb', 'psp',
     'lynx', 'ngp', 'ws', 'genesis_plus_gx',
 ]);
-const FOUR_PLAYER = new Set(['n64', 'atari5200']);
+const FOUR_PLAYER = new Set(['n64', 'atari5200', 'gamecube', 'wii']);
 
 export function resolveLibretroCore(system: string, override?: string): string {
     const candidates = SYSTEM_TO_CORES[system];
@@ -73,6 +77,7 @@ const CORE_DISPLAY_NAMES: Record<string, string> = {
     beetle_vb:            'Beetle VB',
     desmume:              'DeSmuME',
     desmume2015:          'DeSmuME 2015',
+    dolphin:              'Dolphin',
     dosbox_pure:          'DOSBox Pure',
     fbalpha2012_cps1:     'FB Alpha 2012 CPS-1',
     fbalpha2012_cps2:     'FB Alpha 2012 CPS-2',

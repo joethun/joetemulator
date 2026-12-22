@@ -1,10 +1,11 @@
 import { fileExt, isJunkPath, normalizeTitle } from '@/lib/files';
+import { NINTENDO_DISC_EXTS } from '@/lib/nintendo-disc';
 import { openZipEntry, readZipDirectory } from '@/lib/zip';
 import { stripExt } from '@/lib/utils';
 import type { ZipDiscRef } from '@/types';
 
-/** File extensions that can be part of a CD-image disc set. */
-export const DISC_EXTS = new Set(['cue', 'ccd', 'toc', 'mdf', 'chd', 'pbp', 'iso', 'img', 'bin', 'sub']);
+/** File extensions that can be part of a disc set. */
+export const DISC_EXTS = new Set(['cue', 'ccd', 'toc', 'mdf', 'chd', 'pbp', 'iso', 'img', 'bin', 'sub', ...NINTENDO_DISC_EXTS]);
 
 /** Descriptor files that reference companion track files (cue → bin, ccd → img/sub, …).
  *  When any are present, only descriptors belong in the playlist. */
@@ -83,15 +84,28 @@ export function detectDiscSet<T extends { name: string }>(files: T[]): DiscSet<T
     return arrange(files, entryNames, title || stripExt(entryNames[0]));
 }
 
-type RomFile = { name: string; bytes: Uint8Array };
+/** A file's contents: plain bytes, or something that reads itself in pieces. */
+export type FileContents = Pick<Uint8Array, 'length' | 'subarray'>;
 
-export interface BootFiles {
+/** One of the files a game is made of. */
+export interface GameFile { name: string; bytes: FileContents }
+
+/** A game file for the core. Discs too big to load come as `file`, with no `bytes`. */
+export interface RomFile extends GameFile { bytes: Uint8Array; file?: File }
+
+export interface BootFiles<F extends GameFile = GameFile> {
     /** Path the core should boot from. */
     path: string;
-    /** Every file to write to the core's FS, including a generated .m3u. */
-    files: RomFile[];
-    /** The .m3u's entries in disc order (empty for a single disc). */
+    /** Every file in the core's FS, including a generated .m3u. */
+    files: F[];
+    /** A multi-disc set's discs in order (empty for a single disc). */
     discs: string[];
+}
+
+/** The discs of a multi-disc set in order; empty for a single disc. */
+export function discOrder(roms: GameFile[]): string[] {
+    const entries = playlistEntries(roms.map(r => r.name));
+    return entries.length < 2 ? [] : entries;
 }
 
 /** How a core should boot a set of rom files (primary first): a single file
@@ -99,12 +113,12 @@ export interface BootFiles {
  *  (cue/chd/…; bin track files stay out of the playlist) so the core's
  *  disk-control interface can swap discs. The .m3u is named after disc 1 so
  *  the core writes the same .srm as playing that disc standalone. */
-export function bootFiles(roms: RomFile[]): BootFiles {
-    const entries = playlistEntries(roms.map(r => r.name));
-    if (entries.length < 2) return { path: '/' + roms[0].name, files: roms, discs: [] };
+export function bootFiles(roms: RomFile[]): BootFiles<RomFile> {
+    const discs = discOrder(roms);
+    if (!discs.length) return { path: '/' + roms[0].name, files: roms, discs };
     const m3uName = stripExt(roms[0].name) + '.m3u';
-    const m3u = { name: m3uName, bytes: new TextEncoder().encode(entries.join('\n') + '\n') };
-    return { path: '/' + m3uName, files: [...roms, m3u], discs: entries };
+    const m3u = { name: m3uName, bytes: new TextEncoder().encode(discs.join('\n') + '\n') };
+    return { path: '/' + m3uName, files: [...roms, m3u], discs };
 }
 
 // Extras that ride along in rom-site zips (readmes, art, checksums) and can be

@@ -5,9 +5,9 @@ import {
     NUM_PLAYERS, isPressed, sourceKey,
     type GamepadSource, type InputBindings, type KeyMap,
 } from '@/lib/ra/input';
-import { getButtonsForCore } from '@/lib/ra/control-schemes';
+import { buttonsVaryByDevice, getButtonsForCore } from '@/lib/ra/control-schemes';
 import { getMaxPlayers } from '@/lib/ra/cores';
-import type { ControllerPort } from '@/lib/ra/controllers';
+import { hasDevicePicker, type ControllerPort } from '@/lib/ra/controllers';
 import { Pivot } from '@/components/Pivot';
 import { ChipButton } from '@/components/SettingsCard';
 import { BindingChip } from '@/components/emulator/BindingRow';
@@ -152,11 +152,6 @@ export const ControlsPanel = memo(({
 
     const maxPlayers = getMaxPlayers(core);
 
-    const availableButtons = useMemo(
-        () => getButtonsForCore(core),
-        [core],
-    );
-
     const handleClearAssignment = useCallback((player: number) => {
         const nextAssignment = { ...(bindings.gamepadAssignment ?? {}) };
         delete nextAssignment[player];
@@ -297,6 +292,7 @@ export const ControlsPanel = memo(({
         ? deviceOverride[portForPlayer.port] ?? portForPlayer.currentDevice
         : null;
     const currentDevice = portForPlayer?.devices.find(d => d.id === currentDeviceId);
+    const availableButtons = useMemo(() => getButtonsForCore(core, currentDeviceId), [core, currentDeviceId]);
     const cycleDevice = (step: 1 | -1) => {
         if (!portForPlayer || !onControllerDeviceChange) return;
         const { devices, port } = portForPlayer;
@@ -368,9 +364,10 @@ export const ControlsPanel = memo(({
                     : 'Click a button, then press what you want for it. Right-click to clear it.')}
             </p>
 
-            {mode === 'controller' && (
+            {/* The controller type can decide what the keys do, too. */}
+            {(mode === 'controller' || (mode === 'keyboard' && buttonsVaryByDevice(core))) && (
                 <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
-                    <div className="flex items-center gap-3">
+                    {mode === 'controller' && <div className="flex items-center gap-3">
                         <span className="text-sm text-subtle">using</span>
                         <BindingChip
                             label={assignListening
@@ -381,8 +378,8 @@ export const ControlsPanel = memo(({
                             onContextMenu={e => { e.preventDefault(); handleClearAssignment(selectedPlayer); }}
                             secondaryLabel="automatic"
                         />
-                    </div>
-                    {portForPlayer && portForPlayer.devices.length > 1 && core === 'psx' && (
+                    </div>}
+                    {portForPlayer && portForPlayer.devices.length > 1 && hasDevicePicker(core) && (
                         <div className="flex items-center gap-3">
                             <span className="text-sm text-subtle">type</span>
                             <BindingChip

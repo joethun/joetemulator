@@ -7,6 +7,7 @@ import {
     type AchievementsSummary, type RAAchievement, type RAAchievementBucket,
 } from '@/lib/cheevos/types';
 import { bootFiles } from '@/lib/discs';
+import { fileExt } from '@/lib/files';
 import { getGameDiscs } from '@/lib/rom-storage';
 import type { Game } from '@/types';
 
@@ -111,6 +112,11 @@ export async function fetchLibraryAchievements(game: Game, hardcore: boolean): P
 
     const consoleId = game.core ? consoleIdFor(game.core, game.fileName ?? '') : null;
     if (consoleId == null) return { kind: 'unsupported', message: CHEEVOS_MESSAGE.unsupportedSystem };
+
+    // Only the core can read inside an RVZ; a play session remembers the hash.
+    if (fileExt(game.fileName ?? '') === 'rvz' && !getCachedHash(game.core!, game.fileName!)) {
+        return { kind: 'unsupported', message: 'Start this game once with RetroAchievements on, and its achievements will show here.' };
+    }
 
     try {
         const hash = await hashGame(game, consoleId);

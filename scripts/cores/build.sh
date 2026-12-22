@@ -7,6 +7,7 @@
 # both `_poll_js` and the named preload-plugin functions; build_env.sh's
 # 3.1.74 is not it).
 #
+# dolphin is not built here either: see dolphin/build.sh.
 # melondsds is not built here: it has its own recipe and toolchain, see
 # https://github.com/joethun/melondsds.
 #

@@ -5,6 +5,11 @@ const isNumber = (v: unknown): v is number => typeof v === 'number';
 
 const STORAGE_KEY = 'ra_controller_devices_v1';
 
+/** Systems whose players choose a controller type. What other cores list isn't worth showing. */
+const PICKS_DEVICE = new Set(['psx', 'wii']);
+
+export const hasDevicePicker = (system: string): boolean => PICKS_DEVICE.has(system);
+
 interface ControllerDevice {
     id: number;
     name: string;
@@ -17,7 +22,7 @@ export interface ControllerPort {
     currentDevice: number | null;
 }
 
-/** Parse `port:deviceId:description` lines from {@link GameController.getControllerPortInfoRaw}. */
+/** Parse the core's port-info dump, in `port:deviceId:description` lines. */
 export function parseControllerPortInfo(raw: string): ControllerPort[] {
     const rows = Array.from(raw.matchAll(/^\s*(\d+):(\d+):(.+?)\s*$/gm),
         ([, port, id, name]) => ({ port: Number(port), id: Number(id), name }));
