@@ -4,13 +4,13 @@
 // dolphin-saves.ts and wii-remote.ts.
 
 import { discOrder, type BootFiles, type RomFile } from '@/lib/discs';
-import { readNintendoDisc, type DolphinSystem } from '@/lib/nintendo-disc';
+import { readNintendoDisc, type NintendoDisc } from '@/lib/nintendo-disc';
 import { CanvasShader } from '@/lib/ra/canvas-shader';
 import type { ControllerPort } from '@/lib/ra/controllers';
 import {
     DolphinDrive, DolphinMemory, discReaders, openDolphinVideo, showWide, streamDiscs, type DolphinVideo,
 } from '@/lib/ra/dolphin';
-import { linkSaves } from '@/lib/ra/dolphin-saves';
+import { DiscSaves, linkSaves } from '@/lib/ra/dolphin-saves';
 import { GameController } from '@/lib/ra/game';
 import type { DolphinModule } from '@/lib/ra/types';
 import { WiiRemotes, plugGameCubePad } from '@/lib/ra/wii-remote';
@@ -19,7 +19,7 @@ const RETRO_MEMORY_SYSTEM_RAM = 2;
 
 /** What has to be settled before the core's module is made. */
 export interface DolphinSetup {
-    system: DolphinSystem;
+    disc: NintendoDisc;
     /** Null when the core draws in software, which is slow, for lack of WebGPU. */
     video: DolphinVideo | null;
 }
@@ -27,11 +27,12 @@ export interface DolphinSetup {
 export async function openDolphin(canvas: HTMLCanvasElement, roms: RomFile[]): Promise<DolphinSetup> {
     const disc = await readNintendoDisc(roms[0].file!);
     if (!disc) throw new Error("This isn't a GameCube or Wii disc image. Use an .iso, .rvz or .wbfs file.");
-    return { system: disc.system, video: await openDolphinVideo(canvas) };
+    return { disc, video: await openDolphinVideo(canvas) };
 }
 
 export class DolphinController extends GameController {
     private readonly video: DolphinVideo | null;
+    private readonly saves: DiscSaves;
     /** Takes the controls while a Wii game runs. */
     private readonly wii: WiiRemotes | null;
     private discs: string[] = [];
@@ -54,7 +55,8 @@ export class DolphinController extends GameController {
         super(mod, canvas, 'dolphin');
         this.video = setup.video;
         linkSaves(mod);
-        this.wii = setup.system === 'wii' ? new WiiRemotes(mod, canvas, devices) : null;
+        this.saves = new DiscSaves(mod, setup.disc);
+        this.wii = setup.disc.system === 'wii' ? new WiiRemotes(mod, canvas, devices) : null;
         if (this.wii) showWide(canvas);
     }
 
@@ -101,6 +103,15 @@ export class DolphinController extends GameController {
         // forever. Dolphin has already written any save over a second old.
         if (!this.crashed) this.mod._FlushMemoryCards();
     }
+
+    // ── in-game saves ───────────────────────────────────────────────────
+    // On a memory card or the Wii's own storage, as files, rather than in save RAM.
+
+    override hasSaveRAM(): boolean { return true; }
+    override saveRamHash(): number | null { return this.saves.stamp(); }
+    override readSaveRAM(): Promise<Uint8Array | null> { return this.saves.read(); }
+    /** Only before boot. */
+    override writeSaveRAM(bytes: Uint8Array): Promise<boolean> { return this.saves.write(bytes); }
 
     // ── controls ────────────────────────────────────────────────────────
 

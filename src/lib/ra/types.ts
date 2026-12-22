@@ -5,6 +5,10 @@ interface EmscriptenFS {
     mkdir(path: string): void;
     symlink(target: string, path: string): void;
     unlink(path: string): void;
+    readdir(path: string): string[];
+    readFile(path: string): Uint8Array;
+    stat(path: string): { mode: number; size: number; mtime: Date | number };
+    isDir(mode: number): boolean;
     mount(fs: unknown, opts: object, path: string): void;
     unmount(path: string): void;
     syncfs(populate: boolean, cb: (err?: Error) => void): void;

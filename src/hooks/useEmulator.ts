@@ -11,6 +11,7 @@ import {
 } from '@/lib/savestates';
 import { CheevosSession } from '@/lib/cheevos/session';
 import { getSystemNameByCore } from '@/lib/constants';
+import { isDolphinSystem } from '@/lib/nintendo-disc';
 import { loadCredentials, pushCheevosToast, pushHardcoreToast, type RACredentials } from '@/lib/cheevos/store';
 import {
     loadStoredBindings, saveStoredBindings, resetStoredBindings,
@@ -246,10 +247,9 @@ export function useEmulator(): EmulatorSession {
         const game = startArgsRef.current?.gameBaseName;
         const watch = saveWatchRef.current;
         if (!gc || !game || !watch) return;
-        const bytes = gc.readSaveRAM();
-        if (!bytes) return;
         markSaveCaptured(watch, gc.saveRamHash());
-        if (isBlankSave(bytes)) return;
+        const bytes = await gc.readSaveRAM();
+        if (!bytes || isBlankSave(bytes)) return;
         try {
             // Capture now — an exit tears the canvas down before any async work.
             const snapshot = gc.snapshot();
@@ -294,7 +294,7 @@ export function useEmulator(): EmulatorSession {
         const bytes = await getStateBytes(key, 'save');
         const gc = rt.controller;
         if (!bytes || runtimeRef.current !== rt || !gc) return;
-        if (!gc.writeSaveRAM(bytes)) {
+        if (!await gc.writeSaveRAM(bytes)) {
             pushCheevosToast({ kind: 'info', title: 'In-Game Saves', description: "This game doesn't save in-game." });
             return;
         }
@@ -342,12 +342,13 @@ export function useEmulator(): EmulatorSession {
     // See EmulatorActions.flushExitSave. stop() reuses it before destroy().
     const flushExitSave = useCallback(async () => {
         if (!runtimeRef.current || !startArgsRef.current) return;
+        // First, as Dolphin may still be holding a save it hasn't written to its file.
+        await runtimeRef.current.controller?.persistSaves();
         // An in-game save made just before exiting may not have settled yet.
         const watch = saveWatchRef.current;
         if (watch && runtimeRef.current.controller?.saveRamHash() !== watch.captured) {
             await captureSaveFile(true);
         }
-        await runtimeRef.current.controller?.persistSaves();
         if (saveOnExitRef.current) await saveState('exit');
     }, [saveState, captureSaveFile]);
 
@@ -394,11 +395,16 @@ export function useEmulator(): EmulatorSession {
         // autosave and save on exit.
         statesEnabledRef.current = statesEnabled;
 
+        // GameCube and Wii games read their saves as they boot, so this one goes in before.
+        const bootSave = opts.loadSlot?.kind === 'save' && isDolphinSystem(runtimeOpts.system) ? opts.loadSlot : null;
+        const save = bootSave && await getStateBytes(bootSave.key, 'save');
+
         const rt = new Runtime();
         runtimeRef.current = rt;
         await rt.start({
             ...runtimeOpts,
             canvas,
+            save,
             bindings: bindingsRef.current!,
             handlers: {
                 onSaveState: () => saveState('manual'),
@@ -433,8 +439,15 @@ export function useEmulator(): EmulatorSession {
             ? startCheevos(rt, runtimeOpts.system, cheevos.hardcore, credentials)
             : null;
 
+        // It may never have been stored, so it would be lost.
+        if (rt.saveLoaded && rt.replacedSave && !await isStateDuplicate(runtimeOpts.gameBaseName, rt.replacedSave, 'save')) {
+            await putStateBytes(claimSlot(runtimeOpts.gameBaseName, 'save'), rt.replacedSave, 'save');
+        }
+
         if (opts.saveFiles) startSaveWatch();
-        if (opts.loadSlot) loadState(opts.loadSlot, 'manual');
+        if (rt.saveLoaded) notifyEmulator({ type: 'load', source: 'manual' });
+        else if (bootSave) pushCheevosToast({ kind: 'info', title: 'In-Game Saves', description: "This save couldn't be loaded. It may be another game's." });
+        else if (opts.loadSlot) loadState(opts.loadSlot, 'manual');
         else if (opts.autoLoad) loadState(undefined, 'auto');
         if (opts.autoSave && statesEnabled) {
             const ms = Math.max(MIN_AUTOSAVE_MS, opts.autoSaveInterval ?? DEFAULT_AUTOSAVE_MS);
@@ -473,6 +486,15 @@ export function useEmulator(): EmulatorSession {
         await start({ ...prev, coreOverride: libretroName });
     }, [start]);
 
+    /** Start the game over from an in-game save, for the systems that only read them then. */
+    const bootFromSave = useCallback(async (slot: SlotRef) => {
+        const prev = startArgsRef.current;
+        if (!prev) return;
+        // As with any core, going back to a save doesn't leave a state behind.
+        saveOnExitRef.current = false;
+        await start({ ...prev, opts: { ...prev.opts, loadSlot: slot } });
+    }, [start]);
+
     useEffect(() => () => { void stop(); }, [stop]);
 
     const applyBindings = useCallback((b: InputBindings) => {
@@ -482,7 +504,9 @@ export function useEmulator(): EmulatorSession {
     }, []);
 
     const actions = useMemo<EmulatorActions>(() => ({
-        saveState, loadState, switchCore, flushExitSave,
+        saveState, switchCore, flushExitSave,
+        loadState: (slot, source) => slot?.kind === 'save' && isDolphinSystem(startArgsRef.current?.system)
+            ? bootFromSave(slot) : loadState(slot, source),
         pause:  () => { runtimeRef.current?.pause();  pausedRef.current = true;  patchStatus({ paused: true  }); },
         resume: () => { runtimeRef.current?.resume(); pausedRef.current = false; patchStatus({ paused: false }); },
         setBindings: (b) => { saveStoredBindings(b); applyBindings(b); },
@@ -509,7 +533,7 @@ export function useEmulator(): EmulatorSession {
             if (frames) pushHardcoreToast(`You can pause again in ${Math.max(1, Math.ceil(frames / 60))}s.`);
             return !frames;
         },
-    }), [saveState, loadState, switchCore, flushExitSave, patchStatus, applyBindings]);
+    }), [saveState, loadState, bootFromSave, switchCore, flushExitSave, patchStatus, applyBindings]);
 
     return useMemo<EmulatorSession>(() => ({
         start, canvasRef, setCanvas, canvasEpoch, actions,

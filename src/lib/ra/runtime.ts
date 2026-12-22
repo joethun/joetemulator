@@ -51,6 +51,8 @@ export interface RuntimeOptions {
      *  the core's disk-control interface can swap discs. */
     roms: RomFile[];
     gameBaseName: string;
+    /** A stored in-game save to start from, for a core that only reads them as the game boots. */
+    save?: Uint8Array | null;
     bindings?: Partial<InputBindings>;
     handlers?: InputHandlers;
     onPhase?: (phase: EmulatorPhase, message?: string) => void;
@@ -69,6 +71,10 @@ export class Runtime {
     private gameBaseName: string | null = null;
     private frameHook: (() => void) | null = null;
     private boot: BootFiles | null = null;
+    /** The game started from RuntimeOptions.save. False without one, or when it wasn't this game's. */
+    saveLoaded = false;
+    /** What the game had saved before RuntimeOptions.save took its place. */
+    replacedSave: Uint8Array | null = null;
     /** Set for GameCube and Wii games only. */
     private dolphin: DolphinSetup | null = null;
     /**
@@ -92,7 +98,7 @@ export class Runtime {
     setFrameHook(fn: (() => void) | null): void { this.frameHook = fn; }
 
     async start(opts: RuntimeOptions): Promise<void> {
-        const { canvas, system, coreOverride, roms, gameBaseName, bindings, handlers, onPhase, onCrash } = opts;
+        const { canvas, system, coreOverride, roms, gameBaseName, save, bindings, handlers, onPhase, onCrash } = opts;
         this.gameBaseName = gameBaseName;
 
         // Patch AudioContext before the core's module factory creates one.
@@ -142,6 +148,10 @@ export class Runtime {
             : new GameController(mod, canvas, libretroName);
         this.gc = gc;
         const boot = this.boot = gc.install(roms);
+        if (save) {
+            this.replacedSave = await gc.readSaveRAM();
+            this.saveLoaded = await gc.writeSaveRAM(save);
+        }
         this.allowedRetroIds = getRetroIdsForCore(system);
         const merged = { ...DEFAULT_BINDINGS, ...bindings };
         this.input = new InputController(

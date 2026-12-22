@@ -226,7 +226,7 @@ export class GameController {
 
     hasSaveRAM(): boolean { return this.saveRamSlot()[1] > 0; }
 
-    /** FNV-1a of save RAM, read in place, for cheap change polling. null without one. */
+    /** Tells save RAM's content apart, for cheap change polling: its FNV-1a, read in place. null without one. */
     saveRamHash(): number | null {
         const [ptr, size] = this.saveRamSlot();
         return size ? fnv1a(this.mod.HEAPU8.subarray(ptr, ptr + size)) : null;
@@ -237,7 +237,7 @@ export class GameController {
      * RetroArch writes to its .srm, i.e. a raw .sav. null when the core exposes
      * no save RAM (no battery on the cart, or a core that saves elsewhere).
      */
-    readSaveRAM(): Uint8Array | null {
+    readSaveRAM(): Uint8Array | null | Promise<Uint8Array | null> {
         const [ptr, size] = this.saveRamSlot();
         return size ? this.mod.HEAPU8.slice(ptr, ptr + size) : null;
     }
@@ -249,7 +249,7 @@ export class GameController {
      * notices after a reset, since it read its save at boot. False when the core
      * exposes no save RAM.
      */
-    writeSaveRAM(bytes: Uint8Array): boolean {
+    writeSaveRAM(bytes: Uint8Array): boolean | Promise<boolean> {
         const [ptr, size] = this.saveRamSlot();
         if (!size) return false;
         this.mod.HEAPU8.set(bytes.subarray(0, size), ptr);

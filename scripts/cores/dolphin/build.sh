@@ -6,9 +6,9 @@
 # The source is https://github.com/MoonlarkStudios/dolphin-web, which pins
 # everything else (Dolphin, wasm-dolphin, RetroArch, Emscripten, Rust), plus
 # joetemulator.patch: Wii discs and remotes, discs streamed from storage,
-# fast-forward, disc swaps and memory reads for achievements. The build stops
-# if the Dolphin core underneath isn't the one
-# that pin records.
+# fast-forward, disc swaps, memory reads for achievements and memory cards that
+# stay in when a save state loads. The build stops if the Dolphin core
+# underneath isn't the one that pin records.
 #
 # Usage: scripts/cores/dolphin/build.sh
 #

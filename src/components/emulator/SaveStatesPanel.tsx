@@ -185,7 +185,7 @@ const KIND_UI: Record<SaveKind, { label: string; noun: string; icon: LucideIcon;
     },
     save: {
         label: 'in-game', noun: 'in-game save', icon: HardDrive, emptyTitle: 'no in-game saves',
-        emptyText: "Save from the game's own menu, or import a .sav or .srm file.",
+        emptyText: "Save from the game's own menu, or import a save file (.sav, .srm or .gci).",
     },
 };
 

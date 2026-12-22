@@ -206,6 +206,295 @@ index 0000000..7385edf
 + #endif
 + 
 +   ASSERT(result.IsOpen());
+diff --git a/emulatorjs/patches/EXI_Channel.cpp.patch b/emulatorjs/patches/EXI_Channel.cpp.patch
+new file mode 100644
+index 0000000..d218d4d
+--- /dev/null
++++ b/emulatorjs/patches/EXI_Channel.cpp.patch
+@@ -0,0 +1,34 @@
++# wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/EXI/EXI_Channel.cpp
++# SHA256 bda1a69b8a97229277393a291931552fc38a59708279bf247b4ef8ac46a5c7b7
++# Leave a memory card in when a loaded state knows it.
++--- a/EXI_Channel.cpp
+++++ b/EXI_Channel.cpp
++@@ -13,6 +13,7 @@
++ #include "Core/CoreTiming.h"
++ #include "Core/HW/EXI/EXI.h"
++ #include "Core/HW/EXI/EXI_Device.h"
+++#include "Core/HW/EXI/EXI_DeviceMemoryCard.h"
++ #include "Core/HW/MMIO.h"
++ #include "Core/Movie.h"
++ #include "Core/System.h"
++@@ -251,7 +252,8 @@
++     EXIDeviceType type = device->m_device_type;
++     p.Do(type);
++
++-    if (type == device->m_device_type)
+++    const bool same_type = type == device->m_device_type;
+++    if (same_type)
++     {
++       device->DoState(p);
++     }
++@@ -263,7 +265,9 @@
++       AddDevice(std::move(save_device), device_index, false);
++     }
++
++-    if (type == EXIDeviceType::MemoryCardFolder && old_header_data != m_memcard_header_data &&
+++    if (type == EXIDeviceType::MemoryCardFolder && p.IsReadMode() &&
+++        (old_header_data != m_memcard_header_data || !same_type) &&
+++        !CEXIMemoryCard::MatchesLoadedState(m_channel_id == 0 ? Slot::A : Slot::B) &&
++         !m_system.GetMovie().IsMovieActive())
++     {
++       // We have loaded a savestate that has a GCI folder memcard that is different to the virtual
+diff --git a/emulatorjs/patches/EXI_DeviceMemoryCard.cpp.patch b/emulatorjs/patches/EXI_DeviceMemoryCard.cpp.patch
+new file mode 100644
+index 0000000..5ae6d6a
+--- /dev/null
++++ b/emulatorjs/patches/EXI_DeviceMemoryCard.cpp.patch
+@@ -0,0 +1,61 @@
++# wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/EXI/EXI_DeviceMemoryCard.cpp
++# SHA256 071adedf60db1cf9b9a96355e06788ecfae11b3c8852038ce8810f0779ac0e86
++# Keep which memory card a game knows in its states, and how it is laid out.
++--- a/EXI_DeviceMemoryCard.cpp
+++++ b/EXI_DeviceMemoryCard.cpp
++@@ -511,16 +511,36 @@
++   DEBUG_LOG_FMT(EXPANSIONINTERFACE, "EXI MEMCARD: < {:02x}", byte);
++ }
++
+++// What a state has of a card.
+++enum class CardState : u8
+++{
+++  Nothing,
+++  Contents,
+++  Layout,
+++};
+++
+++static Common::EnumMap<bool, MAX_MEMCARD_SLOT> s_matches_loaded_state;
+++
+++bool CEXIMemoryCard::MatchesLoadedState(Slot slot)
+++{
+++  return s_matches_loaded_state[slot];
+++}
+++
++ void CEXIMemoryCard::DoState(PointerWrap& p)
++ {
++   // for movie sync, we need to save/load memory card contents (and other data) in savestates.
++   // otherwise, we'll assume the user wants to keep their memcards and saves separate,
++   // unless we're loading (in which case we let the savestate contents decide, in order to stay
++   // aligned with them).
++-  bool storeContents = m_system.GetMovie().IsMovieActive();
++-  p.Do(storeContents);
+++  // A GCI folder is a new card each time a game boots, so states have its identity and layout too:
+++  // a game that sees its card replaced may stop saving.
+++  CardState state = m_system.GetMovie().IsMovieActive()                ? CardState::Contents :
+++                    m_device_type == EXIDeviceType::MemoryCardFolder ? CardState::Layout :
+++                                                                       CardState::Nothing;
+++  p.Do(state);
++
++-  if (storeContents)
+++  bool matches = state == CardState::Contents;
+++  if (state != CardState::Nothing)
++   {
++     p.Do(m_interrupt_switch);
++     p.Do(m_interrupt_set);
++@@ -529,9 +549,14 @@
++     p.Do(m_position);
++     p.Do(m_programming_buffer);
++     p.Do(m_address);
++-    m_memory_card->DoState(p);
+++    if (state == CardState::Layout)
+++      matches = static_cast<GCMemcardDirectory*>(m_memory_card.get())->DoLayoutState(p);
+++    else
+++      m_memory_card->DoState(p);
++     p.Do(m_card_slot);
++   }
+++  if (p.IsReadMode())
+++    s_matches_loaded_state[m_card_slot] = matches;
++ }
++
++ // DMA reads are preceded by all of the necessary setup via IMMRead
+diff --git a/emulatorjs/patches/EXI_DeviceMemoryCard.h.patch b/emulatorjs/patches/EXI_DeviceMemoryCard.h.patch
+new file mode 100644
+index 0000000..456fa6b
+--- /dev/null
++++ b/emulatorjs/patches/EXI_DeviceMemoryCard.h.patch
+@@ -0,0 +1,15 @@
++# wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/EXI/EXI_DeviceMemoryCard.h
++# SHA256 9f5001dc99879efba5546e4527cce8ea68beaba0dc7b0a43cc834ad56fc681df
++# Tell whether the card in a slot is as the last loaded state had it.
++--- a/EXI_DeviceMemoryCard.h
+++++ b/EXI_DeviceMemoryCard.h
++@@ -56,6 +56,9 @@
++   void DMAWrite(u32 addr, u32 size) override;
++   // See MemoryCardBase::Flush.
++   void FlushCard();
+++  // Whether the card in a slot is as the game knew it in the state loaded last, so that the game
+++  // doesn't have to be shown another one.
+++  static bool MatchesLoadedState(Slot slot);
++
++   // CoreTiming events need to be registered during boot since CoreTiming is DoState()-ed
++   // before ExpansionInterface so we'll lose the save stated events if the callbacks are
+diff --git a/emulatorjs/patches/GCMemcardDirectory.cpp.patch b/emulatorjs/patches/GCMemcardDirectory.cpp.patch
+new file mode 100644
+index 0000000..61c7669
+--- /dev/null
++++ b/emulatorjs/patches/GCMemcardDirectory.cpp.patch
+@@ -0,0 +1,134 @@
++# wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp
++# SHA256 77362a8de68e2de3dc74d983fd26f451775bead8a7bd5bc699937be3896e728e
++# Lay a GCI folder out as the game that made a state knew it.
++--- a/GCMemcardDirectory.cpp
+++++ b/GCMemcardDirectory.cpp
++@@ -6,6 +6,7 @@
++ #include <algorithm>
++ #include <chrono>
++ #include <cstring>
+++#include <memory>
++ #include <mutex>
++ #include <string>
++ #include <string_view>
++@@ -730,6 +731,120 @@
++   p.DoEachElement(m_saves, [](PointerWrap& p_, Memcard::GCIFile& save) { save.DoState(p_); });
++ }
++
+++// The blocks a file is in, going by a card's block map. Empty if the two don't agree.
+++static std::vector<u16> FindBlocks(const Memcard::BlockAlloc& bat, const Memcard::DEntry& entry)
+++{
+++  std::vector<u16> blocks;
+++  for (u16 block = entry.m_first_block; block != 0xFFFF; block = bat.GetNextBlock(block))
+++  {
+++    if (block < Memcard::MC_FST_BLOCKS || block >= Memcard::MC_FST_BLOCKS + Memcard::BAT_SIZE ||
+++        blocks.size() == entry.m_block_count)
+++    {
+++      return {};
+++    }
+++    blocks.push_back(block);
+++  }
+++  if (blocks.size() != entry.m_block_count)
+++    return {};
+++  return blocks;
+++}
+++
+++bool GCMemcardDirectory::DoLayoutState(PointerWrap& p)
+++{
+++  if (p.IsReadMode())
+++    FlushToFile();
+++
+++  std::unique_lock l(m_write_mutex);
+++  if (!p.IsReadMode())
+++  {
+++    p.Do(m_hdr);
+++    p.Do(m_dir1);
+++    p.Do(m_dir2);
+++    p.Do(m_bat1);
+++    p.Do(m_bat2);
+++    return true;
+++  }
+++
+++  struct Layout
+++  {
+++    Memcard::Header header{Memcard::HeaderData{}};
+++    Memcard::Directory directories[2];
+++    Memcard::BlockAlloc bats[2];
+++  };
+++  const auto saved = std::make_unique<Layout>();
+++  p.Do(saved->header);
+++  p.Do(saved->directories[0]);
+++  p.Do(saved->directories[1]);
+++  p.Do(saved->bats[0]);
+++  p.Do(saved->bats[1]);
+++  if (!p.IsReadMode())
+++    return false;  // The state was cut short.
+++
+++  // A card keeps two copies of each, and the one written last counts.
+++  auto& [dir1, dir2] = saved->directories;
+++  auto& [bat1, bat2] = saved->bats;
+++  Memcard::Directory& directory = dir1.m_update_counter > dir2.m_update_counter ? dir1 : dir2;
+++  const Memcard::BlockAlloc& bat = bat2.m_update_counter > bat1.m_update_counter ? bat2 : bat1;
+++
+++  // The game may remember where its files are, and will write there. So each file it knew of has to
+++  // still be here, and be the same size.
+++  std::vector<std::pair<Memcard::GCIFile*, std::vector<u16>>> known(Memcard::DIRLEN);
+++  size_t count = 0;
+++  for (size_t i = 0; i < Memcard::DIRLEN; ++i)
+++  {
+++    const Memcard::DEntry& entry = directory.m_dir_entries[i];
+++    if (entry.m_gamecode == Memcard::DEntry::UNINITIALIZED_GAMECODE)
+++      continue;
+++    const auto save = std::ranges::find_if(m_saves, [&entry](const Memcard::GCIFile& file) {
+++      return HasSameIdentity(file.m_gci_header, entry) &&
+++             file.m_gci_header.m_block_count == entry.m_block_count;
+++    });
+++    auto blocks = FindBlocks(bat, entry);
+++    if (save == m_saves.end() || blocks.empty())
+++      return false;
+++    known[i] = {&*save, std::move(blocks)};
+++    count = i + 1;
+++  }
+++  // Nor may this game have others by now: it would take their space, and lose them. Other games'
+++  // are only left off the card.
+++  for (const Memcard::GCIFile& save : m_saves)
+++  {
+++    if (Common::swap32(save.m_gci_header.m_gamecode.data()) == m_game_id &&
+++        std::ranges::none_of(known, [&save](const auto& file) { return file.first == &save; }))
+++    {
+++      return false;
+++    }
+++  }
+++
+++  std::vector<Memcard::GCIFile> saves(count);
+++  for (size_t i = 0; i < count; ++i)
+++  {
+++    if (!known[i].first)
+++      continue;
+++    saves[i] = std::move(*known[i].first);
+++    saves[i].m_used_blocks = std::move(known[i].second);
+++    saves[i].m_gci_header.m_first_block = saves[i].m_used_blocks.front();
+++    directory.Replace(saves[i].m_gci_header, i);
+++    if (saves[i].HasCopyProtection() && !saves[i].m_save_data.empty())
+++    {
+++      Memcard::GCMemcard::PSO_MakeSaveGameValid(saved->header, saves[i].m_gci_header,
+++                                                saves[i].m_save_data);
+++      Memcard::GCMemcard::FZEROGX_MakeSaveGameValid(saved->header, saves[i].m_gci_header,
+++                                                    saves[i].m_save_data);
+++    }
+++  }
+++  directory.FixChecksums();
+++
+++  m_last_block = -1;
+++  m_last_block_address = nullptr;
+++  m_saves = std::move(saves);
+++  m_saves.reserve(Memcard::DIRLEN);
+++  m_hdr = saved->header;
+++  m_dir1 = m_dir2 = directory;
+++  m_bat1 = m_bat2 = bat;
+++  return true;
+++}
+++
++ void MigrateFromMemcardFile(const std::string& directory_name, ExpansionInterface::Slot card_slot,
++                             DiscIO::Region region)
++ {
+diff --git a/emulatorjs/patches/GCMemcardDirectory.h.patch b/emulatorjs/patches/GCMemcardDirectory.h.patch
+new file mode 100644
+index 0000000..76b83a8
+--- /dev/null
++++ b/emulatorjs/patches/GCMemcardDirectory.h.patch
+@@ -0,0 +1,15 @@
++# wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.h
++# SHA256 a1692a11b699d3396366a573cf1482b67bd26066d8830a50c13c263fa323912e
++# Lay a GCI folder out as the game that made a state knew it.
++--- a/GCMemcardDirectory.h
+++++ b/GCMemcardDirectory.h
++@@ -40,6 +40,9 @@
++   void ClearBlock(u32 address) override;
++   void ClearAll() override {}
++   void DoState(PointerWrap& p) override;
+++  // Save states keep how the card is laid out, not what's saved on it. Loading one lays this card
+++  // out the same way. False if it can't be, as its files are no longer the ones the game knew of.
+++  bool DoLayoutState(PointerWrap& p);
++   void Flush() override { FlushToFile(); }
++
++ private:
 diff --git a/emulatorjs/platform/loop.c b/emulatorjs/platform/loop.c
 index c34fe5f..b3fd3c4 100644
 --- a/emulatorjs/platform/loop.c
@@ -600,12 +889,16 @@ index 7ee38e3..4f0044c 100644
    const auto* payload = static_cast<const uint8_t*>(data) + sizeof(header);
    if (!accepted(dolphin_engine_load(payload, header.length))) return false;
 diff --git a/libretro/target.cmake b/libretro/target.cmake
-index 211ad30..a7b0ed5 100644
+index 211ad30..51b1991 100644
 --- a/libretro/target.cmake
 +++ b/libretro/target.cmake
-@@ -37,6 +37,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+@@ -36,7 +36,11 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+     # The plain Libretro and direct hosts use the compiler from the archive.
      # Share FIFO semantics with the worker without its region or probe flags.
      replace_guest_source(core "^PowerPC/CachedInterpreter/CachedInterpreter[.]cpp$")
++    replace_guest_source(core "^HW/EXI/EXI_Channel[.]cpp$")
++    replace_guest_source(core "^HW/EXI/EXI_DeviceMemoryCard[.]cpp$")
++    replace_guest_source(core "^HW/GCMemcard/GCMemcardDirectory[.]cpp$")
      replace_guest_source(audiocommon "^Mixer[.]cpp$")
 +    replace_guest_source(common "^DirectIOFile[.]cpp$")
      replace_guest_source(glslang "/SPIRV/SpvTools[.]cpp$")
@@ -635,17 +928,31 @@ index 89516a7..8a745fe 100644
    args[index] = option + stageSettings(root, dir => buildGameSettings(profiles, dir, policy));
  }
 diff --git a/scripts/stage_sources.py b/scripts/stage_sources.py
-index c6e2d2b..e4d9987 100644
+index c6e2d2b..e962159 100644
 --- a/scripts/stage_sources.py
 +++ b/scripts/stage_sources.py
-@@ -24,6 +24,7 @@ GROUPS = {
+@@ -24,6 +24,12 @@ GROUPS = {
          'wasm-dolphin/vendor/dolphin/Source/Core/VideoCommon/PixelEngine.cpp',
          'wasm-dolphin/vendor/dolphin/Source/Core/VideoBackends/WebGPU/WebGPUCommandStream.cpp',
          'wasm-dolphin/vendor/dolphin/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp',
 +        'wasm-dolphin/vendor/dolphin/Source/Core/Common/DirectIOFile.cpp',
++        'wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/EXI/EXI_Channel.cpp',
++        'wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/EXI/EXI_DeviceMemoryCard.cpp',
++        'wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/EXI/EXI_DeviceMemoryCard.h',
++        'wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp',
++        'wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.h',
      ),
      'native': (
          'ejs-retroarch/runloop.c',
+@@ -98,6 +104,8 @@ def stage_sources(root, source, out, group):
+                 'upstream-discio-worker.js': 'replay-base.js',
+                 'Mixer.h': 'headers/AudioCommon/Mixer.h',
+                 'Fifo.h': 'headers/VideoCommon/Fifo.h',
++                'EXI_DeviceMemoryCard.h': 'headers/Core/HW/EXI/EXI_DeviceMemoryCard.h',
++                'GCMemcardDirectory.h': 'headers/Core/HW/GCMemcard/GCMemcardDirectory.h',
+             }.get(name, name)
+             target.parent.mkdir(parents=True, exist_ok=True)
+             data = (scratch / name).read_bytes()
 diff --git a/test/game-settings-audit.mjs b/test/game-settings-audit.mjs
 index 4ce5303..0b754d7 100644
 --- a/test/game-settings-audit.mjs

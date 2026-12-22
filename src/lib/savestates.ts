@@ -3,6 +3,7 @@ import { afterPaint, dataUrlToBytes, fnv1a, groupBy, once, openExistingDB } from
 import { opfsDir, readFile, removeFiles, writeFile } from '@/lib/opfs';
 import { fileExt, looksLikeZip } from '@/lib/files';
 import { buildZip, openZipEntry, readZipDirectory } from '@/lib/zip';
+import { gciToSaves, isSavesZip } from '@/lib/ra/dolphin-saves';
 
 const STATE_TS_PREFIX = 'ejs_state_ts_';
 const STATE_COVER_ASPECT_PREFIX = 'ejs_state_cover_aspect_';
@@ -55,7 +56,7 @@ const COVER_MAX_WIDTH = 768;
 // aspect) stays in localStorage: it's tiny, and the autosave duplicate check
 // reads it every tick without touching the state files.
 const STATE_EXT = '.state';
-/** A snapshot of the game's battery save (its SAVE_RAM), as a raw .sav. */
+/** A snapshot of the game's battery save (its SAVE_RAM), as a raw .sav, or of what a disc's game saved (DiscSaves). */
 const SAVE_EXT = '.sav';
 const THUMB_EXT = '.thumb.png';
 /** RetroAchievements progress captured with a state (rc_client_serialize_progress). */
@@ -618,10 +619,15 @@ async function unpackImportFile(file: File): Promise<{ kind: SaveKind; data: Uin
     if (SAVE_FILE_EXTS.has(fileExt(file.name))) {
         return { kind: 'save', data: bytes, thumbnail: null };
     }
+    if (fileExt(file.name) === 'gci') {
+        return { kind: 'save', data: await gciToSaves(bytes), thumbnail: null };
+    }
     if (!looksLikeZip(bytes.subarray(0, 4))) {
         return { kind: 'state', data: bytes, thumbnail: null };
     }
     const entries = await readZipDirectory(file);
+    // A GameCube or Wii save, as downloadState makes them.
+    if (entries && isSavesZip(entries.map(e => e.path))) return { kind: 'save', data: bytes, thumbnail: null };
     const stateEntry = entries?.find(e => e.path === BUNDLE_STATE_ENTRY);
     if (!entries || !stateEntry) throw new Error('invalid bundle: missing state');
     const state = new Uint8Array(await new Response(await openZipEntry(file, stateEntry)).arrayBuffer());
@@ -633,7 +639,7 @@ async function unpackImportFile(file: File): Promise<{ kind: SaveKind; data: Uin
 }
 
 /** Import a save state (raw or bundle) or a save file (by extension, e.g.
- *  .sav/.srm). Resolves to the kind it was stored as. */
+ *  .sav/.srm/.gci). Resolves to the kind it was stored as. */
 export async function importState(gameName: string, file: File): Promise<SaveKind> {
     const { kind, data: incoming, thumbnail } = await unpackImportFile(file);
     if (await isStateDuplicate(gameName, incoming, kind)) throw new Error('duplicate');
@@ -670,9 +676,12 @@ function triggerDownload(blob: Blob, filename: string): void {
 
 export async function downloadState(gameName: string, key: string, savedAt: Date | null, kind: SaveKind): Promise<void> {
     if (kind === 'save') {
-        // Raw, under the name emulators look for next to the ROM.
-        const save = await readSlotFile(key, SAVE_EXT);
-        if (save) triggerDownload(save, `${gameName}${SAVE_EXT}`);
+        // Raw, under the name emulators look for next to the ROM. GameCube and
+        // Wii saves are zips of a game's files (DiscSaves).
+        const save = await getStateBytes(key, 'save');
+        if (!save) return;
+        const ext = looksLikeZip(save.subarray(0, 4)) ? '.zip' : SAVE_EXT;
+        triggerDownload(new Blob([save as Uint8Array<ArrayBuffer>]), `${gameName}${ext}`);
         return;
     }
     const [state, thumb] = await Promise.all([
