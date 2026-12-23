@@ -137,6 +137,7 @@ export class DolphinController extends GameController {
     // ── picture ─────────────────────────────────────────────────────────
 
     protected override get fillsCanvas(): boolean { return !!this.video; }
+    override get slowVideo(): boolean { return !this.video; }
 
     override async setShader(name: string): Promise<void> {
         if (!this.video) return super.setShader(name);

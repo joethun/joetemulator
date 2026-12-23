@@ -76,7 +76,7 @@ export const LibraryHub = memo(function LibraryHub({
     if (!count)
         return (
             <div className="px-5 md:px-12">
-                <EmptyState icon={SearchX} title="no results" text={`Nothing in your library matches "${searchQuery}".`} className="py-10" />
+                <EmptyState icon={SearchX} title="no results" text={`Nothing in your library matches "${searchQuery}".`} />
             </div>
         );
 
@@ -84,7 +84,8 @@ export const LibraryHub = memo(function LibraryHub({
     const groupOffsets = offsets(showRecent ? Math.min(recent.length, RECENT_MAX) : 0, groups);
 
     return (
-        <div ref={keepScroll} className="flex flex-col gap-10 md:gap-12 px-5 md:px-12 pb-6 md:pb-16">
+        // Raised by the room the first header has above its text, to start level with the settings.
+        <div ref={keepScroll} className="-mt-[9px] flex flex-col gap-10 md:gap-12 px-5 md:px-12 pb-6 md:pb-16">
             {showRecent && (
                 <section aria-label="Jump back in">
                     <GroupHeader title="jump back in" idx={0} />

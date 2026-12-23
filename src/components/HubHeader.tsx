@@ -35,7 +35,8 @@ export const HubHeader = memo(({ view, onView, total, search, onSearch, onAddGam
     return (
         <header className="px-5 md:px-12 pt-6 md:pt-10 pb-5 md:pb-6 select-none">
             <div className="flex items-center justify-between gap-6">
-                <div className="min-w-0 flex items-center gap-3 md:gap-5">
+                {/* Short of room the search narrows, rather than the title wrapping and pushing the page down. */}
+                <div className="min-w-0 md:shrink-0 flex items-center gap-3 md:gap-5">
                     <a
                         href="https://github.com/joethun/joetemulator"
                         target="_blank"
@@ -52,9 +53,9 @@ export const HubHeader = memo(({ view, onView, total, search, onSearch, onAddGam
                     <Pivot size="hub" items={VIEWS} active={view} onSelect={onView} ariaLabel="Joe T Emulator" className="metro-enter" />
                 </div>
                 {onLibrary && (
-                    <div className="hidden md:flex items-end gap-5">
+                    <div className="hidden md:flex min-w-0 items-end gap-5">
                         {total > 0 && (
-                            <div className="hidden lg:block w-72 mb-5">
+                            <div className="hidden lg:block w-72 min-w-0 mb-5">
                                 <SearchBar id="library-search" placeholder="Search games" value={search} onChange={onSearch} />
                             </div>
                         )}

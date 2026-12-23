@@ -1,4 +1,5 @@
-import type { BootFiles, RomFile } from '@/lib/discs';
+import { requireBios } from '@/lib/bios';
+import { discOrder, type BootFiles, type RomFile } from '@/lib/discs';
 import { ensureAudioPatch } from '@/lib/ra/audio';
 import { resolveLibretroCore } from '@/lib/ra/cores';
 import { DolphinController, openDolphin, type DolphinSetup } from '@/lib/ra/dolphin-controller';
@@ -18,10 +19,11 @@ import {
     InputController, DEFAULT_BINDINGS, filterBindingsToButtons,
     type InputBindings, type InputHandlers,
 } from '@/lib/ra/input';
+import { PCSX2Controller, openPCSX2 } from '@/lib/ra/pcsx2-controller';
 import { getRetroIdsForCore } from '@/lib/ra/control-schemes';
 import { disposeCoreScripts, loadCore } from '@/lib/ra/loader';
 import { getStoredShader, setStoredShader, SHADER_DISABLED } from '@/lib/ra/shaders';
-import type { DolphinModule, EmulatorPhase, LibretroModule, ResolvedCore } from '@/lib/ra/types';
+import type { DolphinModule, EmulatorPhase, LibretroModule, PCSX2Module, ResolvedCore } from '@/lib/ra/types';
 
 const SRM_SYNC_INTERVAL_MS = 10_000;
 
@@ -87,8 +89,8 @@ export class Runtime {
 
     get controller(): GameController | null { return this.gc; }
     get libretroName(): string | null { return this.resolved?.libretroName ?? null; }
-    /** Dolphin fell back to its slow software renderer for lack of WebGPU. */
-    get slowVideo(): boolean { return !!this.dolphin && !this.dolphin.video; }
+    /** The core fell back to its slow software renderer for lack of WebGPU. */
+    get slowVideo(): boolean { return this.gc?.slowVideo ?? false; }
     getControllerPorts(): readonly ControllerPort[] { return this.controllerPorts; }
     /** Path the core booted and every file it was given (incl. a generated .m3u). */
     get bootInfo(): BootFiles | null { return this.boot; }
@@ -100,6 +102,9 @@ export class Runtime {
     async start(opts: RuntimeOptions): Promise<void> {
         const { canvas, system, coreOverride, roms, gameBaseName, save, bindings, handlers, onPhase, onCrash } = opts;
         this.gameBaseName = gameBaseName;
+
+        // Before the core loads, which can take a while.
+        const bios = await requireBios(system, roms[0].name, discOrder(roms).length);
 
         // Patch AudioContext before the core's module factory creates one.
         ensureAudioPatch();
@@ -113,10 +118,11 @@ export class Runtime {
             msg => onPhase?.('loading-core', msg),
         );
         this.resolved = resolved;
-        const { libretroName, coreInfo, wasmUrl, moduleFactory } = resolved;
+        const { libretroName, coreInfo, locateFile, moduleFactory } = resolved;
 
         onPhase?.('booting');
         const dolphin = this.dolphin = libretroName === 'dolphin' ? await openDolphin(canvas, roms) : null;
+        const pcsx2 = libretroName === 'pcsx2' ? await openPCSX2(canvas, bios[0].file) : null;
         const mod = await moduleFactory({
             canvas: dolphin?.video?.placeholder ?? canvas,
             // Emscripten registers `specialHTMLTargets["!parent"] = Module.parent` and looks
@@ -125,26 +131,27 @@ export class Runtime {
             parent: canvas.parentElement ?? document.body,
             print:    (msg: string) => console.debug('[core]', msg),
             printErr: (msg: string) => console.warn('[core]', msg),
-            locateFile: (fileName: string) => {
-                if (fileName.endsWith('.wasm')) return wasmUrl;
-                if (fileName.endsWith('.worker.js')) return wasmUrl.replace(/\.wasm$/, '.worker.js');
-                return fileName;
-            },
+            locateFile,
             getSavExt: () => coreInfo.save ? `.${coreInfo.save}` : '.srm',
             noInitialRun: true,
             // MainLoop.init() registers this once, when the factory runs, so
             // it must be in the config — assigning it later has no effect.
             postMainLoop: () => { if (this.frameHook) this.gc?.eachFrame(this.frameHook); },
+            ...pcsx2?.config,
         });
         this.mod = mod;
 
         await mountSaveFS(mod);
-        writeFile(mod, RA_CFG_PATH, retroarchCfg(coreInfo));
-        writeCoreOptionsFile(mod, coreInfo);
+        if (!pcsx2) {
+            writeFile(mod, RA_CFG_PATH, retroarchCfg(coreInfo));
+            writeCoreOptionsFile(mod, coreInfo);
+            for (const { path, file } of bios) writeFile(mod, path, new Uint8Array(await file.arrayBuffer()));
+        }
 
         const storedDevices = loadStoredControllerDevices(gameBaseName);
         const gc = dolphin
             ? new DolphinController(mod as DolphinModule, canvas, dolphin, storedDevices, onCrash)
+            : pcsx2 ? new PCSX2Controller(mod as PCSX2Module, canvas, pcsx2, gameBaseName, onCrash)
             : new GameController(mod, canvas, libretroName);
         this.gc = gc;
         const boot = this.boot = gc.install(roms);
@@ -162,7 +169,7 @@ export class Runtime {
 
         await gc.boot(boot.path);
         onPhase?.('running');
-        mod.resumeMainLoop();
+        mod.resumeMainLoop?.();
         canvas.focus();
         this.input.attach();
 

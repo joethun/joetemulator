@@ -58,7 +58,7 @@ export const SystemPickerModal = memo(function SystemPickerModal({
 
             <ModalBody>
                 {categories.length === 0 ? (
-                    <EmptyState icon={SearchX} title="no systems" text={`Nothing matches "${searchQuery}".`} className="py-10" />
+                    <EmptyState icon={SearchX} title="no systems" text={`Nothing matches "${searchQuery}".`} />
                 ) : (
                     <div className="flex flex-col gap-8">
                         {categories.map(([cat, systems]) => (

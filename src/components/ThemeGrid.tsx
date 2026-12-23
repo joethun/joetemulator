@@ -12,8 +12,7 @@ interface ThemeGridProps {
 
 /** The phone's theme page: a grid of accent colour tiles (the background is always black). */
 export const ThemeGrid = memo(({ accent, onSelectAccent }: ThemeGridProps) => (
-    <section className="max-w-4xl">
-        <h2 className="text-xs font-semibold uppercase tracking-[0.1em] text-subtle mb-4">Accent colour</h2>
+    <section aria-label="Accent colour" className="start-tile max-w-4xl">
         <div className="grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-2">
             {Object.entries(ACCENTS).map(([name, hex], i) => {
                 const selected = accent === name;

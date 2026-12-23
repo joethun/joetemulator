@@ -57,7 +57,7 @@ export function useGameRoute() {
 }
 
 /** Sections of the settings tab, in order. */
-export const SETTINGS_SECTIONS = ['theme', 'saves', 'achievements', 'about'] as const;
+export const SETTINGS_SECTIONS = ['theme', 'saves', 'bios', 'achievements', 'about'] as const;
 export type SettingsSection = typeof SETTINGS_SECTIONS[number];
 export type HubView = 'library' | 'settings';
 

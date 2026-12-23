@@ -3,6 +3,8 @@ import { openExistingDB } from '@/lib/utils';
 
 /** Where in-game saves go; kept between sessions. */
 export const SAVES_DIR = '/data/saves';
+/** Where cores look for BIOSes. */
+export const SYSTEM_DIR = '/home/web_user/retroarch/system';
 export const RA_CFG_PATH = '/home/web_user/.config/retroarch/retroarch.cfg';
 const CORE_OPTS_DIR = '/home/web_user/retroarch/userdata/config';
 
@@ -20,7 +22,7 @@ const RETROARCH_CFG = [
     `savefile_directory = "${SAVES_DIR}"`,
     // melonDS DS (and other newer cores) refuse to load content without a real
     // system directory ("No system directory is available").
-    'system_directory = "/home/web_user/retroarch/system"',
+    `system_directory = "${SYSTEM_DIR}"`,
     // Browser microphone capture. Our RetroArch fork builds the rwebmic driver
     // (audio/drivers_microphone/rwebmic.c + emscripten/library_rwebmic.js);
     // RetroArch would otherwise pick the null driver and cores would get

@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 
-const CACHE_NAME = 'joetemulator-v2';
+const CACHE_NAME = 'joetemulator-v3';
 const COVERS_CACHE = 'joetemulator-covers-v1';
 const PRECACHE_ASSETS = ['/', '/manifest.json'];
 const COVER_HOSTS = new Set(['raw.githubusercontent.com']);
@@ -68,7 +68,11 @@ self.addEventListener('fetch', (event) => {
         caches.match(request).then((cached) => {
             if (cached) return cached;
             return fetch(request).then((res) => {
-                if (res.ok && (request.url.includes('/_next/static/') || request.url.includes('/icons/'))) {
+                // why: a build's files are immutable, their names change with them. The dev server's keep their
+                // names, so a kept copy would hide every later change.
+                const isBuildFile = request.url.includes('/_next/static/')
+                    && (res.headers.get('Cache-Control') || '').includes('immutable');
+                if (res.ok && (isBuildFile || request.url.includes('/icons/'))) {
                     const clone = res.clone();
                     caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
                 }

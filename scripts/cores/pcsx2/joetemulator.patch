@@ -1,0 +1,3437 @@
+diff --git a/pcsx2-headless/Main.cpp b/pcsx2-headless/Main.cpp
+index 853f8c0..6185fab 100644
+--- a/pcsx2-headless/Main.cpp
++++ b/pcsx2-headless/Main.cpp
+@@ -364,11 +364,19 @@ static bool ParseCommandLineArgs(int argc, char* argv[])
+ 			VU1Jit::SetLockstep(true);
+ 			s_vu1jit_report = true;
+ 		}
++		else if (arg == "-vu0jit-ahead" && has_value)
++			VU0Jit::g_ahead = StringUtil::FromChars<u32>(argv[++i]).value_or(1) != 0;
+ 		else if (arg == "-vu0jit-lockstep")
+ 		{
+ 			VU0Jit::SetLockstep(true);
+ 			s_vu1jit_report = true;
+ 		}
++		else if (arg == "-vu1jit-ee" && has_value)
++			VU1Jit::g_ee_thread = StringUtil::FromChars<int>(argv[++i]).value_or(1) != 0;
++		else if (arg == "-vu1jit-ahead" && has_value)
++			VU1Jit::g_ahead = StringUtil::FromChars<int>(argv[++i]).value_or(1) != 0;
++		else if (arg == "-vu1jit-wait" && has_value)
++			VU1Jit::g_wait_ahead = StringUtil::FromChars<u32>(argv[++i]).value_or(0);
+ 		else if (arg == "-vu0jit-slices" && has_value)
+ 			VU1Jit::g_vu0_slices = StringUtil::FromChars<int>(argv[++i]).value_or(1) != 0;
+ 		else if (arg == "-vu1jit-stats" && has_value)
+@@ -502,8 +510,8 @@ static bool ParseCommandLineArgs(int argc, char* argv[])
+ 								 "  -jit-compile-stats prints, every VSYNCS vsyncs and at the end, the JITs' compile time: the total and\n"
+ 								 "         the largest in one vsync, for the EE and IOP JITs (EE thread) and for all JITs.\n");
+ #ifdef __EMSCRIPTEN__
+-			std::fprintf(stderr, "         [-vu1jit-fuzz SEED:COUNT[:timing|jit|both[:hashes]]] [-vu1jit-oracle] [-vu1jit-lockstep] [-vu0jit-lockstep] [-vu0jit-slices 0|1]\n"
+-								 "         [-vu1jit-stats FILE] [-mtvu-sync]\n");
++			std::fprintf(stderr, "         [-vu1jit-fuzz SEED:COUNT[:timing|jit|both[:hashes]]] [-vu1jit-oracle] [-vu1jit-lockstep] [-vu0jit-lockstep] [-vu0jit-slices 0|1] [-vu0jit-ahead 0|1]\n"
++								 "         [-vu1jit-stats FILE] [-vu1jit-ee 0|1] [-vu1jit-ahead 0|1] [-vu1jit-wait CYCLES] [-mtvu-sync]\n");
+ #endif
+ 			std::fprintf(stderr, "  With no disc image the BIOS boots to its menu. -frames 0 runs until stopped.\n");
+ 			std::fprintf(stderr, "  -elf boots a PS2 executable (always fast boot), with the disc image in the drive if one is given.\n");
+@@ -532,7 +540,11 @@ static bool ParseCommandLineArgs(int argc, char* argv[])
+ 								 "  -vu1jit-oracle checks the timing model at every VU1 instruction the JIT's dispatcher runs.\n"
+ 								 "  -vu1jit-lockstep runs every VU1 program on the JIT and on the interpreter and compares them.\n"
+ 								 "  -vu0jit-lockstep does the same for VU0 micro programs (the VU0 JIT is on by default, off with EnableVU0=false).\n"
++								 "  -vu0jit-ahead 0 runs VU0 slice by slice while VIF0 waits for its program, instead of ahead of the EE.\n"
+ 								 "  -vu0jit-slices 0 makes VU0 blocks run only when they fit the EE's slice whole (the interpreter steps the rest).\n"
++								 "  -vu1jit-ee 0 runs VU1 on the interpreter for games without MTVU. -vu1jit-ahead 0 ends each of their slices\n"
++								 "         where the interpreter would instead of at the end of a block: whole runs then match -vu1jit-ee 0.\n"
++								 "  -vu1jit-wait: how far VU1 may run ahead of the EE while VIF1 waits for it (0: VIF1 polls every 128 cycles).\n"
+ 								 "  -vu1jit-stats writes per-vsync VU1 statistics (runs, cycles, execute time, PATH1 hash) as CSV.\n"
+ 								 "  -mtvu-sync makes the EE wait for the VU thread at each check, so whole runs repeat exactly.\n");
+ #endif
+@@ -712,8 +724,10 @@ void Host::OnPerformanceMetricsUpdated()
+ 		threads = "thread usage n/a";
+ 	}
+ 
+-	INFO_LOG("Headless: frame {}, {:.1f} VPS, speed {:.1f}%, {}",
+-		PerformanceMetrics::GetFrameNumber(), PerformanceMetrics::GetAvgVPS(), PerformanceMetrics::GetSpeed(), threads);
++	// The game's own frames: a speedhack may raise the speed and lower these.
++	INFO_LOG("Headless: frame {}, {:.1f} VPS, speed {:.1f}%, {}, game {:.1f} FPS",
++		PerformanceMetrics::GetFrameNumber(), PerformanceMetrics::GetAvgVPS(), PerformanceMetrics::GetSpeed(), threads,
++		PerformanceMetrics::GetInternalFPS());
+ }
+ 
+ void Host::OnSaveStateLoading(const std::string_view filename)
+diff --git a/pcsx2-wasm/CMakeLists.txt b/pcsx2-wasm/CMakeLists.txt
+index 266fc14..bd61496 100644
+--- a/pcsx2-wasm/CMakeLists.txt
++++ b/pcsx2-wasm/CMakeLists.txt
+@@ -102,6 +102,12 @@ list(APPEND PCSX2_WASM_EXPORTS
+ 	_pcsx2web_ee_code_log
+ 	_pcsx2web_ee_code_list
+ )
++# Joe T Emulator (Main.cpp, "Joe T Emulator").
++list(APPEND PCSX2_WASM_EXPORTS
++	_joetemulator_set_paused
++	_joetemulator_set_fast_forward
++	_joetemulator_reset
++)
+ # Audio (Main.cpp, "Audio").
+ list(APPEND PCSX2_WASM_EXPORTS
+ 	_pcsx2web_audio_start
+@@ -130,7 +136,11 @@ target_link_options(pcsx2-wasm PRIVATE
+ 	"-sDEFAULT_PTHREAD_STACK_SIZE=2MB"
+ 	"-sFORCE_FILESYSTEM=1"
+ 	"-sEXPORTED_FUNCTIONS=${PCSX2_WASM_EXPORTS}"
+-	"-sEXPORTED_RUNTIME_METHODS=ccall,cwrap,FS,HEAPU8,HEAP32,wasmMemory"
++	"-sEXPORTED_RUNTIME_METHODS=callMain,ccall,cwrap,FS,HEAPU8,HEAP32,PThread,wasmMemory"
++	# A factory, so the page can start a game more than once, with in-game saves kept in IndexedDB.
++	"-sMODULARIZE=1"
++	"-sEXPORT_NAME=PCSX2"
++	"-lidbfs.js"
+ 	# The GS thread waits for WebGPU (adapter, device, readbacks) by suspending its stack with JSPI
+ 	# (docs/web-port/WEBGPU-DESIGN.md §3.2). It only wraps main() and thread entry points; the
+ 	# pcsx2web_* exports stay synchronous. jspi-fallback.js lets the module start in browsers
+diff --git a/pcsx2-wasm/Main.cpp b/pcsx2-wasm/Main.cpp
+index 3c9ff78..acefd2c 100644
+--- a/pcsx2-wasm/Main.cpp
++++ b/pcsx2-wasm/Main.cpp
+@@ -600,32 +600,44 @@ EMSCRIPTEN_KEEPALIVE int pcsx2web_set_boot_state(const char* path)
+ 	return 0;
+ }
+ 
+-// Queues a save or load of the state at path on the CPU thread, which publishes the result in s_state_result.
++// Publishes the result of a save or load in s_state_result once nothing holds it any more: with a save, the thread
++// that compresses the state and writes the file.
++struct StateOperation
++{
++	bool ok = true;
++	~StateOperation()
++	{
++		const unsigned int seq = (s_state_result.load(std::memory_order_relaxed) >> 1) + 1;
++		s_state_result.store((seq << 1) | (ok ? 1u : 0u), std::memory_order_release);
++	}
++};
++
++// Queues a save or load of the state at path on the CPU thread.
+ static int QueueStateOperation(const char* path, bool save)
+ {
+ 	if (!path || !IsStatePath(path) || s_state.load(std::memory_order_acquire) != WEB_STATE_RUNNING)
+ 		return -1;
+ 	Host::RunOnCPUThread([path = std::string(path), save]() {
+-		bool ok = VMManager::HasValidVM();
+-		if (ok && save)
++		const auto operation = std::make_shared<StateOperation>();
++		operation->ok = VMManager::HasValidVM();
++		if (operation->ok && save)
+ 		{
+ 			Error error;
+ 			FileSystem::EnsureDirectoryExists(STATE_DIRECTORY, false, &error);
+-			// On this thread, not a compression thread of its own: the page reads the file once this returns.
+-			VMManager::SaveState(path.c_str(), false, false, [&ok](const std::string& message) {
++			// The game waits only for its memory to be copied. Compressing that takes most of a save, on a thread of
++			// its own, which keeps the callback, and the operation in it, until the file is there for the page.
++			VMManager::SaveState(path.c_str(), true, false, [operation](const std::string& message) {
+ 				Console.ErrorFmt("pcsx2-wasm: saving the state failed: {}", message);
+-				ok = false;
++				operation->ok = false;
+ 			});
+ 		}
+-		else if (ok)
++		else if (operation->ok)
+ 		{
+ 			Error error;
+-			ok = VMManager::LoadState(path.c_str(), &error);
+-			if (!ok)
++			operation->ok = VMManager::LoadState(path.c_str(), &error);
++			if (!operation->ok)
+ 				Console.ErrorFmt("pcsx2-wasm: loading the state failed: {}", error.GetDescription());
+ 		}
+-		const unsigned int seq = (s_state_result.load(std::memory_order_relaxed) >> 1) + 1;
+-		s_state_result.store((seq << 1) | (ok ? 1u : 0u), std::memory_order_release);
+ 	});
+ 	return 0;
+ }
+@@ -2140,6 +2152,40 @@ EMSCRIPTEN_KEEPALIVE void pcsx2web_stop(void)
+ 	}
+ }
+ 
++//////////////////////////////////////////////////////////////////////////
++// Joe T Emulator: what its pause menu and hotkeys need. Each is queued on the CPU thread, which takes
++// it at its next pause point, or straight away while paused.
++//////////////////////////////////////////////////////////////////////////
++
++/// Pauses (1) or resumes (0) the running game. pcsx2web_state() stays "running" meanwhile.
++EMSCRIPTEN_KEEPALIVE void joetemulator_set_paused(int paused)
++{
++	Host::RunOnCPUThread([paused]() {
++		const VMState state = VMManager::GetState();
++		// Not over a reset or a stop that is on its way.
++		if (state == VMState::Running || state == VMState::Paused)
++			VMManager::SetPaused(paused != 0);
++	});
++}
++
++/// Runs as fast as the machine can (1) or at the PS2's own speed (0).
++EMSCRIPTEN_KEEPALIVE void joetemulator_set_fast_forward(int enabled)
++{
++	Host::RunOnCPUThread([enabled]() {
++		if (VMManager::HasValidVM())
++			VMManager::SetLimiterMode(enabled ? LimiterModeType::Unlimited : LimiterModeType::Nominal);
++	});
++}
++
++/// Resets the PS2, which boots its disc again. A paused game stays paused.
++EMSCRIPTEN_KEEPALIVE void joetemulator_reset(void)
++{
++	Host::RunOnCPUThread([]() {
++		if (VMManager::HasValidVM())
++			VMManager::Reset();
++	});
++}
++
+ EMSCRIPTEN_KEEPALIVE int pcsx2web_state(void)
+ {
+ 	return s_state.load(std::memory_order_acquire);
+diff --git a/pcsx2/SaveState.cpp b/pcsx2/SaveState.cpp
+index 239737c..3ad0515 100644
+--- a/pcsx2/SaveState.cpp
++++ b/pcsx2/SaveState.cpp
+@@ -1034,7 +1034,19 @@ bool SaveState_ZipToDisk(
+ 	const char* filename, Error* error)
+ {
+ 	zip_error_t ze = {};
++#ifdef __EMSCRIPTEN__
++	// Files belong to the page's thread, which would have to grow this one a little for each part written. Zipped in
++	// memory, it's written at once.
++	zip_source_t* zs = zip_source_buffer_create(nullptr, 0, 0, &ze);
++	if (zs)
++		zip_source_keep(zs);
++	ScopedGuard release([&zs]() {
++		if (zs)
++			zip_source_free(zs);
++	});
++#else
+ 	zip_source_t* zs = zip_source_file_create(filename, 0, 0, &ze);
++#endif
+ 	zip_t* zf = nullptr;
+ 	if (zs && !(zf = zip_open_from_source(zs, ZIP_CREATE | ZIP_TRUNCATE, &ze)))
+ 	{
+@@ -1065,6 +1077,23 @@ bool SaveState_ZipToDisk(
+ 		return false;
+ 	}
+ 
++#ifdef __EMSCRIPTEN__
++	zip_stat_t st;
++	std::vector<u8> bytes;
++	if (zip_source_stat(zs, &st) == 0 && (st.valid & ZIP_STAT_SIZE) && zip_source_open(zs) == 0)
++	{
++		bytes.resize(st.size);
++		if (zip_source_read(zs, bytes.data(), bytes.size()) != static_cast<zip_int64_t>(bytes.size()))
++			bytes.clear();
++		zip_source_close(zs);
++	}
++	if (bytes.empty() || !FileSystem::WriteBinaryFile(filename, bytes.data(), bytes.size()))
++	{
++		Error::SetStringFmt(error, TRANSLATE_FS("SaveState", "Failed to save state to zip file '{}'."), filename);
++		return false;
++	}
++#endif
++
+ 	return true;
+ }
+ 
+diff --git a/pcsx2/VMManager.cpp b/pcsx2/VMManager.cpp
+index 1c41b05..1228eaf 100644
+--- a/pcsx2/VMManager.cpp
++++ b/pcsx2/VMManager.cpp
+@@ -2800,12 +2800,13 @@ void VMManager::UpdateCPUImplementations()
+ 	// VU0 micro mode on the same JIT (pcsx2/wasm/VU0Jit.h), on the EE thread.
+ 	if (EmuConfig.Cpu.Recompiler.EnableVU0)
+ 		CpuVU0 = &CpuWasmVU0;
+-	// The VU1 WebAssembly JIT runs on the MTVU thread (pcsx2/wasm/VU1Jit.h). Let that thread finish first, so the
+-	// pointer never changes under a running program.
++	// The VU1 WebAssembly JIT (pcsx2/wasm/VU1Jit.h) runs on the MTVU thread, or on this one for the games MTVU breaks.
++	// Let that thread finish first, so the pointer never changes under a running program.
+ 	if (vu1Thread.IsOpen())
+ 		vu1Thread.WaitVU();
+-	CpuVU1 = (THREAD_VU1 && EmuConfig.Cpu.Recompiler.EnableVU1) ? static_cast<BaseVUmicroCPU*>(&CpuWasmVU1) :
+-																	static_cast<BaseVUmicroCPU*>(&CpuIntVU1);
++	CpuVU1 = (EmuConfig.Cpu.Recompiler.EnableVU1 && (THREAD_VU1 || VU1Jit::g_ee_thread)) ?
++	             static_cast<BaseVUmicroCPU*>(&CpuWasmVU1) :
++	             static_cast<BaseVUmicroCPU*>(&CpuIntVU1);
+ #else
+ 	CpuVU1 = &CpuIntVU1;
+ #endif
+diff --git a/pcsx2/VU0.cpp b/pcsx2/VU0.cpp
+index eed821b..43995ba 100644
+--- a/pcsx2/VU0.cpp
++++ b/pcsx2/VU0.cpp
+@@ -48,6 +48,11 @@ __fi void _vu0run(bool breakOnMbit, bool addCycles, bool sync_only) {
+ 
+ 	if (!(VU0.VI[REG_VPU_STAT].UL & 1)) return;
+ 
++#ifdef ARCH_WASM
++	VU0Jit::Settle();
++	if (!(VU0.VI[REG_VPU_STAT].UL & 1)) return;
++#endif
++
+ 	//VU0 is ahead of the EE and M-Bit is already encountered, so no need to wait for it, just catch up the EE
+ 	if ((VU0.flags & VUFLAG_MFLAGSET) && breakOnMbit && (s64)(cpuRegs.cycle - VU0.cycle) <= 0)
+ 	{
+@@ -94,6 +99,7 @@ void vu0Sync()		   { _vu0run(0, 0, 1); } // Runs VU0 until it catches up
+ static __fi void _vu0SyncFinish(bool interlocked)
+ {
+ #ifdef ARCH_WASM
++	VU0Jit::Settle();
+ 	// The same in one run of VU0 to its end instead of two (Tekken Tag Tournament reads every vertex it skins on VU0
+ 	// back with QMFC2.I: one Execute fewer per program). Execute() stops between instructions and the next one goes
+ 	// on from there, so both end on the same VU0 state; what differs is _vu0FinishMicro()'s own work, which it skips
+diff --git a/pcsx2/VUmicro.cpp b/pcsx2/VUmicro.cpp
+index 66b2c63..378baa0 100644
+--- a/pcsx2/VUmicro.cpp
++++ b/pcsx2/VUmicro.cpp
+@@ -3,6 +3,9 @@
+ 
+ #include "Common.h"
+ #include "VUmicro.h"
++#ifdef ARCH_WASM
++#include "wasm/VU0Jit.h"
++#endif
+ #include "MTVU.h"
+ #include "GS.h"
+ #include "Gif_Unit.h"
+@@ -49,6 +52,12 @@ void BaseVUmicroCPU::ExecuteBlock(bool startUp)
+ 	{
+ 		Execute(CalculateMinRunCycles(0, false));
+ 	}
++#ifdef ARCH_WASM
++	else if (!m_Idx && VU0Jit::Poll())
++	{
++		// VU0 runs ahead of the EE.
++	}
++#endif
+ 	else // Continue Executing
+ 	{
+ 		u64 cycle = m_Idx ? VU1.cycle : VU0.cycle;
+diff --git a/pcsx2/VUmicroMem.cpp b/pcsx2/VUmicroMem.cpp
+index 800f0ad..c5ef3fd 100644
+--- a/pcsx2/VUmicroMem.cpp
++++ b/pcsx2/VUmicroMem.cpp
+@@ -4,6 +4,9 @@
+ #include "Common.h"
+ #include "VUmicro.h"
+ #include "MTVU.h"
++#ifdef ARCH_WASM
++#include "wasm/VU0Jit.h"
++#endif
+ 
+ alignas(16) VURegs vuRegs[2];
+ 
+@@ -55,6 +58,12 @@ bool SaveStateBase::vuMicroFreeze()
+ {
+ 	if(IsSaving())
+ 		vu1Thread.WaitVU();
++#ifdef ARCH_WASM
++	if (IsSaving())
++		VU0Jit::Settle();
++	else
++		VU0Jit::DropAhead();
++#endif
+ 
+ 	if (!FreezeTag("vuMicroRegs"))
+ 		return false;
+diff --git a/pcsx2/VUops.cpp b/pcsx2/VUops.cpp
+index cb0a236..96ce27b 100644
+--- a/pcsx2/VUops.cpp
++++ b/pcsx2/VUops.cpp
+@@ -7,6 +7,7 @@
+ #include "Gif_Unit.h"
+ #include "MTVU.h"
+ #ifdef ARCH_WASM
++#include "wasm/VU0Jit.h"
+ #include "wasm/VU1JitHooks.h"
+ #endif
+ 
+@@ -608,9 +609,20 @@ static __fi float _vuOpSUB(u32 fs, u32 ft)
+ 	return vuDouble(fs) - vuDouble(ft);
+ }
+ 
++// A register minus itself is 0 on the console, whatever it holds: games clear registers so. Here the bits may be a NaN,
++// which stays one (microVU: doSafeSub()). Hitman: Blood Money puts its picture on the screen with a rectangle whose
++// points are marked as not to be drawn if they keep such bits: the picture then stands still.
++static __fi float _vuOpZero(u32 fs, u32 ft)
++{
++	return 0.0f;
++}
++
+ static __fi void _vuSUB(VURegs* VU)
+ {
+-	applyBinaryMACOp<_vuOpSUB, MACOpDst::Fd>(VU);
++	if (_Fs_ == _Ft_)
++		applyBinaryMACOp<_vuOpZero, MACOpDst::Fd>(VU);
++	else
++		applyBinaryMACOp<_vuOpSUB, MACOpDst::Fd>(VU);
+ }
+ 
+ static __fi void vuSUBbc(VURegs* VU, u32 bc)
+@@ -627,7 +639,10 @@ static __fi void _vuSUBw(VURegs* VU) { vuSUBbc(VU, VU->VF[_Ft_].i.w); }
+ 
+ static __fi void _vuSUBA(VURegs* VU)
+ {
+-	applyBinaryMACOp<_vuOpSUB, MACOpDst::Acc>(VU);
++	if (_Fs_ == _Ft_)
++		applyBinaryMACOp<_vuOpZero, MACOpDst::Acc>(VU);
++	else
++		applyBinaryMACOp<_vuOpSUB, MACOpDst::Acc>(VU);
+ }
+ 
+ static __fi void vuSUBAbc(VURegs* VU, u32 bc)
+@@ -1142,6 +1157,8 @@ __fi u32* GET_VU_MEM(VURegs* VU, u32 addr) // non-static, also used by sVU for n
+ 	else if (addr & 0x4000)
+ 	{
+ #ifdef ARCH_WASM
++		if (void* const outside = VU0Jit::AheadOutside(addr))
++			return static_cast<u32*>(outside);
+ 		// With MTVU this interpreter runs VU1 on the VU thread: let it finish before VU0 (micro or macro mode, on the
+ 		// EE thread) touches VU1's registers, as microVU0 does with waitMTVU.
+ 		if (THREAD_VU1)
+@@ -1890,6 +1907,11 @@ void _vuXGKICKTransfer(s32 cycles, bool flush)
+ 		}
+ 		else
+ 		{
++#ifdef ARCH_WASM
++			if (VU1JitHooks::path1) [[unlikely]]
++				VU1JitHooks::path1(&VU1.Mem[VU1.xgkickaddr], transfersize * 0x10, (transfersize * 0x10) >= VU1.xgkicksizeremaining);
++			else
++#endif
+ 			gifUnit.TransferGSPacketData(GIF_TRANS_XGKICK, &vuRegs[1].Mem[VU1.xgkickaddr], transfersize * 0x10, true);
+ 		}
+ 
+diff --git a/pcsx2/Vif.cpp b/pcsx2/Vif.cpp
+index 8cf9d40..b8cf8be 100644
+--- a/pcsx2/Vif.cpp
++++ b/pcsx2/Vif.cpp
+@@ -9,6 +9,9 @@
+ #include "Vif.h"
+ #include "Vif_Dma.h"
+ #include "Vif_Dynarec.h"
++#ifdef ARCH_WASM
++#include "wasm/VU0Jit.h"
++#endif
+ 
+ alignas(16) vifStruct vif0, vif1;
+ 
+@@ -67,6 +70,9 @@ bool SaveStateBase::vif1Freeze()
+ __fi void vif0FBRST(u32 value)
+ {
+ 	VIF_LOG("VIF0_FBRST write32 0x%8.8x", value);
++#ifdef ARCH_WASM
++	VU0Jit::Settle(); // VIF0 may go on to feed VU0
++#endif
+ 	/* Fixme: Forcebreaks are pretty unknown for operation, presumption is it just stops it what its doing
+ 			  usually accompanied by a reset, but if we find a broken game which falls here, we need to see it! (Refraction) */
+ 	if (value & 0x2) // Forcebreak Vif,
+diff --git a/pcsx2/Vif0_Dma.cpp b/pcsx2/Vif0_Dma.cpp
+index fd7e7f0..256e2ae 100644
+--- a/pcsx2/Vif0_Dma.cpp
++++ b/pcsx2/Vif0_Dma.cpp
+@@ -5,6 +5,9 @@
+ #include "Vif_Dma.h"
+ #include "Vif_Dynarec.h"
+ #include "VUmicro.h"
++#ifdef ARCH_WASM
++#include "wasm/VU0Jit.h"
++#endif
+ 
+ u32 g_vif0Cycles = 0;
+ 
+@@ -132,6 +135,11 @@ __fi void vif0VUFinish()
+ 			break;
+ 
+ 		CpuVU0->ExecuteBlock();
++#ifdef ARCH_WASM
++		// Its cycle stays behind until its end comes: one call per poll.
++		if (VU0Jit::IsAhead())
++			break;
++#endif
+ 	}
+ 
+ 	if (VU0.VI[REG_VPU_STAT].UL & 0x5)
+diff --git a/pcsx2/Vif1_Dma.cpp b/pcsx2/Vif1_Dma.cpp
+index c85af24..8853308 100644
+--- a/pcsx2/Vif1_Dma.cpp
++++ b/pcsx2/Vif1_Dma.cpp
+@@ -5,6 +5,9 @@
+ #include "GS.h"
+ #include "Gif_Unit.h"
+ #include "MTVU.h"
++#ifdef ARCH_WASM
++#include "wasm/VU1Jit.h"
++#endif
+ #include "VUmicro.h"
+ #include "Vif_Dma.h"
+ #include "Vif_Dynarec.h"
+@@ -217,6 +220,40 @@ __fi void vif1SetupTransfer()
+ 	}
+ }
+ 
++#ifdef ARCH_WASM
++// Whether PATH3 can send nothing until the EE or VIF1 acts: no data left in it, and the GIF's DMA is not started, or
++// held by PATH3's mask (which VIF1 lifts), or on an MFIFO with nothing in it (games leave the channel started then).
++static bool vif1Path3Quiet()
++{
++	if (gifUnit.checkPaths(false, false, true) || (cpuRegs.interrupt & ((1 << DMAC_GIF) | (1 << DMAC_MFIFO_GIF))))
++		return false;
++	return !gifch.chcr.STR || gifUnit.Path3Masked() ||
++	       (dmacRegs.ctrl.MFD == MFD_GIF && (gif.gifstate & GIF_STATE_EMPTY) && gifch.qwc == 0);
++}
++
++// VIF1 waits for VU1's program to end. vif1VUFinish() polls for that every 128 cycles, and each poll costs an event test:
++// up to 20,000 a vsync in PaRappa the Rapper 2. While VIF1 waits it feeds VU1 nothing, so VU1 may run on ahead of the EE,
++// by a bounded number of cycles, and VIF1 goes on at the cycle the program ended (at least min_cycles from now). Not
++// while PATH3 could send data, whose order with VU1's kicks could change. False: poll.
++bool vif1RunVU1Ahead(s32 min_cycles)
++{
++	if (!vif1.waitforvu || (VU0.VI[REG_VPU_STAT].UL & 0x500) != 0x100 || CpuVU1 != &CpuWasmVU1 || !VU1Jit::g_wait_ahead ||
++		!VU1Jit::RunsAhead() || INSTANT_VU1 || !vif1Path3Quiet())
++		return false;
++
++	const s64 ahead = static_cast<s64>(VU1.cycle - cpuRegs.cycle);
++	if (ahead < static_cast<s64>(VU1Jit::g_wait_ahead))
++		CpuVU1->Execute(static_cast<u32>(VU1Jit::g_wait_ahead - ahead));
++
++	const s64 left = static_cast<s64>(VU1.cycle - cpuRegs.cycle);
++	if (left <= 0 || (VU0.VI[REG_VPU_STAT].UL & 0x400))
++		return false;
++	CPU_INT(VIF_VU1_FINISH, std::max(min_cycles, static_cast<s32>(left)));
++	CPU_SET_DMASTALL(VIF_VU1_FINISH, true);
++	return true;
++}
++#endif
++
+ __fi void vif1VUFinish()
+ {
+ 	// Sync up VU1 so we don't errantly wait.
+@@ -230,6 +267,11 @@ __fi void vif1VUFinish()
+ 		CpuVU1->ExecuteBlock();
+ 	}
+ 
++#ifdef ARCH_WASM
++	if (vif1RunVU1Ahead(0))
++		return;
++#endif
++
+ 	if (VU0.VI[REG_VPU_STAT].UL & 0x500)
+ 	{
+ 		vu1Thread.Get_MTVUChanges();
+@@ -325,6 +367,9 @@ __fi void vif1Interrupt()
+ 	{
+ 		//DevCon.Warning("Waiting on VU1");
+ 		//CPU_INT(DMAC_VIF1, 16);
++#ifdef ARCH_WASM
++		if (!vif1RunVU1Ahead(16))
++#endif
+ 		CPU_INT(VIF_VU1_FINISH, std::max(16, cpuGetCycles(VU_MTVU_BUSY)));
+ 		CPU_SET_DMASTALL(DMAC_VIF1, true);
+ 		return;
+diff --git a/pcsx2/Vif1_MFIFO.cpp b/pcsx2/Vif1_MFIFO.cpp
+index eeaeaaf..34e6898 100644
+--- a/pcsx2/Vif1_MFIFO.cpp
++++ b/pcsx2/Vif1_MFIFO.cpp
+@@ -294,6 +294,9 @@ void vifMFIFOInterrupt()
+ 	if (vif1.waitforvu)
+ 	{
+ 		//DevCon.Warning("Waiting on VU1 MFIFO");
++#ifdef ARCH_WASM
++		if (!vif1RunVU1Ahead(16))
++#endif
+ 		CPU_INT(VIF_VU1_FINISH, std::max(16, cpuGetCycles(VU_MTVU_BUSY)));
+ 		CPU_SET_DMASTALL(DMAC_MFIFO_VIF, true);
+ 		return;
+diff --git a/pcsx2/Vif_Dma.h b/pcsx2/Vif_Dma.h
+index 0363bc6..72dcc6a 100644
+--- a/pcsx2/Vif_Dma.h
++++ b/pcsx2/Vif_Dma.h
+@@ -122,6 +122,9 @@ extern void vif0Reset();
+ 
+ extern void vif1Interrupt();
+ extern void vif1VUFinish();
++#ifdef ARCH_WASM
++extern bool vif1RunVU1Ahead(s32 min_cycles); // Vif1_Dma.cpp
++#endif
+ extern void vif1Reset();
+ 
+ typedef int FnType_VifCmdHandler(int pass, const u32 *data);
+diff --git a/pcsx2/wasm/EEJit.cpp b/pcsx2/wasm/EEJit.cpp
+index fe97ee5..5c8ece6 100644
+--- a/pcsx2/wasm/EEJit.cpp
++++ b/pcsx2/wasm/EEJit.cpp
+@@ -54,6 +54,8 @@
+ #include "common/Threading.h"
+ #include "common/Timer.h"
+ 
++#include <wasm_simd128.h>
++
+ #include <algorithm>
+ #include <array>
+ #include <cstdio>
+@@ -212,7 +214,17 @@ namespace
+ 	void CompareCode(u32* desc)
+ 	{
+ 		const u32* host = reinterpret_cast<const u32*>(static_cast<uptr>(desc[0]));
+-		desc[2] = std::memcmp(host, &desc[3], desc[1] * 4) != 0;
++		// (musl's memcmp() goes byte by byte.)
++		const u32* const code = &desc[3];
++		const u32 n = desc[1];
++		u32 i = 0;
++		v128_t diff = wasm_i32x4_const_splat(0);
++		for (; i + 4 <= n; i += 4)
++			diff = wasm_v128_or(diff, wasm_v128_xor(wasm_v128_load(host + i), wasm_v128_load(code + i)));
++		u32 rest = 0;
++		for (; i < n; i++)
++			rest |= host[i] ^ code[i];
++		desc[2] = rest != 0 || wasm_v128_any_true(diff);
+ 	}
+ 
+ 	template <typename F>
+@@ -250,6 +262,7 @@ namespace
+ 		J, JAL, JR, JALR, BEQ, BNE, BLEZ, BGTZ, BEQL, BNEL, BLEZL, BGTZL,
+ 		BLTZ, BGEZ, BLTZL, BGEZL, BLTZAL, BGEZAL, BLTZALL, BGEZALL,
+ 		BC1F, BC1T, BC1FL, BC1TL,
++		BC0F, BC0T, BC0FL, BC0TL,
+ 	};
+ 
+ 	struct Decoded
+@@ -349,6 +362,7 @@ namespace
+ 			{COP1::C_EQ, Kind::C_EQ}, {COP1::C_LT, Kind::C_LT}, {COP1::C_LE, Kind::C_LE}, {COP1::CVT_S, Kind::CVT_S},
+ 			{COP1::CVT_W, Kind::CVT_W}, {COP1::DIV_S, Kind::DIV_S},
+ 			{COP1::BC1F, Kind::BC1F}, {COP1::BC1T, Kind::BC1T}, {COP1::BC1FL, Kind::BC1FL}, {COP1::BC1TL, Kind::BC1TL},
++			{COP0::BC0F, Kind::BC0F}, {COP0::BC0T, Kind::BC0T}, {COP0::BC0FL, Kind::BC0FL}, {COP0::BC0TL, Kind::BC0TL},
+ 			{SYNC, Kind::Nop}, {PREF, Kind::Nop},
+ 			{J, Kind::J}, {JAL, Kind::JAL}, {JR, Kind::JR}, {JALR, Kind::JALR}, {BEQ, Kind::BEQ}, {BNE, Kind::BNE},
+ 			{BLEZ, Kind::BLEZ}, {BGTZ, Kind::BGTZ}, {BEQL, Kind::BEQL}, {BNEL, Kind::BNEL}, {BLEZL, Kind::BLEZL},
+@@ -366,7 +380,7 @@ namespace
+ 	}
+ 
+ 	bool IsNativeBranch(Kind k) { return k >= Kind::J; }
+-		// Branches the JIT leaves to the interpreter (ERET, SYSCALL, BC0x, BC1x) end the block. COP2's BC2x are not
++	// Branches the JIT leaves to the interpreter (ERET, SYSCALL) end the block. COP2's BC2x are not
+ 	// flagged; as calls they still behave (the PC moves when taken).
+ 	bool IsBranch(const Decoded& d) { return IsNativeBranch(d.kind) || (d.op->flags & IS_BRANCH); }
+ 
+@@ -394,6 +408,10 @@ namespace
+ 	// would add (SpinSkip()), and the iteration whose branch test runs the event runs normally. Nothing else changes:
+ 	// the state at every branch test is the one the loop would have had (-eejit-trace hashes each of them).
+ 	//
++	// BC0F and BC0T wait for a DMA channel: their condition (SpinDmaCond()) reads the DMAC's registers, which like
++	// memory only events and stores change. PaRappa the Rapper 2 waits so for VIF1 while VU1 draws, 200,000 times a
++	// vsync.
++	//
+ 	// A site is a taken backward branch whose loop [target, branch + 4] has at most 32 words of register ALU ops,
+ 	// loads, branches and jumps (BlockCompiler::AddSpinSite()). At the site, SpinTry() runs one iteration on the
+ 	// interpreter (intJitExecOne()), checked instruction by instruction: ALU ops, conditional branches on GPRs and
+@@ -409,6 +427,12 @@ namespace
+ 	// iteration takes the same path and leaves the same registers, and n of them only add cycles and apply that affine
+ 	// map n times to each word: one write per word (by powers, SpinPower()). With -eejit-trace the n iterations run on
+ 	// the interpreter instead and must end on the same words.
++	//
++	// Loops that watch the clock (SpinClockLoop()): the iteration reads COP0 Count once, as games do that wait for a time
++	// to pass (Hitman: Blood Money between its frames, through a function that keeps a 64-bit time in memory). What an
++	// iteration computes from Count is what the tried iteration did, plus how far Count has moved since. If every
++	// branch and address stays the same for as long as that is at most clock_max, the iterations up to there are
++	// skipped like the others, and leave the registers and words the last of them would have.
+ 
+ 	struct SpinWord
+ 	{
+@@ -476,6 +500,16 @@ namespace
+ 		u32 code;
+ 	};
+ 
++	// What a clock loop's iteration leaves in a register, or in a word of `size` bytes: the value of the tried iteration,
++	// plus how far Count has moved since (clock).
++	struct SpinClockValue
++	{
++		u32 at; // register, or address
++		u32 size;
++		bool clock;
++		u64 value;
++	};
++
+ 	struct SpinSite
+ 	{
+ 		u32 target = 0;
+@@ -492,8 +526,16 @@ namespace
+ 		std::vector<SpinSnap> snaps;
+ 		std::vector<SpinLoad> loads; // of words the iteration does not store
+ 		std::vector<SpinOutside> outside;
++		bool dma = false; // the iteration has a BC0F or BC0T, which found SpinDmaCond() to be dma_cond
++		bool dma_cond = false;
+ 		bool stores = false; // a store loop (SpinStoreLoop())
+ 		std::vector<SpinUpdate32> updates;
++		bool clock = false; // a clock loop (SpinClockLoop()): the Count the tried iteration read, and how far it may
++		u32 clock_count = 0; // move for an iteration still to be the same
++		u32 clock_max = 0;
++		u32 clock_tests = 0; // the tests before it in the iteration
++		u32 clock_pre[8]; // like delta: the cycles from the loop's start to it
++		std::vector<SpinClockValue> clock_regs, clock_words; // every GPR but $zero, every word stored
+ 		// For each value of cpuBlockCycles (below 8) at the loop's start: the cycles one iteration adds, and
+ 		// cpuBlockCycles after it.
+ 		u32 delta[8];
+@@ -524,7 +566,7 @@ namespace
+ 	std::unordered_map<u32, u32> s_spin_index; // branch PC -> s_spin_sites index
+ 	bool s_spin_off = false;
+ 	u64 s_spin_tries = 0, s_spin_hits = 0, s_spin_skips = 0, s_spin_iters = 0, s_spin_cycles = 0, s_spin_why[8] = {};
+-	u64 s_spin_store_skips = 0;
++	u64 s_spin_store_skips = 0, s_spin_clock_skips = 0;
+ 
+ 	enum class SpinClass : u8
+ 	{
+@@ -534,6 +576,7 @@ namespace
+ 		Store,
+ 		Branch, // conditional, no link
+ 		Jump,
++		Clock, // MFC0 (SpinTry() takes Count only)
+ 	};
+ 
+ 	SpinClass SpinClassOf(Kind k)
+@@ -558,9 +601,12 @@ namespace
+ 				return SpinClass::Store;
+ 			case Kind::BEQ: case Kind::BNE: case Kind::BLEZ: case Kind::BGTZ: case Kind::BEQL: case Kind::BNEL:
+ 			case Kind::BLEZL: case Kind::BGTZL: case Kind::BLTZ: case Kind::BGEZ: case Kind::BLTZL: case Kind::BGEZL:
++			case Kind::BC0F: case Kind::BC0T:
+ 				return SpinClass::Branch;
+ 			case Kind::J: case Kind::JAL: case Kind::JR: case Kind::JALR:
+ 				return SpinClass::Jump;
++			case Kind::MFC0:
++				return SpinClass::Clock;
+ 			default:
+ 				return SpinClass::Other;
+ 		}
+@@ -628,6 +674,9 @@ namespace
+ 		return v == l.value;
+ 	}
+ 
++	// CPCOND0() (COP0.cpp): every DMA channel that PCR selects has finished.
++	bool SpinDmaCond() { return ((dmacRegs.stat.CIS | ~dmacRegs.pcr.CPC) & 0x3FF) == 0x3FF; }
++
+ 	bool SpinCond(Kind k, u32 code)
+ 	{
+ 		const s64 rs = cpuRegs.GPR.r[(code >> 21) & 31].SD[0], rt = cpuRegs.GPR.r[(code >> 16) & 31].SD[0];
+@@ -638,6 +687,8 @@ namespace
+ 			case Kind::BLEZ: case Kind::BLEZL: return rs <= 0;
+ 			case Kind::BGTZ: case Kind::BGTZL: return rs > 0;
+ 			case Kind::BLTZ: case Kind::BLTZL: return rs < 0;
++			case Kind::BC0F: return !SpinDmaCond();
++			case Kind::BC0T: return SpinDmaCond();
+ 			default: return rs >= 0;
+ 		}
+ 	}
+@@ -662,11 +713,12 @@ namespace
+ 
+ 	bool SpinDue(u64 cycle) { return static_cast<s64>(cycle - cpuRegs.nextEventCycle) >= 0; }
+ 
+-	// One iteration's cycles from (cycle, bc), as its tests would leave them.
+-	void SpinIterate(const SpinSite& site, u64& cycle, u32& bc)
++	// One iteration's cycles from (cycle, bc), as its tests (the first `tests` of them) would leave them.
++	void SpinIterate(const SpinSite& site, u64& cycle, u32& bc, size_t tests = ~size_t(0))
+ 	{
+-		for (const SpinTest& t : site.tests)
++		for (size_t i = 0; i < std::min(tests, site.tests.size()); i++)
+ 		{
++			const SpinTest& t = site.tests[i];
+ 			bc += t.add;
+ 			if (t.end)
+ 			{
+@@ -934,6 +986,8 @@ namespace
+ 					set(31, SpinVal{});
+ 					break;
+ 				case Kind::J:
++				case Kind::BC0F: // stores to main RAM and the scratchpad leave the DMAC's registers as they are
++				case Kind::BC0T:
+ 					break;
+ 				default:
+ 					return false; // not a SpinClass the try runs
+@@ -982,27 +1036,33 @@ namespace
+ 		return mul * w + add;
+ 	}
+ 
+-	// From the loop's start with the site's memo state: skips the iterations whose last branch test comes before the
+-	// next event (a test with an earlier cycle cannot be due when the last one is not).
+-	void SpinSkip(SpinSite& site)
++	// The iterations from (cycle, bc) whose last branch test comes at `last` or before (a test with an earlier cycle cannot
++	// be due when the last one is not).
++	struct SpinRun
+ 	{
+-		u32* const bcp = intJitBlockCycles();
+-		const u64 cycle0 = cpuRegs.cycle;
+-		const u32 bc0 = *bcp;
+-		if (bc0 >= 8) // always below 8 after a branch end
+-			return;
+-		u64 cycle = cycle0;
+-		u32 bc = bc0;
+ 		u64 n = 0;
+-		// One iteration more, unless its last test would run the event.
++		u64 cycle; // after them
++		u32 bc;
++		u64 start_cycle; // before the last of them
++		u32 start_bc;
++	};
++	SpinRun SpinCount(const SpinSite& site, u64 last)
++	{
++		SpinRun r;
++		r.start_cycle = r.cycle = cpuRegs.cycle;
++		r.start_bc = r.bc = *intJitBlockCycles();
++		if (r.bc >= 8) // always below 8 after a branch end
++			return r;
++		// One iteration more, unless its last test would come later.
+ 		auto step = [&] {
+-			const u64 c = cycle + site.delta[bc];
+-			const u32 b = site.next_bc[bc];
+-			if (SpinDue(c))
++			const u64 c = r.cycle + site.delta[r.bc];
++			if (static_cast<s64>(last - c) < 0)
+ 				return false;
+-			cycle = c;
+-			bc = b;
+-			n++;
++			r.start_cycle = r.cycle;
++			r.start_bc = r.bc;
++			r.cycle = c;
++			r.bc = site.next_bc[r.bc];
++			r.n++;
+ 			return true;
+ 		};
+ 		// cpuBlockCycles' low bits after each iteration are a function of their value before it, so after 7
+@@ -1013,25 +1073,42 @@ namespace
+ 			more = step();
+ 		if (more)
+ 		{
+-			u64 c = cycle;
+-			u32 b = bc;
++			u64 c = r.cycle, before = 0;
++			u32 b = r.bc, before_bc = 0;
+ 			u32 period = 0;
+ 			do
+ 			{
++				before = c;
++				before_bc = b;
+ 				c += site.delta[b];
+ 				b = site.next_bc[b];
+ 				period++;
+-			} while (b != bc && period < 8);
+-			if (b == bc)
++			} while (b != r.bc && period < 8);
++			if (b == r.bc)
+ 			{
+-				const u64 periods = (cpuRegs.nextEventCycle - 1 - cycle) / (c - cycle);
+-				cycle += periods * (c - cycle);
+-				n += periods * period;
++				if (const u64 periods = (last - r.cycle) / (c - r.cycle))
++				{
++					r.start_cycle = before + (periods - 1) * (c - r.cycle);
++					r.start_bc = before_bc;
++					r.cycle += periods * (c - r.cycle);
++					r.n += periods * period;
++				}
+ 			}
+-			while (n < (1u << 30) && step())
++			while (r.n < (1u << 30) && step())
+ 			{
+ 			}
+ 		}
++		return r;
++	}
++
++	// From the loop's start with the site's memo state: skips the iterations whose last branch test comes before the
++	// next event.
++	void SpinSkip(SpinSite& site)
++	{
++		u32* const bcp = intJitBlockCycles();
++		const u64 cycle0 = cpuRegs.cycle;
++		const u32 bc0 = *bcp;
++		const auto [n, cycle, bc, start_cycle, start_bc] = SpinCount(site, cpuRegs.nextEventCycle - 1);
+ 		if (!n)
+ 			return;
+ 
+@@ -1128,6 +1205,535 @@ namespace
+ 		site.iters += n;
+ 	}
+ 
++	// What the MFC0 of a clock loop's next iteration reads (COP0.cpp: Count moves by one at least, even where no cycle has
++	// passed since an event test updated it).
++	u32 SpinClockNext(const SpinSite& site)
++	{
++		const u64 passed = cpuRegs.cycle + site.clock_pre[*intJitBlockCycles() & 7] - cpuRegs.lastCOP0Cycle;
++		return cpuRegs.CP0.n.Count + static_cast<u32>(passed ? passed : 1);
++	}
++
++	// The host address of a word of a clock loop, null if it is not in memory any more.
++	const void* SpinClockPtr(const SpinClockValue& w)
++	{
++		const VTLBVirtual vmv = vtlbdata.vmap[w.at >> VTLB_PAGE_BITS];
++		return vmv.isHandler(w.at) ? nullptr : reinterpret_cast<const void*>(vmv.assumePtr(w.at));
++	}
++
++	// Whether the iterations of a clock loop from here are those its site knows (as SpinSameRegs()): the registers they
++	// do not write first, the clock, and the words as an earlier iteration, or the tried one, left them.
++	bool SpinClockSame(const SpinSite& site)
++	{
++		const cpuRegisters& r = *reinterpret_cast<const cpuRegisters*>(site.start.data());
++		const u32 since = SpinClockNext(site) - site.clock_count;
++		if (cpuRegs.pc != r.pc || cpuRegs.code != r.code || cpuRegs.CP0.n.Config != r.CP0.n.Config || since > site.clock_max ||
++			!SpinEqual(&cpuRegs.HI, &r.HI, sizeof(cpuRegs.HI)) || !SpinEqual(&cpuRegs.LO, &r.LO, sizeof(cpuRegs.LO)))
++			return false;
++		for (const SpinClockValue& v : site.clock_regs)
++		{
++			// One that differed when the tried iteration started is written before it is read.
++			if (r.GPR.r[v.at].UD[0] == v.value && cpuRegs.GPR.r[v.at].UD[0] != v.value)
++				return false;
++		}
++		for (const SpinClockValue& w : site.clock_words)
++		{
++			const void* const host = SpinClockPtr(w);
++			if (!host)
++				return false;
++			u64 v = 0;
++			std::memcpy(&v, host, w.size);
++			v -= w.value;
++			if (w.size == 4)
++				v = static_cast<u32>(v);
++			if (w.clock ? v > since : v != 0)
++				return false;
++		}
++		return true;
++	}
++
++	// SpinSkip() for a clock loop.
++	void SpinClockSkip(SpinSite& site)
++	{
++		const u64 cycle0 = cpuRegs.cycle;
++		const u32 bc0 = *intJitBlockCycles();
++		const u32 next = SpinClockNext(site);
++		if (bc0 >= 8 || next - site.clock_count > site.clock_max)
++			return;
++		// (An iteration reads Count before its last test.)
++		const u64 event = cpuRegs.nextEventCycle - 1;
++		const u64 limit = cycle0 + site.clock_pre[bc0] + (site.clock_max - (next - site.clock_count));
++		const SpinRun run = SpinCount(site, static_cast<s64>(limit - event) < 0 ? limit : event);
++		if (!run.n)
++			return;
++		const u64 read = run.start_cycle + site.clock_pre[run.start_bc]; // cpuRegs.cycle where the last one reads Count
++		const u32 count = next + static_cast<u32>(read - (cycle0 + site.clock_pre[bc0]));
++		const u64 since = count - site.clock_count;
++		if (EEJit::g_trace)
++		{
++			// On the interpreter (each test traced), which must end where the skip does.
++			for (u64 k = 0; k < run.n;)
++			{
++				intJitExecOne();
++				if (cpuRegs.pc == site.target && cpuRegs.branch == 0)
++					k++;
++			}
++			bool same = cpuRegs.cycle == run.cycle && *intJitBlockCycles() == run.bc && cpuRegs.lastCOP0Cycle == read &&
++						cpuRegs.CP0.n.Count == count;
++			for (const SpinClockValue& v : site.clock_regs)
++				same &= cpuRegs.GPR.r[v.at].UD[0] == v.value + (v.clock ? since : 0);
++			for (const SpinClockValue& w : site.clock_words)
++			{
++				const u64 v = w.value + (w.clock ? since : 0);
++				same &= std::memcmp(SpinClockPtr(w), &v, w.size) == 0;
++			}
++			if (!same)
++			{
++				Console.Error("EE JIT: idle loop at %08x: %llu iterations of a clock loop do not end where the skip does, "
++							  "idle loops off.",
++					site.target, static_cast<unsigned long long>(run.n));
++				s_spin_off = true;
++			}
++		}
++		else
++		{
++			for (const SpinClockValue& v : site.clock_regs)
++				cpuRegs.GPR.r[v.at].UD[0] = v.value + (v.clock ? since : 0);
++			for (const SpinClockValue& w : site.clock_words)
++			{
++				const u64 v = w.value + (w.clock ? since : 0);
++				switch (w.size)
++				{
++					case 1: memWrite8(w.at, static_cast<u8>(v)); break;
++					case 2: memWrite16(w.at, static_cast<u16>(v)); break;
++					case 4: memWrite32(w.at, static_cast<u32>(v)); break;
++					default: memWrite64(w.at, v); break;
++				}
++			}
++			cpuRegs.CP0.n.Count = count;
++			cpuRegs.lastCOP0Cycle = read;
++			cpuRegs.cycle = run.cycle;
++			*intJitBlockCycles() = run.bc;
++		}
++		s_spin_skips++;
++		s_spin_clock_skips++;
++		s_spin_iters += run.n;
++		s_spin_cycles += run.cycle - cycle0;
++		site.skips++;
++		site.iters += run.n;
++	}
++
++	// A value in a clock loop's iteration. The tried iteration is number 0, and D(k) how far Count has moved from what it
++	// read to what iteration k reads; D grows with every iteration.
++	struct SpinTime
++	{
++		enum : u8
++		{
++			Const, // v, the tried iteration's value, in every iteration
++			Clock, // v + D(k)
++			Before, // v + D(k - 1), for k > 0: a word as the iteration before left it
++			High, // (v + D(k)) << 32
++			Unknown
++		} tag = Const;
++		u64 v = 0;
++	};
++
++	// After a tried iteration that read Count (path: its instructions, with the registers before each): whether every
++	// iteration after it, while D is at most site.clock_max, takes the same path and leaves in each register and each
++	// word it stores either what the tried one left or that plus D (site.clock_regs, clock_words).
++	bool SpinClockLoop(SpinSite& site, const std::vector<SpinStep>& path)
++	{
++		using T = SpinTime;
++		constexpr u64 LOW = 0xffffffffu, SIGN64 = u64(1) << 63;
++		const auto sext = [](u64 v) { return static_cast<u64>(static_cast<s64>(static_cast<s32>(v))); };
++		const auto size_of = [](Kind k) -> u32 { return k == Kind::SB ? 1 : k == Kind::SH ? 2 : k == Kind::SW ? 4 : 8; };
++		const auto addr_of = [](const SpinStep& st) {
++			return static_cast<u32>(st.regs[(st.code >> 21) & 31]) + static_cast<u32>(static_cast<s16>(st.code & 0xffff));
++		};
++		const auto masked = [](u64 v, u32 size) { return size == 8 ? v : v & ((u64(1) << (size * 8)) - 1); };
++
++		u64 max = ~u64(0) >> 1; // D stays at or below this
++		const auto limit = [&](u64 d) { max = std::min(max, d); };
++		// The low 32 bits of x + D, sign- or zero-extended, are those of x plus D while they do not wrap.
++		const auto sext_time = [&](u8 tag, u64 x) { limit(0x7fffffff - (x & 0x7fffffff)); T t; t.tag = static_cast<decltype(t.tag)>(tag); t.v = sext(x); return t; };
++		const auto zext_time = [&](u8 tag, u64 x) { limit(LOW - (x & LOW)); T t; t.tag = static_cast<decltype(t.tag)>(tag); t.v = x & LOW; return t; };
++		const auto unknown = [] { T t; t.tag = T::Unknown; return t; };
++		const auto time = [](u64 v) { T t; t.tag = T::Clock; t.v = v; return t; };
++		const auto constant = [](u64 v) { T t; t.v = v; return t; };
++
++		// The words it stores: each address with one size (SpinRead() checked alignment and memory), and what the tried
++		// iteration left there last.
++		struct Word
++		{
++			u32 addr;
++			u32 size;
++			u64 last;
++			bool stored = false;
++			bool read_before = false;
++			T now, before;
++		};
++		std::vector<Word> words;
++		const auto overlap = [&](u32 addr, u32 size) -> Word* {
++			for (Word& w : words)
++			{
++				if (addr < w.addr + w.size && w.addr < addr + size)
++					return &w;
++			}
++			return nullptr;
++		};
++		for (const SpinStep& st : path)
++		{
++			if (SpinClassOf(st.kind) != SpinClass::Store)
++				continue;
++			const u32 addr = addr_of(st), size = size_of(st.kind);
++			const u64 v = masked(st.regs[(st.code >> 16) & 31], size);
++			Word* const w = overlap(addr, size);
++			if (!w)
++				words.push_back({addr, size, v});
++			else if (w->addr != addr || w->size != size)
++				return false;
++			else
++				w->last = v;
++		}
++		for (const SpinStep& st : path)
++		{
++			if (overlap(st.pc, 4)) // no store may change the iteration's own code
++				return false;
++		}
++
++		// A register the tried iteration changed holds something else when the later ones start: they may not read it
++		// before they write it.
++		T reg[32];
++		bool kept[32];
++		for (u32 r = 0; r < 32; r++)
++		{
++			kept[r] = path[0].regs[r] == cpuRegs.GPR.r[r].UD[0];
++			reg[r] = kept[r] ? constant(path[0].regs[r]) : unknown();
++		}
++		const auto set = [&](u32 r, const T& t) {
++			if (r)
++				reg[r] = t;
++		};
++		// x < y in every iteration, as in the tried one (was); Unknown if it may change.
++		const auto less = [&](const T& x, const T& y, bool sign, bool was) {
++			const u64 a = x.v ^ (sign ? SIGN64 : 0), b = y.v ^ (sign ? SIGN64 : 0); // in unsigned order
++			const bool xt = x.tag == T::Clock || x.tag == T::Before, yt = y.tag == T::Clock || y.tag == T::Before;
++			bool is;
++			if (x.tag == T::Const && y.tag == T::Const)
++				is = a < b;
++			else if (xt && y.tag == T::Const)
++			{
++				is = a < b;
++				limit(is ? b - a - 1 : ~a);
++			}
++			else if (x.tag == T::Const && yt)
++			{
++				is = a < b;
++				limit(is ? ~b : a - b);
++			}
++			else if (xt && yt)
++			{
++				limit(std::min(~a, ~b));
++				if (x.tag == y.tag)
++					is = a < b;
++				else if (x.tag == T::Clock && a >= b)
++					is = false;
++				else if (x.tag == T::Before && a <= b)
++					is = true;
++				else
++					return unknown();
++			}
++			else
++				return unknown();
++			return is == was ? constant(is) : unknown();
++		};
++		// x + y or x - y on 64 bits.
++		const auto add = [&](const T& x, const T& y, bool subtract) {
++			const u64 v = subtract ? x.v - y.v : x.v + y.v;
++			if (x.tag == T::Const && y.tag == T::Const)
++				return constant(v);
++			if ((x.tag == T::Clock && y.tag == T::Const) || (x.tag == T::Const && y.tag == T::Clock && !subtract))
++				return time(v);
++			if (x.tag == T::Clock && y.tag == T::Clock && subtract)
++				return constant(v);
++			if (y.tag == T::Const && y.v == 0)
++				return x;
++			if (x.tag == T::Const && x.v == 0 && !subtract)
++				return y;
++			return unknown();
++		};
++		// The same with a 32-bit result, sign-extended.
++		const auto low = [&](const T& t) {
++			if (t.tag == T::Const)
++				return constant(sext(t.v));
++			return t.tag == T::Clock || t.tag == T::Before ? sext_time(t.tag, t.v) : unknown();
++		};
++
++		for (size_t i = 0; i < path.size(); i++)
++		{
++			const SpinStep& st = path[i];
++			const u32 code = st.code;
++			const u32 rs = (code >> 21) & 31, rt = (code >> 16) & 31, rd = (code >> 11) & 31, sa = (code >> 6) & 31;
++			const T vs = reg[rs], vt = reg[rt];
++			const bool cs = vs.tag == T::Const, ct = vt.tag == T::Const;
++			const T imm = constant(static_cast<u64>(static_cast<s64>(static_cast<s16>(code & 0xffff))));
++			// The register as the tried iteration had it after this instruction.
++			const auto after = [&](u32 r) { return i + 1 < path.size() ? path[i + 1].regs[r] : cpuRegs.GPR.r[r].UD[0]; };
++			const auto plain = [&](u32 r, bool all_const) { set(r, all_const ? constant(after(r)) : unknown()); };
++			switch (st.kind)
++			{
++				case Kind::Nop:
++				case Kind::J:
++				case Kind::BC0F: // stores to main RAM and the scratchpad leave the DMAC's registers as they are
++				case Kind::BC0T:
++					break;
++				case Kind::MFC0:
++					if (rt)
++						set(rt, sext_time(T::Clock, after(rt)));
++					break;
++				case Kind::SLL:
++					if (sa == 0)
++						set(rd, low(vt));
++					else
++						plain(rd, ct);
++					break;
++				case Kind::DSLL32:
++					if (vt.tag == T::Clock && sa == 0)
++					{
++						T t = vt;
++						t.tag = T::High;
++						set(rd, t);
++					}
++					else
++						plain(rd, ct);
++					break;
++				case Kind::DSRL32:
++				case Kind::DSRA32:
++					if (vt.tag == T::High && sa == 0)
++						set(rd, st.kind == Kind::DSRL32 ? zext_time(T::Clock, vt.v) : sext_time(T::Clock, vt.v));
++					else
++						plain(rd, ct);
++					break;
++				case Kind::SRL:
++				case Kind::SRA:
++				case Kind::DSLL:
++				case Kind::DSRL:
++				case Kind::DSRA:
++					plain(rd, ct);
++					break;
++				case Kind::ADDU:
++				case Kind::SUBU:
++					set(rd, low(add(vs, vt, st.kind == Kind::SUBU)));
++					break;
++				case Kind::DADDU:
++				case Kind::DSUBU:
++					set(rd, add(vs, vt, st.kind == Kind::DSUBU));
++					break;
++				case Kind::ADDIU:
++					set(rt, low(add(vs, imm, false)));
++					break;
++				case Kind::DADDIU:
++					set(rt, add(vs, imm, false));
++					break;
++				case Kind::OR:
++				case Kind::XOR:
++					if (ct && vt.v == 0)
++						set(rd, vs);
++					else if (cs && vs.v == 0)
++						set(rd, vt);
++					else
++						plain(rd, cs && ct);
++					break;
++				case Kind::ORI:
++				case Kind::XORI:
++					if ((code & 0xffff) == 0)
++						set(rt, vs);
++					else
++						plain(rt, cs);
++					break;
++				case Kind::AND:
++				{
++					const T& t = cs ? vt : vs;
++					const u64 mask = cs ? vs.v : vt.v, below = ~mask;
++					if (cs && ct)
++						plain(rd, true);
++					else if ((!cs && !ct) || (t.tag != T::Clock && t.tag != T::Before))
++						set(rd, unknown());
++					else if (mask == LOW)
++						set(rd, zext_time(t.tag, t.v));
++					else if ((below & (below + 1)) == 0 && (t.v & mask) == after(rd))
++					{
++						limit(below - (t.v & below)); // the bits above those that move
++						set(rd, constant(t.v & mask));
++					}
++					else
++						set(rd, unknown());
++					break;
++				}
++				case Kind::SLT:
++				case Kind::SLTU:
++					if (rd)
++						set(rd, less(vs, vt, st.kind == Kind::SLT, after(rd) != 0));
++					break;
++				case Kind::SLTI:
++				case Kind::SLTIU:
++					if (rt)
++						set(rt, less(vs, imm, st.kind == Kind::SLTI, after(rt) != 0));
++					break;
++				case Kind::MOVZ:
++				case Kind::MOVN:
++					if (!ct)
++						set(rd, unknown());
++					else if ((st.kind == Kind::MOVZ) == (vt.v == 0))
++						set(rd, vs);
++					break;
++				case Kind::LUI:
++					plain(rt, true);
++					break;
++				case Kind::MFHI: // no op that writes HI or LO is allowed
++				case Kind::MFLO:
++					plain(rd, true);
++					break;
++				case Kind::SLLV:
++				case Kind::SRLV:
++				case Kind::SRAV:
++				case Kind::DSLLV:
++				case Kind::DSRLV:
++				case Kind::DSRAV:
++				case Kind::NOR:
++					plain(rd, cs && ct);
++					break;
++				case Kind::ANDI:
++					plain(rt, cs);
++					break;
++				case Kind::LB:
++				case Kind::LBU:
++				case Kind::LH:
++				case Kind::LHU:
++				case Kind::LW:
++				case Kind::LWU:
++				case Kind::LD:
++				{
++					if (!cs)
++						return false;
++					const u32 addr = addr_of(st);
++					const u32 size = (st.kind == Kind::LB || st.kind == Kind::LBU) ? 1 :
++									 (st.kind == Kind::LH || st.kind == Kind::LHU) ? 2 :
++									 st.kind == Kind::LD                           ? 8 :
++																					 4;
++					Word* const w = overlap(addr, size);
++					if (!w)
++					{
++						plain(rt, true); // memory only events change
++						break;
++					}
++					if (w->addr != addr || size < 4 || w->size < size)
++						return false;
++					T t = w->now;
++					if (!w->stored)
++					{
++						// What the iteration before left: the same every time if the tried one found what it leaves,
++						// else a time (checked at the end).
++						SpinLoad found = {addr, w->size, 0};
++						const auto it = std::find_if(site.loads.begin(), site.loads.end(),
++							[&](const SpinLoad& l) { return l.addr == addr && l.size == size; });
++						if (it == site.loads.end())
++							return false;
++						found.value = it->value;
++						t.tag = found.value == masked(w->last, size) ? T::Const : T::Before;
++						t.v = w->last;
++						if (w->read_before && w->before.tag != t.tag)
++							return false;
++						w->read_before = true;
++						w->before = t;
++					}
++					if (!rt)
++						break;
++					if (t.tag == T::Const)
++						plain(rt, true);
++					else if (st.kind == Kind::LD)
++						set(rt, t);
++					else
++						set(rt, st.kind == Kind::LW ? sext_time(t.tag, t.v) : zext_time(t.tag, t.v));
++					break;
++				}
++				case Kind::SB:
++				case Kind::SH:
++				case Kind::SW:
++				case Kind::SD:
++				{
++					if (!cs || !(ct || (vt.tag == T::Clock && (st.kind == Kind::SW || st.kind == Kind::SD))))
++						return false;
++					Word* const w = overlap(addr_of(st), size_of(st.kind));
++					w->now = vt;
++					w->now.v = masked(vt.v, w->size);
++					w->stored = true;
++					break;
++				}
++				case Kind::BEQ:
++				case Kind::BNE:
++				case Kind::BEQL:
++				case Kind::BNEL:
++					if (!cs || !ct)
++						return false;
++					break;
++				case Kind::BLTZ:
++				case Kind::BGEZ:
++				case Kind::BLTZL:
++				case Kind::BGEZL:
++					if (less(vs, T{}, true, static_cast<s64>(st.regs[rs]) < 0).tag != T::Const)
++						return false;
++					break;
++				case Kind::BLEZ:
++				case Kind::BGTZ:
++				case Kind::BLEZL:
++				case Kind::BGTZL:
++					if (less(T{}, vs, true, static_cast<s64>(st.regs[rs]) > 0).tag != T::Const)
++						return false;
++					break;
++				case Kind::JR:
++					if (!cs)
++						return false;
++					break;
++				case Kind::JALR:
++					if (!cs)
++						return false;
++					set(rd, constant(st.pc + 8));
++					break;
++				case Kind::JAL:
++					set(31, constant(st.pc + 8));
++					break;
++				default:
++					return false; // not a SpinClass the try runs
++			}
++		}
++
++		site.clock_regs.clear();
++		for (u32 r = 1; r < 32; r++)
++		{
++			// (A register the later iterations took to stay as it was must have.)
++			const u64 v = cpuRegs.GPR.r[r].UD[0];
++			if ((reg[r].tag != T::Const && (reg[r].tag != T::Clock || kept[r])) || reg[r].v != v)
++				return false;
++			site.clock_regs.push_back({r, 8, reg[r].tag == T::Clock, v});
++		}
++		site.clock_words.clear();
++		for (const Word& w : words)
++		{
++			if (w.read_before && (w.before.tag == T::Const) != (w.now.tag == T::Const))
++				return false;
++			if (w.now.v != w.last)
++				return false;
++			site.clock_words.push_back({w.addr, w.size, w.now.tag == T::Clock, w.last});
++		}
++		// The memo compares the other loads only.
++		site.loads.erase(std::remove_if(site.loads.begin(), site.loads.end(),
++							 [&](const SpinLoad& l) { return overlap(l.addr, l.size) != nullptr; }),
++			site.loads.end());
++		site.clock_count = cpuRegs.CP0.n.Count;
++		site.clock_max = static_cast<u32>(max); // MFC0's own limit is below 2^31
++		return true;
++	}
++
+ 	// Called by generated code after the end of a taken branch that is a site (index `index`).
+ 	void SpinTry(u32 index)
+ 	{
+@@ -1137,33 +1743,74 @@ namespace
+ 		SpinSite& site = *s_spin_sites[index];
+ 		site.calls++;
+ 		const u32 L = site.target;
+-		if (cpuRegs.pc != L || cpuRegs.branch != 0 || *intJitLastBranchTo() != L)
++		const auto at_start = [&] { return cpuRegs.pc == L && cpuRegs.branch == 0 && *intJitLastBranchTo() == L; };
++		if (!at_start())
+ 			return;
+ 		// The same code (in at most two pages).
+-		const size_t nwords = site.codes.size();
+-		const size_t first = std::min<size_t>(nwords, (4096 - (L & 4095)) / 4);
+-		const u32* words = SpinWordPtr(L);
+-		if (!words || !SpinEqual(words, site.codes.data(), first * 4))
++		const auto same_code = [&] {
++			const size_t nwords = site.codes.size();
++			const size_t first = std::min<size_t>(nwords, (4096 - (L & 4095)) / 4);
++			const u32* words = SpinWordPtr(L);
++			if (!words || !SpinEqual(words, site.codes.data(), first * 4))
++				return false;
++			if (first < nwords)
++			{
++				words = SpinWordPtr(L + static_cast<u32>(first) * 4);
++				if (!words || !SpinEqual(words, site.codes.data() + first, (nwords - first) * 4))
++					return false;
++			}
++			return true;
++		};
++		if (!same_code())
+ 			return;
+-		if (first < nwords)
+-		{
+-			words = SpinWordPtr(L + static_cast<u32>(first) * 4);
+-			if (!words || !SpinEqual(words, site.codes.data() + first, (nwords - first) * 4))
+-				return;
+-		}
+ 
+ 		// The remembered iteration: same registers, same loaded values, the same code where it left the loop's words.
+ 		const auto same_outside = [](const SpinOutside& o) {
+ 			const u32* word = SpinWordPtr(o.pc);
+ 			return word && *word == o.code;
+ 		};
+-		if (site.memo && site.wait_loop == EmuConfig.Speedhacks.WaitLoop &&
+-			site.cycle_rate == EmuConfig.Speedhacks.EECycleRate && SpinSameRegs(site.start) &&
+-			std::all_of(site.loads.begin(), site.loads.end(), SpinSame) &&
+-			std::all_of(site.outside.begin(), site.outside.end(), same_outside))
++		// (Without the registers, which nothing but code changes.)
++		const auto same_iteration = [&] {
++			return site.memo && site.wait_loop == EmuConfig.Speedhacks.WaitLoop &&
++				   site.cycle_rate == EmuConfig.Speedhacks.EECycleRate && (!site.dma || site.dma_cond == SpinDmaCond()) &&
++				   std::all_of(site.loads.begin(), site.loads.end(), SpinSame) &&
++				   std::all_of(site.outside.begin(), site.outside.end(), same_outside);
++		};
++		if (site.clock)
++		{
++			if (same_iteration() && SpinClockSame(site))
++			{
++				s_spin_hits++;
++				SpinClockSkip(site);
++				return;
++			}
++		}
++		else if (same_iteration() && SpinSameRegs(site.start))
+ 		{
+ 			s_spin_hits++;
+ 			SpinSkip(site);
++			// The event that ended the skip runs at the test of the loop's next iteration. When that is the iteration's only
++			// test, run both from here, and go on for as long as the events leave the loop idle: a game that waits for
++			// its DMAs has thousands of them a vsync, and each would go through generated code and the checks above. An
++			// exception moves the PC. A bound, so that the dispatcher gets its turn.
++			for (u32 round = 0; round < 256 && !site.stores && site.tests.size() == 1 && site.tests[0].end; round++)
++			{
++				u32* const bcp = intJitBlockCycles();
++				if (*bcp >= 8 || !SpinDue(cpuRegs.cycle + site.delta[*bcp]))
++					return;
++				cpuRegs.cycle += site.delta[*bcp];
++				*bcp = site.next_bc[*bcp];
++				intJitBranchTest();
++				if (!at_start() || *intJitBiosHooksActive() || !same_code() || !same_iteration())
++					return;
++				if (EEJit::g_trace && !SpinSameRegs(site.start))
++				{
++					Console.Error("EE JIT: idle loop at %08x: an event changed its registers, idle loops off.", L);
++					s_spin_off = true;
++					return;
++				}
++				SpinSkip(site);
++			}
+ 			return;
+ 		}
+ 		s_spin_tries++;
+@@ -1187,7 +1834,17 @@ namespace
+ 		site.loads.clear();
+ 		site.outside.clear();
+ 		site.updates.clear();
++		site.dma = false;
+ 		site.stores = false;
++		site.clock = false;
++		// Count, once in the iteration.
++		const auto read_clock = [&](const SpinWord& w) {
++			if (site.clock || ((w.code >> 11) & 31) != 9)
++				return false;
++			site.clock = true;
++			site.clock_tests = static_cast<u32>(site.tests.size());
++			return true;
++		};
+ 
+ 		// The instruction at pc: the loop's words, or (a function it calls) memory, recorded for the memo.
+ 		const auto fetch = [&](u32 pc, SpinWord* w) {
+@@ -1225,9 +1882,14 @@ namespace
+ 			if (steps >= 64 || (pc & 3) || !fetch(pc, &w))
+ 				return fail(0);
+ 			const SpinClass cls = SpinClassOf(w.kind);
+-			if (cls == SpinClass::Alu || cls == SpinClass::Load || cls == SpinClass::Store)
++			if (cls == SpinClass::Alu || cls == SpinClass::Load || cls == SpinClass::Store || cls == SpinClass::Clock)
+ 			{
+-				if (cls != SpinClass::Alu)
++				if (cls == SpinClass::Clock)
++				{
++					if (!read_clock(w))
++						return fail(2);
++				}
++				else if (cls != SpinClass::Alu)
+ 				{
+ 					SpinLoad l;
+ 					if (!SpinRead(w, &l))
+@@ -1248,6 +1910,11 @@ namespace
+ 			const bool likely = w.kind == Kind::BEQL || w.kind == Kind::BNEL || w.kind == Kind::BLEZL ||
+ 								w.kind == Kind::BGTZL || w.kind == Kind::BLTZL || w.kind == Kind::BGEZL;
+ 			const bool taken = cls == SpinClass::Jump || SpinCond(w.kind, w.code);
++			if (w.kind == Kind::BC0F || w.kind == Kind::BC0T)
++			{
++				site.dma = true;
++				site.dma_cond = SpinDmaCond();
++			}
+ 			u32 target;
+ 			if (w.kind == Kind::J || w.kind == Kind::JAL)
+ 				target = ((w.code & 0x03ffffff) << 2) | ((pc + 4) & 0xf0000000);
+@@ -1278,7 +1945,7 @@ namespace
+ 						site.loads.push_back(l);
+ 					site.stores |= dcls == SpinClass::Store;
+ 				}
+-				else if (dcls != SpinClass::Alu)
++				else if (dcls != SpinClass::Alu && !(dcls == SpinClass::Clock && read_clock(ds)))
+ 					return fail(3);
+ 				record(pc + 4, ds);
+ 				if (w.kind == Kind::JAL || w.kind == Kind::JALR)
+@@ -1340,10 +2007,26 @@ namespace
+ 			if (taken && target == L)
+ 				break;
+ 		}
+-		if (!SpinEqual(site.start.data(), &cpuRegs, kSpinSnap) || cpuRegs.branch != 0 ||
+-			*intJitLastBranchTo() != L)
++		if (cpuRegs.branch != 0 || *intJitLastBranchTo() != L)
+ 			return fail(4);
+-		if (site.stores && !SpinStoreLoop(site, path))
++		if (site.clock)
++		{
++			// Everything but what SpinClockLoop() looks at.
++			SpinSnap end;
++			std::memcpy(end.data(), &cpuRegs, kSpinSnap);
++			cpuRegisters& r = *reinterpret_cast<cpuRegisters*>(end.data());
++			const cpuRegisters& r0 = *reinterpret_cast<const cpuRegisters*>(site.start.data());
++			for (u32 i = 0; i < 32; i++)
++				r.GPR.r[i].UD[0] = r0.GPR.r[i].UD[0];
++			r.CP0.n.Count = r0.CP0.n.Count;
++			if (!SpinEqual(site.start.data(), end.data(), kSpinSnap))
++				return fail(4);
++			if (!SpinClockLoop(site, path))
++				return fail(7);
++		}
++		else if (!SpinEqual(site.start.data(), &cpuRegs, kSpinSnap))
++			return fail(4);
++		else if (site.stores && !SpinStoreLoop(site, path))
+ 			return fail(7);
+ 		site.fails = 0;
+ 		for (u32 b = 0; b < 8; b++)
+@@ -1353,11 +2036,21 @@ namespace
+ 			SpinIterate(site, c, b2);
+ 			site.delta[b] = static_cast<u32>(c);
+ 			site.next_bc[b] = static_cast<u8>(b2);
++			if (site.clock)
++			{
++				c = 0;
++				b2 = b;
++				SpinIterate(site, c, b2, site.clock_tests);
++				site.clock_pre[b] = static_cast<u32>(c);
++			}
+ 		}
+ 		site.memo = true;
+ 		site.wait_loop = EmuConfig.Speedhacks.WaitLoop;
+ 		site.cycle_rate = EmuConfig.Speedhacks.EECycleRate;
+-		SpinSkip(site);
++		if (site.clock)
++			SpinClockSkip(site);
++		else
++			SpinSkip(site);
+ 	}
+ 
+ 	// ------------------------------------------------------------------------------------------------------------
+@@ -1432,6 +2125,8 @@ namespace
+ 						case Kind::BGEZALL:
+ 						case Kind::BC1FL:
+ 						case Kind::BC1TL:
++						case Kind::BC0FL:
++						case Kind::BC0TL:
+ 							pc += 8; // the delay slot is read by the taken path
+ 							continue;
+ 						default:
+@@ -2684,12 +3379,28 @@ namespace
+ 		static constexpr u32 EXP = 0x7f800000u;
+ 		static constexpr u32 SIGN = 0x80000000u;
+ 
+-		// local v = vuDouble(v) with the overflow clamp on (also VU_MAC_UPDATE's result).
++		// local v = vuDouble(v) (also VU_MAC_UPDATE's result). An exponent 255 becomes the maximum only with the overflow
++		// clamp on, which the game database turns off for some games.
+ 		void Clamp(u32 v)
+ 		{
+ 			using S = WasmJit::Simd;
+ 			Function& f = m_fn;
+ 			const u32 e = VLocal(6), sgn = VLocal(7);
++			if (!CHECK_VU_OVERFLOW(0))
++			{
++				f.local_get(v);
++				Splat(SIGN);
++				SimdOp(S::V128And);
++				f.local_get(v);
++				f.local_get(v);
++				Splat(EXP);
++				SimdOp(S::V128And);
++				Splat(0);
++				SimdOp(S::I32x4Eq);
++				SimdOp(S::V128Bitselect);
++				f.local_set(v);
++				return;
++			}
+ 			f.local_get(v);
+ 			Splat(EXP);
+ 			SimdOp(S::V128And);
+@@ -2899,9 +3610,6 @@ namespace
+ 					}
+ 					break;
+ 			}
+-			// vuDouble and VU_MAC_UPDATE as generated here assume the VU0 overflow clamp.
+-			if (o.type == C2::Fmac && !CHECK_VU_OVERFLOW(0))
+-				o.type = C2::None;
+ 			return o;
+ 		}
+ 
+@@ -3043,6 +3751,16 @@ namespace
+ 					StoreVU0Code(code);
+ 					const int bc = o.bc;
+ 					const u32 a = VLocal(0), b = VLocal(1), c = VLocal(2), r = VLocal(3);
++					if (o.k == FSUB && bc < 0 && fs == ft)
++					{
++						// 0 whatever the register holds (_vuOpZero, VUops.cpp).
++						Splat(0);
++						f.local_set(r);
++						Flags(r, dest);
++						if (o.acc || fd != 0)
++							StoreMerged(o.acc ? Addr(&VU0.ACC) : Addr(&VU0.VF[fd]), r, dest);
++						return;
++					}
+ 					LdV(Addr(&VU0.VF[fs]));
+ 					f.local_set(a);
+ 					Clamp(a);
+@@ -3750,15 +4468,33 @@ namespace
+ 			const bool likely = d.kind == Kind::BEQL || d.kind == Kind::BNEL || d.kind == Kind::BLEZL ||
+ 								d.kind == Kind::BGTZL || d.kind == Kind::BLTZL || d.kind == Kind::BGEZL ||
+ 								d.kind == Kind::BLTZALL || d.kind == Kind::BGEZALL || d.kind == Kind::BC1FL ||
+-								d.kind == Kind::BC1TL;
++								d.kind == Kind::BC1TL || d.kind == Kind::BC0FL || d.kind == Kind::BC0TL;
++			const bool dma = d.kind == Kind::BC0F || d.kind == Kind::BC0T || d.kind == Kind::BC0FL || d.kind == Kind::BC0TL;
+ 			const bool fpu = d.kind == Kind::BC1F || d.kind == Kind::BC1T || d.kind == Kind::BC1FL || d.kind == Kind::BC1TL;
+ 			const bool links = d.kind == Kind::BLTZAL || d.kind == Kind::BGEZAL || d.kind == Kind::BLTZALL ||
+ 							   d.kind == Kind::BGEZALL;
+ 			if (links)
+ 				link(31);
+ 
+-			// Condition (64-bit signed compares, as the interpreter does; BC1x: FCR31's C bit).
+-			if (fpu)
++			// Condition (64-bit signed compares, as the interpreter does; BC1x: FCR31's C bit; BC0x: SpinDmaCond()).
++			if (dma)
++			{
++				f.i32_const(0);
++				f.i32_load(Addr(&dmacRegs.stat));
++				f.i32_const(0);
++				f.i32_load(Addr(&dmacRegs.pcr));
++				f.i32_const(-1);
++				f.i32_xor();
++				f.i32_or();
++				f.i32_const(0x3FF);
++				f.i32_and();
++				f.i32_const(0x3FF);
++				if (d.kind == Kind::BC0F || d.kind == Kind::BC0FL)
++					f.i32_ne();
++				else
++					f.i32_eq();
++			}
++			else if (fpu)
+ 			{
+ 				f.i32_const(0);
+ 				f.i32_load(Addr(&fpuRegs.fprc[31]));
+@@ -3786,8 +4522,8 @@ namespace
+ 			if (in_page(btarget))
+ 				next->push_back(btarget);
+ 
+-			// BC1FL/BC1TL not taken skip the delay slot without the branch test (FPU.cpp, BC1L).
+-			const bool tests = (likely && !fpu) || d.kind == Kind::BEQ || d.kind == Kind::BNE;
++			// BC1FL/BC1TL not taken skip the delay slot without the branch test (FPU.cpp, BC1L), and so do BC0FL/BC0TL.
++			const bool tests = (likely && !fpu && !dma) || d.kind == Kind::BEQ || d.kind == Kind::BNE;
+ 			const u32 resume = likely ? pc + 8 : pc + 4;
+ 			if (tests)
+ 			{
+@@ -4962,8 +5698,19 @@ void EEJit::TraceStep()
+ 			static_cast<unsigned long long>(cpuRegs.cycle), static_cast<unsigned long long>(h));
+ 		for (int i = 0; i < 32; i++)
+ 			std::printf(" %llx", static_cast<unsigned long long>(cpuRegs.GPR.r[i].UD[0]));
+-		std::printf(" hi=%llx lo=%llx\n", static_cast<unsigned long long>(cpuRegs.HI.UD[0]),
++		std::printf(" hi=%llx lo=%llx", static_cast<unsigned long long>(cpuRegs.HI.UD[0]),
+ 			static_cast<unsigned long long>(cpuRegs.LO.UD[0]));
++		// What else the hash covers, so that a difference can be placed: the FPU, VU0's VF, VI and flags, the IOP.
++		const auto part = [](const void* data, size_t size) {
++			u64 p = 0;
++			HashWords(p, data, size);
++			return static_cast<unsigned long long>(p);
++		};
++		std::printf(" cop0=%llx fpu=%llx vf=%llx iop=%llx vi=", part(&cpuRegs.CP0, sizeof(cpuRegs.CP0)), part(&fpuRegs, sizeof(fpuRegs)),
++			part(&VU0.VF[0], sizeof(VU0.VF)), part(&psxRegs, offsetof(psxRegisters, interrupt)));
++		for (int i = 0; i < 32; i++)
++			std::printf("%x,", VU0.VI[i].UL);
++		std::printf(" flags=%x,%x,%x\n", VU0.macflag, VU0.statusflag, VU0.clipflag);
+ 	}
+ 	else if ((step & ((1ull << g_trace_shift) - 1)) == 0)
+ 	{
+diff --git a/pcsx2/wasm/VU0Jit.cpp b/pcsx2/wasm/VU0Jit.cpp
+index 585103c..0d3bdca 100644
+--- a/pcsx2/wasm/VU0Jit.cpp
++++ b/pcsx2/wasm/VU0Jit.cpp
+@@ -3,7 +3,9 @@
+ 
+ #include "Common.h"
+ 
++#include "EEJit.h"
+ #include "VU0Jit.h"
++#include "Vif_Dma.h"
+ 
+ #include "VU1JitAnalysis.h"
+ #include "VU1JitEmit.h"
+@@ -18,6 +20,7 @@
+ #include <array>
+ #include <chrono>
+ #include <memory>
++#include <unordered_map>
+ #include <vector>
+ 
+ WasmVU0 CpuWasmVU0;
+@@ -82,6 +85,12 @@ namespace VU0Jit
+ 		static constexpr u32 MAX_PROGRAMS = 4000;
+ 		static constexpr u32 MAX_MODULES = 1000;
+ 		static constexpr u32 MAX_VERSIONS_PER_PC = 16;
++		// The EE gives VU0 a slice of cycles at a time, and a slice can end anywhere in a block: at another PC and
++		// pipeline state each time. Going on from there, the interpreter steps to the next block that is compiled.
++		// Only a place that has come up this often gets code of its own, or one it stepped this far from.
++		static constexpr u32 RESUMES_TO_COMPILE = 48;
++		static constexpr u32 MAX_RESUME_STEPS = 128;
++		static constexpr u32 MAX_RESUME_PLACES = 8192;
+ 
+ 		// Everything runs on the EE thread: VU0 micro mode, Clear and Reset.
+ 		class State
+@@ -94,31 +103,63 @@ namespace VU0Jit
+ 			void Flush();
+ 			void Dirty() { m_dirty = true; }
+ 			bool Usable() const { return m_usable; }
++			bool PollAhead();
++			void SettleAhead(bool poll);
++			bool IsAhead() const { return m_ahead.active; }
++			void DropAhead() { m_ahead.active = false; }
+ 			void LogSummary() const;
+ 
+ 		private:
+ 			void Dispatch(u32 cycles);
+ 			bool Matches(Module* m);
++			Program* Listed(u32 pc, const Signature& sig);
+ 			Program* Find(u32 pc, const Signature& sig);
+-			Program* Compile(u32 pc, const Signature& sig);
++			Program* Compile(u32 pc, const Signature& sig, bool only_missing = false);
++			bool ResumedOften(u32 pc, const Signature& sig);
+ 			void Drop(Program* p);
+ 
+ 			std::array<std::vector<Program*>, NUM_PCS> m_by_pc; // most recently used first
+ 			std::vector<std::unique_ptr<Program>> m_programs;
+ 			std::vector<std::unique_ptr<Module>> m_modules;
++			std::unordered_map<u32, u32> m_resumes; // by a hash of PC and signature: how often a slice began there
+ 			u32 m_epoch = 1;
++			bool m_running = false; // the last slice ended before the program did
+ 			bool m_dirty = true;
+ 			bool m_usable = true;
+ 			uptr m_key_micro = 0;
+ 			bool m_key_overflow = false;
+ 			bool m_key_hack = false;
+ 
++			// Running ahead (Poll()).
++			struct AheadState
++			{
++				VURegs regs;
++				alignas(16) u8 mem[VU0_MEMSIZE];
++
++				void Save();
++				void Load();
++				bool IsCurrent(); // VU0 still has this state
++			};
++			struct
++			{
++				bool active = false;
++				bool ended; // the program ended in the run
++				u64 last; // ... and when its last instruction started
++				u64 cycle; // VU0.cycle after the run
++				AheadState before, after;
++				std::vector<u64> polls; // cpuRegs.cycle at each poll since `before`
++			} m_ahead;
++			u32 m_ahead_wait = 0; // polls to let pass before the next run ahead
++			u64 m_ahead_runs = 0, m_ahead_commits = 0, m_ahead_settles = 0, m_ahead_refused = 0;
++			bool StartAhead();
++
+ 			std::unique_ptr<RunState> m_ls_start, m_ls_jit, m_ls_ref;
+ 			u64 m_ls_runs = 0, m_ls_diffs = 0;
+ 
+ 			u64 m_executes = 0, m_compiles = 0, m_blocks = 0, m_entries = 0, m_edges = 0, m_jit_instrs = 0, m_steps = 0, m_flushes = 0;
+ 			// Why the dispatcher stepped the interpreter: forced after an exit, a branch or E bit pending, the signature
+-			// refused, no code for the PC, the slice too short for the block's first instruction(s) (first_need).
++			// refused, no code for the PC, the slice too short for the block's first instruction(s) (first_need), on the
++			// way from where a slice ended to the next compiled block.
+ 			u64 m_why[6] = {};
+ 			u64 m_force[static_cast<int>(ExitReason::Count)] = {};
+ 
+@@ -138,6 +179,7 @@ namespace VU0Jit
+ 			WasmJit::Unload(&m->fn);
+ 		m_modules.clear();
+ 		m_programs.clear();
++		m_resumes.clear();
+ 		for (auto& l : m_by_pc)
+ 			l.clear();
+ 		m_epoch++;
+@@ -175,7 +217,8 @@ namespace VU0Jit
+ 		return true;
+ 	}
+ 
+-	Program* State::Find(u32 pc, const Signature& sig)
++	// The compiled block for a PC and a pipeline state, nullptr when there is none.
++	Program* State::Listed(u32 pc, const Signature& sig)
+ 	{
+ 		auto& list = m_by_pc[pc >> 3];
+ 		for (size_t i = 0; i < list.size(); i++)
+@@ -187,20 +230,44 @@ namespace VU0Jit
+ 				std::rotate(list.begin(), list.begin() + i, list.begin() + i + 1);
+ 			return p;
+ 		}
++		return nullptr;
++	}
++
++	Program* State::Find(u32 pc, const Signature& sig)
++	{
++		if (Program* p = Listed(pc, sig))
++			return p;
++		auto& list = m_by_pc[pc >> 3];
+ 		if (list.size() >= MAX_VERSIONS_PER_PC)
+ 			Drop(list.back());
+ 		return Compile(pc, sig);
+ 	}
+ 
+-	Program* State::Compile(u32 pc, const Signature& sig)
++	bool State::ResumedOften(u32 pc, const Signature& sig)
++	{
++		if (m_resumes.size() >= MAX_RESUME_PLACES)
++			m_resumes.clear();
++		return ++m_resumes[sig.Hash() ^ (pc * 0x9e3779b1u)] >= RESUMES_TO_COMPILE;
++	}
++
++	// only_missing: without the blocks that other modules hold, for the rest of a block a slice ended in.
++	Program* State::Compile(u32 pc, const Signature& sig, bool only_missing)
+ 	{
+ 		if (m_programs.size() >= MAX_PROGRAMS || m_modules.size() >= MAX_MODULES)
+ 			Flush();
+ 		const auto t0 = std::chrono::steady_clock::now();
+-		// Every block reachable from the entry goes into its module (no ModuleSource::known): VU0's programs are small,
+-		// and a block another module holds would otherwise cost a return to the dispatcher.
++		// Every block reachable from the start of a program goes into its module (no ModuleSource::known): VU0's
++		// programs are small, and a block another module holds would otherwise cost a return to the dispatcher.
+ 		CompiledModule cm;
+-		const bool have_code = CompileModule(0, pc, sig, ModuleSource{}, &cm);
++		ModuleSource source;
++		if (only_missing)
++		{
++			source.ctx = this;
++			source.known = [](void* ctx, u32 block_pc, const Signature& block_sig) {
++				return static_cast<State*>(ctx)->Listed(block_pc, block_sig) != nullptr;
++			};
++		}
++		const bool have_code = CompileModule(0, pc, sig, source, &cm);
+ 		if (!have_code)
+ 			cm.blocks.push_back(CompiledModule::Block{pc, sig, 1, 0, true}); // a marker: the interpreter runs its instruction
+ 		auto m = std::make_unique<Module>();
+@@ -259,6 +326,56 @@ namespace VU0Jit
+ 	}
+ 
+ 	// InterpVU0::Execute (VU0microInterp.cpp:249-300), calling generated code where it can.
++	bool s_in_ahead = false; // in the run of StartAhead()
++
++	// Whether a load or store at `addr` of VU0's 0x4000 mapping of VU1's registers does the same at any time: a load of
++	// CMSAR0, FBRST, VPU_STAT, the register after it or CMSAR1, which nothing on VU1 writes. Loops that load ahead run
++	// into those below address 0 (Hitman: Blood Money's skinning, in the last pass's delay slot).
++	bool AnyTime(bool load, u32 addr)
++	{
++		constexpr u32 VI_START = sizeof(VURegs::VF);
++		static_assert(REG_CMSAR0 == 27 && VI_START == 0x200);
++		return load && (addr & 0x3ff) >= VI_START + REG_CMSAR0 * 16;
++	}
++
++	// The memory op in the lower word `code`: its address (_vuLQ to _vuISWR, VUops.cpp), before the op changes a register.
++	bool MemoryOp(u32 code, bool* load, u32* addr)
++	{
++		const u32 is = (code >> 11) & 0xf, it = (code >> 16) & 0xf, op = code >> 25, fn = code & 0x7ff;
++		const u32 imm = (code & 0x400) ? 0xfffffc00u | (code & 0x3ff) : (code & 0x3ff);
++		const auto at = [&](bool is_load, u32 reg, u32 offset) {
++			*load = is_load;
++			*addr = ((VU0.VI[reg].US[0] + offset) * 16) & 0xffff;
++			return true;
++		};
++		switch (op)
++		{
++			case 0x00: case 0x04: return at(true, is, imm); // LQ, ILW
++			case 0x01: return at(false, it, imm); // SQ
++			case 0x05: return at(false, is, imm); // ISW
++			case 0x40:
++				switch (fn)
++				{
++					case 0x37c: case 0x3fe: return at(true, is, 0); // LQI, ILWR
++					case 0x37d: return at(false, it, 0); // SQI
++					case 0x37e: return at(true, is, is ? ~0u : 0); // LQD
++					case 0x37f: return at(false, it, it ? ~0u : 0); // SQD
++					case 0x3ff: return at(false, is, 0); // ISWR
++					default: return false;
++				}
++			default: return false;
++		}
++	}
++
++	// Whether the interpreter may run the instruction at TPC ahead of the EE.
++	bool StaysAhead()
++	{
++		const u32* const words = reinterpret_cast<const u32*>(&VU0.Micro[VU0.VI[REG_TPC].UL & VU0_PROGMASK]);
++		bool load;
++		u32 addr;
++		return (words[1] & 0x80000000u) || !MemoryOp(words[0], &load, &addr) || !(addr & 0x4000) || AnyTime(load, addr);
++	}
++
+ 	void State::Dispatch(u32 cycles)
+ 	{
+ 		const FPControlRegisterBackup fpcr_backup(EmuConfig.Cpu.VU0FPCR);
+@@ -270,6 +387,9 @@ namespace VU0Jit
+ 		g_budget_end0 = startcycles + cycles; // generated code leaves where this slice ends (g_vu0_slices)
+ 		Program* next = nullptr;
+ 		bool force_step = false;
++		// Steps since the place where a slice ended (0: this one goes on from it), while they haven't come to a compiled
++		// block; -1 otherwise.
++		s32 resume_steps = m_running ? 0 : -1;
+ 		while ((VU0.cycle - startcycles) < cycles)
+ 		{
+ 			if (!(VU0.VI[REG_VPU_STAT].UL & 0x1))
+@@ -287,13 +407,25 @@ namespace VU0Jit
+ 			Program* p = next;
+ 			next = nullptr;
+ 			const bool pending = VU0.branch != 0 || VU0.ebit != 0;
+-			bool refused = false;
++			bool refused = false, waiting = false;
+ 			if (!force_step && !p && !pending)
+ 			{
+ 				Signature sig;
+ 				refused = DeriveSignature(VU0, &sig) != Refusal::None;
+ 				if (!refused)
+-					p = Find(VU0.VI[REG_TPC].UL & VU0_PROGMASK, sig);
++				{
++					const u32 tpc = VU0.VI[REG_TPC].UL & VU0_PROGMASK;
++					if (resume_steps < 0)
++						p = Find(tpc, sig);
++					else if (p = Listed(tpc, sig); p)
++						resume_steps = -1;
++					else if (resume_steps == 0 ? ResumedOften(tpc, sig) : resume_steps >= static_cast<s32>(MAX_RESUME_STEPS))
++					{
++						p = Compile(tpc, sig, true);
++						resume_steps = -1;
++					}
++					waiting = !p;
++				}
+ 			}
+ 			const bool loaded = p && p->module->fn.IsLoaded();
+ 			// With slices, the block's code stops where the slice ends; without, the whole block must fit.
+@@ -307,9 +439,13 @@ namespace VU0Jit
+ 					why = 1;
+ 				else if (refused)
+ 					why = 2;
++				else if (waiting)
++					why = 5;
+ 				else if (!loaded)
+ 					why = 3;
+ 				m_why[why]++;
++				if (resume_steps >= 0)
++					resume_steps++;
+ 				force_step = false;
+ 				const u64 before = VU0.cycle;
+ 				CpuIntVU0.Step();
+@@ -348,10 +484,19 @@ namespace VU0Jit
+ 			// before a delay slot that still fits (CompiledBlock::first_need of the block there).
+ 			if (x.reason != ExitReason::Block && x.reason != ExitReason::Cap && x.reason != ExitReason::Budget)
+ 			{
++				// Ahead of the EE, VU0 stops before an access to VU1's registers, which has to wait for its time.
++				if (s_in_ahead && !StaysAhead())
++					break;
+ 				m_force[static_cast<int>(x.reason)]++;
+ 				force_step = true;
+ 				continue;
+ 			}
++			// What is left of the slice takes an instruction or two, in the middle of a block: nothing to compile for.
++			if (x.reason == ExitReason::Budget)
++			{
++				resume_steps = 1;
++				continue;
++			}
+ 			if (x.chain)
+ 			{
+ 				const u32 tpc = VU0.VI[REG_TPC].UL & VU0_PROGMASK;
+@@ -373,6 +518,7 @@ namespace VU0Jit
+ 			}
+ 		}
+ 		VU0.VI[REG_TPC].UL >>= 3;
++		m_running = (VU0.VI[REG_VPU_STAT].UL & 0x1) != 0;
+ 
+ 		// The rest of InterpVU0::Execute (VU0microInterp.cpp:274-299), word for word.
+ 		if (EmuConfig.Speedhacks.EECycleRate != 0 && (!EmuConfig.Gamefixes.VUSyncHack || EmuConfig.Speedhacks.EECycleRate < 0))
+@@ -396,9 +542,9 @@ namespace VU0Jit
+ 
+ 	void State::Execute(u32 cycles)
+ 	{
+-		// Settings generated code depends on (VU1JitEmit.cpp): both overflow clamps, the ADDi hack, the memory.
+-		if (!EmuConfig.Cpu.Recompiler.vu0Overflow || !EmuConfig.Cpu.Recompiler.vu1Overflow || !m_usable)
++		if (!m_usable)
+ 			return CpuIntVU0.Execute(cycles);
++		// Settings generated code depends on (VU1JitEmit.cpp): VU0's overflow clamp, the ADDi hack, the memory.
+ 		if (m_key_micro != reinterpret_cast<uptr>(VU0.Micro) || m_key_overflow != EmuConfig.Cpu.Recompiler.vu0Overflow ||
+ 			m_key_hack != EmuConfig.Gamefixes.VuAddSubHack)
+ 		{
+@@ -420,6 +566,179 @@ namespace VU0Jit
+ 			Dispatch(cycles);
+ 	}
+ 
++	// ------------------------------------------------------------------------------------------------------------
++	// Running ahead
++	//
++	// VIF0 waits for VU0's program to end (vif0VUFinish()) in polls 128 cycles apart, and each event test runs VU0 up to
++	// the EE's cycle too. Hitman: Blood Money skins its characters so, some 70,000 slices a second, and entering and
++	// leaving generated code cost as much as what ran in them. While VIF0 waits, nothing feeds VU0: at the first poll it
++	// runs on by up to AHEAD_CYCLES, the state after that is kept aside, and VU0 gets the one before it back. The polls
++	// go on as they were, for the same events at the same cycles, but only note their cycle. The one at which VU0 would
++	// have run its last instruction puts the state after in place. If the run stopped before the program's end, the first
++	// poll from there on goes on from that state.
++	//
++	// Whatever looks at VU0 or changes it before then (COP2, mostly: _vu0run()) settles first: VU0 runs from the state
++	// before, through the polls noted, as it would have. So does a poll for which the slices matter: each runs at least
++	// 16 cycles (CalculateMinRunCycles()), so where VU0 is after a poll depends on the one before it, unless there were
++	// more cycles between them than that and the longest instruction.
++
++	constexpr u32 AHEAD_CYCLES = 8192;
++	constexpr u32 AHEAD_BACKOFF = 32;
++	constexpr u64 SLICE_MIN = 16; // CalculateMinRunCycles()
++	constexpr u64 SLICES_APART = 64;
++
++	bool s_ahead_outside = false;
++	alignas(16) u8 s_ahead_scratch[0x400];
++
++	void State::AheadState::Save()
++	{
++		std::memcpy(static_cast<void*>(&regs), &VU0, sizeof(VURegs));
++		std::memcpy(mem, VU0.Mem, VU0_MEMSIZE);
++	}
++
++	void State::AheadState::Load()
++	{
++		// VU1's half of VPU_STAT is not VU0's.
++		regs.VI[REG_VPU_STAT].UL = (regs.VI[REG_VPU_STAT].UL & 0xff) | (VU0.VI[REG_VPU_STAT].UL & ~0xffu);
++		std::memcpy(static_cast<void*>(&VU0), &regs, sizeof(VURegs));
++		std::memcpy(VU0.Mem, mem, VU0_MEMSIZE);
++	}
++
++	bool State::AheadState::IsCurrent()
++	{
++		const auto same = [](const void* a, const void* b, size_t n) {
++			const u8* const x = static_cast<const u8*>(a);
++			const u8* const y = static_cast<const u8*>(b);
++			u64 diff = 0;
++			for (size_t i = 0; i < n; i += 8)
++			{
++				u64 v, w;
++				std::memcpy(&v, x + i, 8);
++				std::memcpy(&w, y + i, 8);
++				diff |= v ^ w;
++			}
++			return diff == 0;
++		};
++		static_assert(sizeof(VURegs) % 8 == 0 && VU0_MEMSIZE % 8 == 0);
++		regs.VI[REG_VPU_STAT].UL = (regs.VI[REG_VPU_STAT].UL & 0xff) | (VU0.VI[REG_VPU_STAT].UL & ~0xffu);
++		return same(&regs, &VU0, sizeof(VURegs)) && same(mem, VU0.Mem, VU0_MEMSIZE);
++	}
++
++	bool State::StartAhead()
++	{
++		// Not with the D and T bits' interrupts on, a cycle rate (it scales each slice) or VU sync that counts slices.
++		if (!g_ahead || !m_usable || s_lockstep || CpuVU0 != &CpuWasmVU0 || EEJit::g_trace || !vif0.waitforvu ||
++			(VU0.VI[REG_VPU_STAT].UL & 0x7) != 0x1 || (VU0.VI[REG_FBRST].UL & 0xc) || EmuConfig.Speedhacks.EECycleRate != 0 ||
++			EmuConfig.Gamefixes.VUSyncHack || static_cast<s64>(cpuRegs.cycle - VU0.cycle) <= 0)
++			return false;
++		if (m_ahead_wait)
++		{
++			m_ahead_wait--;
++			return false;
++		}
++
++		m_ahead_runs++;
++		m_ahead.before.Save();
++		const auto vif_stat = vif0Regs.stat;
++		BeginWindow(~0ull);
++		s_in_ahead = true;
++		s_ahead_outside = false;
++		Execute(AHEAD_CYCLES);
++		s_in_ahead = false;
++		s_window = false;
++		// An M bit ends a slice, and VU1's registers may not be read or written ahead of time.
++		const bool refused = s_window_mbit || s_ahead_outside || (VU0.flags & VUFLAG_MFLAGSET) || VU0.cycle == m_ahead.before.regs.cycle;
++		if (!refused)
++		{
++			m_ahead.ended = !(VU0.VI[REG_VPU_STAT].UL & 0x1);
++			m_ahead.last = s_window_last;
++			m_ahead.cycle = VU0.cycle;
++			m_ahead.after.Save();
++		}
++		m_ahead.before.Load();
++		vif0Regs.stat = vif_stat;
++		m_running = true;
++		if (refused)
++		{
++			m_ahead_refused++;
++			m_ahead_wait = AHEAD_BACKOFF;
++			return false;
++		}
++		m_ahead.active = true;
++		m_ahead.polls.clear();
++		return true;
++	}
++
++	// VU0 as its slices would have left it at the last poll noted.
++	void State::SettleAhead(bool poll)
++	{
++		m_ahead.active = false;
++		const std::vector<u64>& polls = m_ahead.polls;
++		size_t i = 0;
++		// After a slice of more than SLICE_MIN cycles VU0 is at its first instruction from the poll's cycle on, however it
++		// came there.
++		for (size_t k = polls.size(); k-- > 1;)
++		{
++			if (polls[k] - polls[k - 1] >= SLICES_APART)
++			{
++				i = k;
++				break;
++			}
++		}
++		u64 at = polls[i];
++		if (i > 0 && !m_ahead.ended && static_cast<s64>(at - m_ahead.cycle) >= 0 && m_ahead.before.IsCurrent())
++		{
++			m_ahead.after.Load();
++			m_running = true;
++			if (at != VU0.cycle)
++				Execute(static_cast<u32>(at - VU0.cycle));
++			i++;
++		}
++		for (; i < polls.size() && (VU0.VI[REG_VPU_STAT].UL & 0x1); i++)
++		{
++			const s64 delta = static_cast<s64>(polls[i] - VU0.cycle);
++			if (delta <= 0)
++				continue;
++			at = polls[i];
++			Execute(static_cast<u32>(std::max<s64>(SLICE_MIN, delta)));
++		}
++		VU0.nextBlockCycles = (VU0.cycle - at) + 1;
++		m_ahead_settles++;
++		if (!poll)
++			m_ahead_wait = AHEAD_BACKOFF; // the EE uses VU0 meanwhile
++	}
++
++	bool State::PollAhead()
++	{
++		if (!m_ahead.active && !StartAhead())
++			return false;
++		const u64 now = cpuRegs.cycle;
++		m_ahead.polls.push_back(now);
++		if (!m_ahead.ended)
++		{
++			if (static_cast<s64>(now - m_ahead.cycle) >= 0)
++				SettleAhead(true);
++			return true;
++		}
++		if (static_cast<s64>(now - m_ahead.last) > 0)
++		{
++			if (!m_ahead.before.IsCurrent())
++			{
++				SettleAhead(false);
++				return true;
++			}
++			m_ahead.active = false;
++			m_ahead.after.Load();
++			m_running = false;
++			VU0.nextBlockCycles = (VU0.cycle - now) + 1;
++			vif0Regs.stat.VEW = false;
++			m_ahead_commits++;
++		}
++		else if (static_cast<s64>(now + SLICE_MIN - m_ahead.last) > 0)
++			SettleAhead(true); // a slice of SLICE_MIN cycles may have run it
++		return true;
++	}
++
+ 	static void Capture(RunState* s)
+ 	{
+ 		std::memcpy(static_cast<void*>(&s->regs), &VU0, sizeof(VURegs));
+@@ -464,9 +783,11 @@ namespace VU0Jit
+ 									"interpreter steps",
+ 			m_executes, m_compiles, m_blocks, m_compile_ms, m_flushes, m_entries, m_edges, m_jit_instrs, m_steps));
+ 		Console.WriteLn(fmt::format("VU0 JIT: interpreter steps: {} after an exit ({} fallbacks, {} D/T bits), {} with a branch or E bit "
+-									"pending, {} signature refused, {} no code, {} slice too short",
++									"pending, {} signature refused, {} no code, {} slice too short, {} after a slice ended in a block",
+ 			m_why[0], m_force[static_cast<int>(ExitReason::Fallback)], m_force[static_cast<int>(ExitReason::DTBit)], m_why[1], m_why[2],
+-			m_why[3], m_why[4]));
++			m_why[3], m_why[4], m_why[5]));
++		Console.WriteLn(fmt::format("VU0 JIT: {} runs ahead of the EE, {} taken over at their end, {} settled, {} refused", m_ahead_runs,
++			m_ahead_commits, m_ahead_settles, m_ahead_refused));
+ 		if (s_lockstep)
+ 			Console.WriteLn(fmt::format("VU0 JIT lockstep: {} runs compared, {} differences", m_ls_runs, m_ls_diffs));
+ 	}
+@@ -476,10 +797,32 @@ namespace VU0Jit
+ 		GetState().LogSummary();
+ 	}
+ 
++	bool g_ahead = true;
++
++	bool Poll() { return GetState().PollAhead(); }
++	bool IsAhead() { return GetState().IsAhead(); }
++	void Settle()
++	{
++		if (State& s = GetState(); s.IsAhead())
++			s.SettleAhead(false);
++	}
++	void DropAhead() { GetState().DropAhead(); }
++	void* AheadOutside(u32 addr)
++	{
++		if (!s_in_ahead)
++			return nullptr;
++		// (The op may have changed its address register already: only what it is matters.)
++		bool load;
++		u32 unused;
++		if (MemoryOp(VU0.code, &load, &unused) && AnyTime(load, addr))
++			return reinterpret_cast<u8*>(vuRegs[1].VF) + (addr & 0x3ff);
++		s_ahead_outside = true;
++		return s_ahead_scratch + (addr & 0x3f0);
++	}
++
+ 	bool CanTrackWindow()
+ 	{
+-		return CpuVU0 == &CpuWasmVU0 && EmuConfig.Cpu.Recompiler.vu0Overflow && EmuConfig.Cpu.Recompiler.vu1Overflow &&
+-		       GetState().Usable() && !s_lockstep;
++		return CpuVU0 == &CpuWasmVU0 && GetState().Usable() && !s_lockstep;
+ 	}
+ 
+ 	void BeginWindow(u64 end)
+@@ -510,6 +853,7 @@ void WasmVU0::Shutdown()
+ 
+ void WasmVU0::Reset()
+ {
++	VU0Jit::DropAhead();
+ 	CpuIntVU0.Reset();
+ 	VU0Jit::GetState().Flush();
+ }
+@@ -526,6 +870,7 @@ void WasmVU0::Step()
+ 
+ void WasmVU0::Clear(u32 addr, u32 size)
+ {
++	VU0Jit::Settle(); // the program so far ran on the code before this change
+ 	VU0Jit::GetState().Dirty();
+ }
+ 
+diff --git a/pcsx2/wasm/VU0Jit.h b/pcsx2/wasm/VU0Jit.h
+index f9aec8a..50804a1 100644
+--- a/pcsx2/wasm/VU0Jit.h
++++ b/pcsx2/wasm/VU0Jit.h
+@@ -42,4 +42,12 @@ namespace VU0Jit
+ 	bool CanTrackWindow();
+ 	void BeginWindow(u64 end);
+ 	bool EndWindow();
++
++	// VU0 ahead of the EE while VIF0 waits for its program (VU0Jit.cpp, "Running ahead").
++	extern bool g_ahead; // on by default
++	bool Poll(); // ExecuteBlock() while a program runs; false: run VU0 as usual
++	bool IsAhead();
++	void Settle(); // VU0's state is about to be looked at or changed: makes it the one it has at this point
++	void DropAhead(); // VU0's state was replaced
++	void* AheadOutside(u32 addr); // VU0 accesses VU1's registers: where to instead while it runs ahead, else null
+ } // namespace VU0Jit
+diff --git a/pcsx2/wasm/VU1Jit.cpp b/pcsx2/wasm/VU1Jit.cpp
+index e23badf..3ca281d 100644
+--- a/pcsx2/wasm/VU1Jit.cpp
++++ b/pcsx2/wasm/VU1Jit.cpp
+@@ -42,6 +42,15 @@ extern "C" EMSCRIPTEN_KEEPALIVE int vu1jit_selftest_helper(int x)
+ 
+ namespace VU1Jit
+ {
++	bool g_ee_thread = true;
++	bool g_ahead = true;
++	u32 g_wait_ahead = 1024;
++
++	bool RunsAhead()
++	{
++		return g_ahead && g_ee_thread && !THREAD_VU1 && !EmuConfig.Gamefixes.VUSyncHack;
++	}
++
+ 	static bool s_lockstep = false;
+ 	static bool s_oracle = false;
+ 	static PublicStats s_public_stats;
+@@ -251,6 +260,8 @@ namespace VU1Jit
+ 			bool vu0_overflow;
+ 			bool vu1_overflow;
+ 			bool add_sub_hack;
++			bool threaded; // MTVU
++			bool ahead;
+ 			uptr regs;
+ 			uptr mem;
+ 			uptr micro;
+@@ -354,6 +365,16 @@ namespace VU1Jit
+ 			u64 m_module_edges = 0; // block exits that go to a block of their module
+ 			u64 m_merges = 0;
+ 			double m_merge_ms = 0;
++			// The block the last Execute stopped before, when its budget ended a program's slice there (EE thread): the
++			// next one goes on from it, if nothing moved VU1 since and m_epoch is still the same.
++			struct Resume
++			{
++				Program* next = nullptr;
++				u32 epoch = 0;
++				u32 tpc = 0;
++				u64 cycle = 0;
++			};
++			Resume m_resume;
+ 			u32 m_epoch = 1; // changes whenever a Program may have gone or become stale (chained exits)
+ 			u64 m_flushes = 0;
+ 		};
+@@ -408,6 +429,8 @@ namespace VU1Jit
+ 		k.vu0_overflow = EmuConfig.Cpu.Recompiler.vu0Overflow;
+ 		k.vu1_overflow = EmuConfig.Cpu.Recompiler.vu1Overflow;
+ 		k.add_sub_hack = EmuConfig.Gamefixes.VuAddSubHack;
++		k.threaded = THREAD_VU1;
++		k.ahead = RunsAhead();
+ 		k.regs = reinterpret_cast<uptr>(&VU1);
+ 		k.mem = reinterpret_cast<uptr>(VU1.Mem);
+ 		k.micro = reinterpret_cast<uptr>(VU1.Micro);
+@@ -488,12 +511,8 @@ namespace VU1Jit
+ 			m_started = std::chrono::steady_clock::now();
+ 		}
+ 
+-		// Settings generated code depends on (section 7.8): the JIT runs only with both overflow clamps on.
+-		if (!EmuConfig.Cpu.Recompiler.vu0Overflow || !EmuConfig.Cpu.Recompiler.vu1Overflow)
+-			return false;
+-
+ 		const SettingsKey key = CurrentSettingsKey();
+-		if (CpuWasmVU1.TakeFlushRequest() || key != m_key)
++		if (CpuWasmVU1.TakeFlushRequest(THREAD_VU1) || key != m_key)
+ 		{
+ 			Flush();
+ 			m_key = key;
+@@ -505,7 +524,7 @@ namespace VU1Jit
+ 		if (gen != m_seen_gen)
+ 		{
+ 			m_seen_gen = gen;
+-			const u64 dirty = CpuWasmVU1.TakeDirtyPages();
++			const u64 dirty = CpuWasmVU1.TakeDirtyPages(THREAD_VU1);
+ 			for (std::unique_ptr<Module>& m : m_modules)
+ 			{
+ 				if (m->pages & dirty)
+@@ -907,22 +926,33 @@ namespace VU1Jit
+ 
+ 	// The dispatcher (section 3.4): InterpVU1::Execute's loop (VU1microInterp.cpp:296-323), calling generated code at
+ 	// known entries and stepping the interpreter everywhere else.
++	static bool IsRunning()
++	{
++		return THREAD_VU1 ? vu1InterpMTVURunning : (VU0.VI[REG_VPU_STAT].UL & 0x100) != 0;
++	}
++
+ 	void ThreadState::Dispatch(u32 cycles)
+ 	{
+ 		const FPControlRegisterBackup fpcr_backup(EmuConfig.Cpu.VU1FPCR); // no effect on wasm; as the interpreter
+ 		m_executes++;
+ 		if (s_oracle)
+-			m_oracle.BeginRun(vu1Thread.vuFBRST);
++			m_oracle.BeginRun(THREAD_VU1 ? vu1Thread.vuFBRST : VU0.VI[REG_FBRST].UL);
+ 
+ 		VU1.VI[REG_TPC].UL <<= 3;
+ 		const u64 start = VU1.cycle;
+ 		g_budget_end = start + cycles; // looping blocks test it as the loop below does before it enters a block
+-		vu1InterpMTVURunning = true;
++		const bool threaded = THREAD_VU1;
++		if (threaded)
++			vu1InterpMTVURunning = true;
+ 		Program* next = nullptr; // the block a chained exit names
++		if (m_resume.next && m_resume.epoch == m_epoch && m_resume.cycle == VU1.cycle && m_resume.tpc == VU1.VI[REG_TPC].UL &&
++			VU1.branch == 0 && VU1.ebit == 0)
++			next = m_resume.next;
++		m_resume.next = nullptr;
+ 		bool force_step = false;
+ 		while ((VU1.cycle - start) < cycles)
+ 		{
+-			if (!vu1InterpMTVURunning)
++			if (!IsRunning())
+ 			{
+ 				// The interpreter's loop head (VU1microInterp.cpp:309-317): a branch taken in the E-bit delay slot.
+ 				if (VU1.branch == 1)
+@@ -945,7 +975,8 @@ namespace VU1Jit
+ 				p = FindCurrent(VU1.VI[REG_TPC].UL & VU1_PROGMASK);
+ 			if (!m_usable)
+ 				p = nullptr;
+-			// The interpreter tests the budget before each instruction: the block's last one must start inside it.
++			// The interpreter tests the budget before each instruction: the block's last one must start inside it (a
++			// block that may run ahead needs none: last_start is 0, RunsAhead).
+ 			if (!p || !p->module->fn.IsLoaded() || (VU1.cycle - start) + p->last_start >= cycles)
+ 			{
+ 				StepInterpreter();
+@@ -1012,13 +1043,22 @@ namespace VU1Jit
+ 				// _vuFlushAll (VU1microInterp.cpp:226-240).
+ 				if (VU1.xgkickenable)
+ 					_vuXGKICKTransfer(0, true);
+-				PublishInterrupts(VU_Thread::InterruptFlagVUEBit);
++				if (threaded)
++					PublishInterrupts(VU_Thread::InterruptFlagVUEBit);
++				else if (INSTANT_VU1)
++					VU1.xgkicklastcycle = cpuRegs.cycle;
+ 				continue;
+ 			}
+ 			m_exits[static_cast<u32>(x.reason)]++;
+ 			if (x.reason != ExitReason::Block && x.reason != ExitReason::Cap)
+ 			{
+-				force_step = true; // the instruction generated code does not run, once the loop head tested the budget
++				// The instruction generated code does not run, once the loop head tested the budget. An XGKICK that found
++				// a kick running fed it up to its own cycle already (EmitInstruction), so it belongs to this slice: only a
++				// block that ran ahead can leave it past the budget.
++				if (x.reason == ExitReason::BusyKick)
++					StepInterpreter();
++				else
++					force_step = true;
+ 				continue;
+ 			}
+ 			if (x.chain)
+@@ -1079,8 +1119,14 @@ namespace VU1Jit
+ 				}
+ 			}
+ 		}
++		if (!threaded && next)
++			m_resume = Resume{next, m_epoch, (VU1.VI[REG_TPC].UL >> 3) << 3, VU1.cycle};
+ 		VU1.VI[REG_TPC].UL >>= 3;
+-		PublishStats();
++		if (!threaded)
++			VU1.nextBlockCycles = (VU1.cycle - cpuRegs.cycle) + 1;
++		// Atomic stores, for the page: not at each of the EE thread's slices (up to 40,000 a vsync).
++		if (threaded || (m_executes & 1023) == 0)
++			PublishStats();
+ 	}
+ 
+ 	// Section 9.4: the program on the JIT, with the GIF and the interrupts recorded, then on the interpreter from the
+@@ -1094,6 +1140,8 @@ namespace VU1Jit
+ 			m_ls_ref = std::make_unique<RunState>();
+ 		}
+ 		CaptureRunState(m_ls_start.get());
++		const u64 first = m_instructions;
++		const cpuRegisters cpu = cpuRegs; // the end of a kick may schedule VIF1
+ 
+ 		m_ls_jit->path1.Reset();
+ 		m_ls_jit->interrupts = 0;
+@@ -1108,7 +1156,28 @@ namespace VU1Jit
+ 		m_ls_ref->interrupts = 0;
+ 		{
+ 			RecordingScope scope(&m_ls_ref->path1, &m_ls_ref->interrupts, true);
+-			CpuIntVU1.Execute(cycles);
++			if (RunsAhead())
++			{
++				// The instructions the JIT ran, as InterpVU1::Execute would with the budget they took.
++				cpuRegs = cpu;
++				const u64 start = VU1.cycle;
++				VU1.VI[REG_TPC].UL <<= 3;
++				for (u64 n = m_instructions - first; n > 0; n--)
++					CpuIntVU1.Step();
++				if (!IsRunning() && (VU1.cycle - start) < cycles && VU1.branch == 1)
++				{
++					VU1.VI[REG_TPC].UL = VU1.branchpc;
++					VU1.branch = 0;
++				}
++				VU1.VI[REG_TPC].UL >>= 3;
++				VU1.nextBlockCycles = (VU1.cycle - cpuRegs.cycle) + 1;
++			}
++			else
++			{
++				if (!THREAD_VU1)
++					cpuRegs = cpu;
++				CpuIntVU1.Execute(cycles);
++			}
+ 		}
+ 		CaptureRunState(m_ls_ref.get());
+ 
+@@ -1234,12 +1303,18 @@ void WasmVU1::SetCommittedCache(size_t bytes)
+ 	m_committed_cache.store(bytes, std::memory_order_relaxed);
+ }
+ 
++void WasmVU1::RequestFlush()
++{
++	for (std::atomic<bool>& requested : m_flush_requested)
++		requested.store(true, std::memory_order_release);
++}
++
+ void WasmVU1::Shutdown()
+ {
+-	// The modules belong to the VU thread: it flushes them at its next Execute, or releases them when it exits.
++	// The modules belong to the thread that runs VU1: it flushes them at its next Execute, or releases them when it exits.
+ 	if (vu1Thread.IsOpen())
+ 		vu1Thread.WaitVU();
+-	m_flush_requested.store(true, std::memory_order_release);
++	RequestFlush();
+ }
+ 
+ void WasmVU1::Reset()
+@@ -1249,7 +1324,7 @@ void WasmVU1::Reset()
+ 	if (vu1Thread.IsOpen())
+ 		vu1Thread.WaitVU();
+ 	CpuIntVU1.Reset();
+-	m_flush_requested.store(true, std::memory_order_release);
++	RequestFlush();
+ }
+ 
+ void WasmVU1::SetStartPC(u32 startPC)
+@@ -1272,7 +1347,8 @@ void WasmVU1::Clear(u32 addr, u32 size)
+ 	const u32 first = addr >> 8;
+ 	const u32 last = (end - 1) >> 8;
+ 	const u64 pages = ((last == 63) ? ~u64(0) : ((u64(1) << (last + 1)) - 1)) & ~((u64(1) << first) - 1);
+-	m_dirty_pages.fetch_or(pages, std::memory_order_release);
++	for (std::atomic<u64>& dirty : m_dirty_pages)
++		dirty.fetch_or(pages, std::memory_order_release);
+ 	m_micro_gen.fetch_add(1, std::memory_order_release);
+ 
+ 	if (vu1Thread.IsOpen() &&
+@@ -1284,8 +1360,8 @@ void WasmVU1::Clear(u32 addr, u32 size)
+ 
+ void WasmVU1::Execute(u32 cycles)
+ {
+-	// Without MTVU the JIT is never used (section 2.3): this runs on the EE thread then.
+-	if (!THREAD_VU1)
++	// The game database may turn MTVU off after VMManager chose this class.
++	if (!VU1Jit::g_ee_thread && !THREAD_VU1)
+ 		return CpuIntVU1.Execute(cycles);
+ 
+ 	VU1Jit::ThreadState& t = VU1Jit::GetThreadState();
+diff --git a/pcsx2/wasm/VU1Jit.h b/pcsx2/wasm/VU1Jit.h
+index d9ad978..d096c4d 100644
+--- a/pcsx2/wasm/VU1Jit.h
++++ b/pcsx2/wasm/VU1Jit.h
+@@ -2,10 +2,15 @@
+ // SPDX-License-Identifier: GPL-3.0+
+ 
+ // VU1 JIT to WebAssembly (docs/web-port/VU1-JIT-DESIGN.md). WasmVU1 is the BaseVUmicroCPU that VMManager selects on
+-// wasm when MTVU is on and EmuCore/CPU/Recompiler/EnableVU1 is set (off by default in both frontends until the JIT is
++// wasm when EmuCore/CPU/Recompiler/EnableVU1 is set (off by default in both frontends until the JIT is
+ // switched on, section 12). It runs on the MTVU thread, where it compiles and calls generated code; anything it does
+ // not handle runs on the VU1 interpreter, which is the specification.
+ //
++// Without MTVU (the game database turns it off for the games it breaks) it runs on the EE thread instead, under the
++// interpreter's contracts there: VU0's VPU_STAT says whether VU1 runs, TOP and ITOP are VIF1's own, and unless VU1 is
++// instant a program runs in slices, up to the EE's cycle (BaseVUmicroCPU::ExecuteBlock). A slice ends at the first
++// block that starts past it (g_ahead), as microVU's do.
++//
+ // Step 1a: the dispatcher, the program cache plumbing and the runtime, with an "all-fallback JIT" whose every
+ // program is one exit to the interpreter at its entry. Generated code comes in step 1b.
+ 
+@@ -36,18 +41,26 @@ public:
+ 	void ResumeXGkick() override {}
+ 
+ 	// Program-memory changes since a thread last looked (section 6.2): Clear may run on the EE thread (SPR DMA,
+-	// SPR.cpp:58; VIF MPG without MTVU), so it only touches these atomics.
++	// SPR.cpp:58; VIF MPG without MTVU), so it only touches these atomics. Each of the two threads that may run VU1
++	// has its own cache of generated code, and so its own requests: threaded says which one asks.
+ 	u32 GetMicroGeneration() const { return m_micro_gen.load(std::memory_order_acquire); }
+-	u64 TakeDirtyPages() { return m_dirty_pages.exchange(0, std::memory_order_acq_rel); }
+-	bool TakeFlushRequest() { return m_flush_requested.exchange(false, std::memory_order_acq_rel); }
++	u64 TakeDirtyPages(bool threaded) { return m_dirty_pages[threaded].exchange(0, std::memory_order_acq_rel); }
++	bool TakeFlushRequest(bool threaded)
++	{
++		// Asked at every Execute: a load first, as an exchange locks the bus.
++		return m_flush_requested[threaded].load(std::memory_order_acquire) &&
++		       m_flush_requested[threaded].exchange(false, std::memory_order_acq_rel);
++	}
+ 
+ 	u32 GetEEThreadClears() const { return m_ee_clears.load(std::memory_order_relaxed); }
+ 	void SetCommittedCache(size_t bytes);
+ 
+ private:
+ 	std::atomic<u32> m_micro_gen{0};
+-	std::atomic<u64> m_dirty_pages{0}; // 256-byte pages of the 16 KB micro memory
+-	std::atomic<bool> m_flush_requested{true};
++	void RequestFlush();
++
++	std::atomic<u64> m_dirty_pages[2] = {}; // 256-byte pages of the 16 KB micro memory
++	std::atomic<bool> m_flush_requested[2] = {true, true};
+ 	std::atomic<u32> m_ee_clears{0};
+ 	std::atomic<size_t> m_committed_cache{0};
+ };
+@@ -56,6 +69,16 @@ extern WasmVU1 CpuWasmVU1;
+ 
+ namespace VU1Jit
+ {
++	// Set before the VM starts (headless -vu1jit-ee, -vu1jit-ahead).
++	extern bool g_ee_thread; // the JIT runs VU1 without MTVU too; false: the interpreter does
++	// Without MTVU: a slice's last block runs to its end, as microVU's does unless the VUSyncHack is on. false: the
++	// slice ends at the instruction where the interpreter would stop, which steps the rest of that block.
++	extern bool g_ahead;
++	bool RunsAhead(); // g_ahead, where it applies: without MTVU and the VUSyncHack
++	// With RunsAhead(): how many cycles VU1 may run ahead of the EE while VIF1 waits for its program's end
++	// (vif1VUFinish()). 0: VIF1 polls every 128 cycles.
++	extern u32 g_wait_ahead;
++
+ 	// Debug options of the headless runner (section 12). Set before the VM starts.
+ 	void SetLockstep(bool enabled); // -vu1jit-lockstep: every program runs on the JIT and on the interpreter
+ 	void SetOracle(bool enabled); // -vu1jit-oracle: the timing model is checked at every VU1 instruction
+diff --git a/pcsx2/wasm/VU1JitEmit.cpp b/pcsx2/wasm/VU1JitEmit.cpp
+index 6f5c046..3b96290 100644
+--- a/pcsx2/wasm/VU1JitEmit.cpp
++++ b/pcsx2/wasm/VU1JitEmit.cpp
+@@ -5,6 +5,8 @@
+ 
+ #include "VU1JitEmit.h"
+ 
++#include "VU1Jit.h"
++
+ #include "MTVU.h"
+ #include "VUops.h"
+ #include "WasmEmitter.h"
+@@ -110,10 +112,24 @@ namespace VU1Jit
+ 	{
+ 		if (R.fmacreadpos)
+ 		{
++			// Field by field, as ApplyExit just wrote them: the CPU does not forward several stores to one wider load.
+ 			fmacPipe t[4];
++			const auto copy = [](fmacPipe& to, const fmacPipe& from) {
++				to.regupper = from.regupper;
++				to.reglower = from.reglower;
++				to.flagreg = from.flagreg;
++				to.xyzwupper = from.xyzwupper;
++				to.xyzwlower = from.xyzwlower;
++				to.sCycle = from.sCycle;
++				to.Cycle = from.Cycle;
++				to.macflag = from.macflag;
++				to.statusflag = from.statusflag;
++				to.clipflag = from.clipflag;
++			};
+ 			for (u32 k = 0; k < 4; k++)
+-				t[k] = R.fmac[(R.fmacreadpos + k) & 3];
+-			std::memcpy(R.fmac, t, sizeof(t));
++				copy(t[k], R.fmac[(R.fmacreadpos + k) & 3]);
++			for (u32 k = 0; k < 4; k++)
++				copy(R.fmac[k], t[k]);
+ 			R.fmacreadpos = 0;
+ 			R.fmacwritepos = R.fmaccount & 3;
+ 		}
+@@ -202,7 +218,15 @@ namespace VU1Jit
+ 		if (x.kind == ExitKind::End)
+ 		{
+ 			if (&R == &VU1)
+-				vu1InterpMTVURunning = false;
++			{
++				if (THREAD_VU1)
++					vu1InterpMTVURunning = false;
++				else
++				{
++					VU0.VI[REG_VPU_STAT].UL &= ~0x100;
++					vif1Regs.stat.VEW = false;
++				}
++			}
+ 			else
+ 			{
+ 				// _vu0Exec's program end (VU0microInterp.cpp:183-191).
+@@ -260,15 +284,15 @@ namespace VU1Jit
+ 			return !p.ins.IBit() && ((GetLowerFlags(p.ins.lo) & LOWER_STORE) || p.ins.lo == L::LQ || p.ins.lo == L::LQI ||
+ 										p.ins.lo == L::LQD || p.ins.lo == L::ILW || p.ins.lo == L::ILWR);
+ 		}
+-		// In a branch's or an E bit's delay slot (where VU0 exits are not made either, SliceExitable) a VU0 memory op
+-		// calls its op body instead.
++		// In a branch's or an E bit's delay slot (where VU0 exits are not made either, SliceExitable) a VU0 memory op at
++		// that mapping calls its op body instead (Lower).
+ 		bool Vu0MemoryNative(const Plan& p)
+ 		{
+ 			return p.pre_ctl.branch == 0 && p.pre_ctl.ebit == 0;
+ 		}
+-		bool Vu0MemoryCheck(const Plan& p)
++		bool Vu0MemoryReached(const Plan& p)
+ 		{
+-			if (!IsVu0Memory(p) || !Vu0MemoryNative(p))
++			if (!IsVu0Memory(p))
+ 				return false;
+ 			const u32 code = p.ins.lower;
+ 			const u32 ft = (code >> 16) & 0x1f, dest = (code >> 21) & 0xf;
+@@ -291,6 +315,7 @@ namespace VU1Jit
+ 					return false;
+ 			}
+ 		}
++		bool Vu0MemoryCheck(const Plan& p) { return Vu0MemoryNative(p) && Vu0MemoryReached(p); }
+ 
+ 		// The VU registers a block's native code reads or writes (Emitter::VF and Emitter::VI): they live in locals
+ 		// while it runs (VF0 to VF31 and ACC as index 32, VI0 to VI15).
+@@ -430,6 +455,8 @@ namespace VU1Jit
+ 				m_f.local_set(m_next);
+ 				m_f.block();
+ 				m_stub_level = m_f.depth();
++				m_f.block();
++				m_stub_empty_level = m_f.depth();
+ 				m_f.loop();
+ 				m_dispatch_level = m_f.depth();
+ 				for (u32 k = 0; k < n; k++)
+@@ -456,16 +483,23 @@ namespace VU1Jit
+ 			void EndModule()
+ 			{
+ 				m_f.end(); // the dispatch loop
+-				m_f.end(); // the exits' block
+-				// The code every exit shares (section 5.3): the registers and the flags, and the snapshots of the FMAC
+-				// entries (of every ring slot: those of dead slots are never read), to memory; ApplyExit writes the
+-				// rest of the timing state.
++				m_f.end(); // the block of the exits with no FMAC entry pending
++				EmitLeave(false);
++				m_f.end(); // the other exits' block
++				EmitLeave(true);
++			}
++			// The code every exit shares (section 5.3): the registers and the flags, and the snapshots of the FMAC
++			// entries (of every ring slot: those of dead slots are never read), to memory; ApplyExit writes the rest of
++			// the timing state. The snapshots cost eight flag computations, which a program's end, with no entry left,
++			// does without: games run thousands of short programs a frame.
++			void EmitLeave(bool snapshots)
++			{
+ 				StoreRegs();
+ 				StoreFlags();
+-				for (u32 s = 0; s < 4; s++)
++				for (u32 s = 0; s < 4 && snapshots; s++)
+ 				{
+ 					St32(A(R.fmac[s].macflag), [&] { PushMac(m_snapr[s], m_snap[s][0]); });
+-					St32(A(R.fmac[s].statusflag), [&] { PushStat(m_snapr[s], m_snap[s][1]); });
++					St32(A(R.fmac[s].statusflag), [&] { PushStat(m_snapr[s], m_snap[s][1], true); });
+ 					St32(A(R.fmac[s].clipflag), [&] { m_f.local_get(m_snap[s][2]); });
+ 				}
+ 				St32(A(m_vu ? g_chain_instrs : g_chain_instrs0), [&] { m_f.local_get(m_acc); });
+@@ -625,12 +659,32 @@ namespace VU1Jit
+ 				m_f.i32_store16(o);
+ 			}
+ 			void St32c(u32 addr, u32 v) { St32(addr, [&] { m_f.i32_const(static_cast<s32>(v)); }); }
++			// The timing fields of FMAC entry p at q, its time from base + (model time - TIMING_MODEL_BASE) - back. In whole
++			// vectors, as the next edge reads them when it moves the entry: the CPU does not forward several stores to one
++			// load, and VU0's short blocks move the entries of the block before within a few cycles.
++			void StFmac(const fmacPipe& q, const fmacPipe& p, s64 back)
++			{
++				static_assert(offsetof(fmacPipe, xyzwupper) == 12 && offsetof(fmacPipe, xyzwlower) == 16 && offsetof(fmacPipe, sCycle) == 24);
++				StV(A(q), [&] { m_f.v128_const_i32x4(p.regupper, p.reglower, static_cast<u32>(p.flagreg), p.xyzwupper); });
++				StV(A(q) + 16, [&] {
++					m_f.v128_const_i32x4(p.xyzwlower, 0, 0, 0);
++					m_f.local_get(m_base);
++					m_f.i64_const(static_cast<s64>(p.sCycle - TIMING_MODEL_BASE) - back);
++					m_f.i64_add();
++					m_f.simd_lane(Simd::I64x2ReplaceLane, 1);
++				});
++				St32c(A(q.Cycle), p.Cycle);
++			}
+ 			void Splat(u32 v) { m_f.v128_pooled_i32x4(v, v, v, v); }
+ 			void Simd(Simd o) { m_f.simd(o); }
+-			static u32 DestMask(u32 dest, u32 lane) { return (dest & (8 >> lane)) ? 0xffffffffu : 0; }
+-			void DestConst(u32 dest)
++			// Of the two vectors on the stack, the first's lanes in dest and the second's others. A shuffle that keeps
++			// every lane in its place is one blend instruction; a bitselect with a constant is three.
++			void SelectDest(u32 dest)
+ 			{
+-				m_f.v128_pooled_i32x4(DestMask(dest, 0), DestMask(dest, 1), DestMask(dest, 2), DestMask(dest, 3));
++				u8 l[16];
++				for (u32 i = 0; i < 16; i++)
++					l[i] = static_cast<u8>(i + ((dest & (8 >> (i / 4))) ? 0 : 16));
++				m_f.shuffle(l);
+ 			}
+ 			// Stores the vector in local v to VF/ACC at addr with the dest mask.
+ 			void StoreMerged(u32 addr, u32 v, u32 dest)
+@@ -642,13 +696,18 @@ namespace VU1Jit
+ 					if ((dest & 0xf) != 0xf)
+ 					{
+ 						LdV(addr);
+-						DestConst(dest);
+-						Simd(Simd::V128Bitselect);
++						SelectDest(dest);
+ 					}
+ 				});
+ 			}
+ 
+-			void Clamp(u32 v); // local v = vuDouble(v)
++			// The overflow clamps, which the game database turns off for some games. As in the interpreter, vuDouble goes
++			// by VU0's setting for either unit, and a result by its own unit's.
++			static bool ClampsOperands() { return CHECK_VU_OVERFLOW(0); }
++			bool ClampsResults() const { return CHECK_VU_OVERFLOW(m_vu); }
++			// A clamped result's lanes are fixed points of vuDouble, unless only vuDouble replaces an exponent 255.
++			u32 CleanResult() const { return ClampsResults() || !ClampsOperands() ? 0xf : 0; }
++			void Clamp(u32 v, bool overflow); // local v = vuDouble(v); overflow: an exponent 255 becomes the maximum
+ 			void ScalarDouble(); // vuDouble on the i32 bits on the stack
+ 			void EmitLoopBack(u32 exit_id, u32 last_start);
+ 			void EmitLoopState(); // the loop exit's ApplyExit and NormalizeRings, for the pass that just ended
+@@ -716,8 +775,7 @@ namespace VU1Jit
+ 				if ((dest & 0xf) != 0xf)
+ 				{
+ 					m_f.local_get(VFLocal(r));
+-					DestConst(dest);
+-					Simd(Simd::V128Bitselect);
++					SelectDest(dest);
+ 				}
+ 				m_f.local_set(VFLocal(r));
+ 			}
+@@ -759,7 +817,7 @@ namespace VU1Jit
+ 				const u32 cc = m_cc_pool[m_cc_next++];
+ 				VF(r);
+ 				m_f.local_set(cc);
+-				Clamp(cc);
++				Clamp(cc, ClampsOperands());
+ 				m_cc[r] = cc + 1;
+ 			}
+ 			// local dst = vuDouble(VF[r]) on the lanes in need (dest bits).
+@@ -879,7 +937,7 @@ namespace VU1Jit
+ 			void FlagBytes(u32 r); // m_v[4] = the per-lane flag bytes of the raw value in local r (Flags' old form)
+ 			// Pushes MacBits(local r) | local x, and StatBits(local r) | local x.
+ 			void PushMac(u32 r, u32 x);
+-			void PushStat(u32 r, u32 x);
++			void PushStat(u32 r, u32 x, bool have_bytes = false); // have_bytes: m_v[4] has local r's already
+ 			void PushVstat(); // VI[STATUS]
+ 			// xgkickenable changes only in generated code (XGKICK) and in the helpers, which reload it after them.
+ 			void LoadKick()
+@@ -894,7 +952,7 @@ namespace VU1Jit
+ 			void FmacWriteback(u32 slot, int flagreg);
+ 			void KickCatchUp(u32 delta);
+ 			bool Upper(const Plan& p, u32 delta);
+-			bool Lower(const Plan& p, u32 delta);
++			bool Lower(const Plan& p, u32 delta, bool own_memory = false); // own_memory: tested not to be at VU1's registers
+ 			void Backup(const Plan& p);
+ 			void NoteHelper()
+ 			{
+@@ -963,7 +1021,7 @@ namespace VU1Jit
+ 			//   VI[MAC]: m_lr | m_vmac, the last entry written back. VI[STATUS] (VstatValue): m_vstat's bits 4-11,
+ 			//   the low 4 of the last entry written back (m_lr | m_lxstat), and as sticky bits the low 4 of every
+ 			//   entry written back since m_vstat was set, OR-ed as lane accumulators of the raw values (m_amin: the
+-			//   minimum exponent, m_amax: the maximum, m_aor: the signs, m_aun: the minimum |x| - 1, under 0x7fffff
++			//   minimum |x|, m_amax: the maximum, m_aor: the signs, m_aun: the minimum |x| - 1, under 0x7fffff
+ 			//   for a denormal) and m_axs (the explicit low 4 bits).
+ 			u32 m_pmac, m_pstat, m_pclip, m_vmac, m_vstat, m_vclip; // LoadFlags
+ 			u32 m_pr, m_lr, m_lxstat, m_amin, m_amax, m_aor, m_aun, m_axs;
+@@ -979,6 +1037,7 @@ namespace VU1Jit
+ 			u32 m_exit = 0; // the exit the shared exit code returns
+ 			u32 m_cond1 = 0; // the condition of a branch whose delay slot holds a branch (SaveBranchCondition)
+ 			u32 m_stub_level = 0; // levels (Function::depth) of the exits' block, the dispatch loop and a block's loop
++			u32 m_stub_empty_level = 0; // ... and of the exits with no FMAC entry pending
+ 			u32 m_dispatch_level = 0;
+ 			u32 m_loop_level = 0;
+ 			u32 m_acc = 0; // g_chain_instrs
+@@ -1004,10 +1063,23 @@ namespace VU1Jit
+ 
+ 		void Emitter::ScalarDouble()
+ 		{
+-			// vuDouble (VUops.cpp:443-460) with the overflow clamp on: exponent 0 gives the signed zero, exponent 255
++			// vuDouble (VUops.cpp:443-460): exponent 0 gives the signed zero, and with the overflow clamp on exponent 255
+ 			// the signed maximum.
+ 			const u32 x = m_dx, e = m_de;
+ 			m_f.local_set(x);
++			if (!ClampsOperands())
++			{
++				m_f.local_get(x);
++				m_f.i32_const(static_cast<s32>(SIGN));
++				m_f.i32_and();
++				m_f.local_get(x);
++				m_f.local_get(x);
++				m_f.i32_const(static_cast<s32>(EXP));
++				m_f.i32_and();
++				m_f.i32_eqz();
++				m_f.select(); // exponent 0 ? sign : x
++				return;
++			}
+ 			m_f.local_get(x);
+ 			m_f.i32_const(static_cast<s32>(SIGN));
+ 			m_f.i32_and();
+@@ -1169,18 +1241,14 @@ namespace VU1Jit
+ 					pxAssert(s >= i);
+ 					if (s != i)
+ 					{
+-						for (u32 o = 0; o < sizeof(fmacPipe); o += 16)
+-							StV(A(q) + o, [&] { LdV(A(R.fmac[s]) + o); });
++						// (The flags are in the snapshots until the exit.)
++						StV(A(q), [&] { LdV(A(R.fmac[s])); });
++						StV(A(q) + 16, [&] { LdV(A(R.fmac[s]) + 16); });
++						St32(A(q.Cycle), [&] { Ld32(A(R.fmac[s].Cycle)); });
+ 					}
+ 					continue;
+ 				}
+-				St32c(A(q.regupper), p.regupper);
+-				St32c(A(q.reglower), p.reglower);
+-				St32c(A(q.flagreg), static_cast<u32>(p.flagreg));
+-				St32c(A(q.xyzwupper), p.xyzwupper);
+-				St32c(A(q.xyzwlower), p.xyzwlower);
+-				st64(A(q.sCycle), p.sCycle);
+-				St32c(A(q.Cycle), p.Cycle);
++				StFmac(q, p, 0);
+ 			}
+ 			for (u32 i = 0; i < m.ialucount; i++)
+ 			{
+@@ -1191,13 +1259,12 @@ namespace VU1Jit
+ 					pxAssert(s >= i);
+ 					if (s != i)
+ 					{
+-						for (u32 o = 0; o < sizeof(ialuPipe); o += 8)
+-						{
+-							m_f.i32_const(0);
+-							m_f.i32_const(0);
+-							m_f.i64_load(A(R.ialu[s]) + o);
+-							m_f.i64_store(A(R.ialu[i]) + o);
+-						}
++						St32(A(R.ialu[i].reg), [&] { Ld32(A(R.ialu[s].reg)); });
++						m_f.i32_const(0);
++						m_f.i32_const(0);
++						m_f.i64_load(A(R.ialu[s].sCycle));
++						m_f.i64_store(A(R.ialu[i].sCycle));
++						St32(A(R.ialu[i].Cycle), [&] { Ld32(A(R.ialu[s].Cycle)); });
+ 					}
+ 					continue;
+ 				}
+@@ -1248,13 +1315,7 @@ namespace VU1Jit
+ 			{
+ 				const fmacPipe& p = m.fmac[(m.fmacreadpos + i) & 3];
+ 				const fmacPipe& q = R.fmac[i];
+-				St32c(A(q.regupper), p.regupper);
+-				St32c(A(q.reglower), p.reglower);
+-				St32c(A(q.flagreg), static_cast<u32>(p.flagreg));
+-				St32c(A(q.xyzwupper), p.xyzwupper);
+-				St32c(A(q.xyzwlower), p.xyzwlower);
+-				st64(A(q.sCycle), p.sCycle);
+-				St32c(A(q.Cycle), p.Cycle);
++				StFmac(q, p, pass);
+ 			}
+ 			for (u32 i = 0; i < m.ialucount; i++)
+ 			{
+@@ -1291,36 +1352,34 @@ namespace VU1Jit
+ 			}
+ 			m_f.i32_const(static_cast<s32>(exit_id));
+ 			m_f.local_set(m_exit);
+-			m_f.br(m_f.depth() - m_stub_level);
++			m_f.br(m_f.depth() - (m_out->exits[exit_id].pipes.fmaccount == 0 ? m_stub_empty_level : m_stub_level));
+ 		}
+ 
+-		void Emitter::Clamp(u32 v)
++		void Emitter::Clamp(u32 v, bool overflow)
+ 		{
+-			// vuDouble (VUops.cpp:443-459) with the overflow clamp on, and VU_MAC_UPDATE's result (VUflags.cpp:15-46):
+-			// exponent 0 gives the signed zero, exponent 255 the signed maximum.
+-			const u32 e = m_v[6], sgn = m_v[7];
++			// vuDouble (VUops.cpp:443-459), and VU_MAC_UPDATE's result (VUflags.cpp:15-46): exponent 0 gives the signed
++			// zero, and with the overflow clamp on exponent 255 the signed maximum.
++			const u32 e = m_v[6];
++			if (overflow)
++			{
++				// As integers, a positive one is above the largest finite value, and a negative one above its negative.
++				m_f.local_get(v);
++				Splat(0x7f7fffffu);
++				Simd(Simd::I32x4MinS);
++				Splat(0xff7fffffu);
++				Simd(Simd::I32x4MinU);
++				m_f.local_set(e);
++			}
++			// Everything, or only the sign.
++			m_f.local_get(overflow ? e : v);
+ 			m_f.local_get(v);
+-			Splat(EXP);
++			Splat(0x7fffffffu);
+ 			Simd(Simd::V128And);
+-			m_f.local_set(e);
+-			m_f.local_get(v);
++			Splat(0x007fffffu);
++			Simd(Simd::I32x4GtS);
+ 			Splat(SIGN);
+-			Simd(Simd::V128And);
+-			m_f.local_tee(sgn);
+-			Splat(0x7f7fffffu);
+ 			Simd(Simd::V128Or);
+-			m_f.local_get(v);
+-			m_f.local_get(e);
+-			Splat(EXP);
+-			Simd(Simd::I32x4Eq);
+-			Simd(Simd::V128Bitselect); // exponent 255 ? sign | max : v
+-			m_f.local_set(v);
+-			m_f.local_get(sgn);
+-			m_f.local_get(v);
+-			m_f.local_get(e);
+-			Splat(0);
+-			Simd(Simd::I32x4Eq);
+-			Simd(Simd::V128Bitselect); // exponent 0 ? sign : ...
++			Simd(Simd::V128And);
+ 			m_f.local_set(v);
+ 		}
+ 
+@@ -1332,8 +1391,7 @@ namespace VU1Jit
+ 			if ((dest & 0xf) != 0xf)
+ 			{
+ 				NeutralRaw();
+-				DestConst(dest);
+-				Simd(Simd::V128Bitselect);
++				SelectDest(dest);
+ 			}
+ 			m_f.local_set(m_pr);
+ 			m_f.local_get(m_pmac);
+@@ -1390,10 +1448,11 @@ namespace VU1Jit
+ 			m_f.i32_or();
+ 		}
+ 
+-		void Emitter::PushStat(u32 r, u32 x)
++		void Emitter::PushStat(u32 r, u32 x, bool have_bytes)
+ 		{
+ 			// One bit per group with any lane set (VU_STAT_UPDATE).
+-			FlagBytes(r);
++			if (!have_bytes)
++				FlagBytes(r);
+ 			m_f.local_get(m_v[4]);
+ 			Splat(0);
+ 			Simd(Simd::I32x4Ne);
+@@ -1416,8 +1475,8 @@ namespace VU1Jit
+ 			m_f.i32_or();
+ 			// zero: an exponent 0 in some lane
+ 			m_f.local_get(m_amin);
+-			Splat(0);
+-			Simd(Simd::I32x4Eq);
++			Splat(0x00800000u);
++			Simd(Simd::I32x4LtU);
+ 			Simd(Simd::V128AnyTrue);
+ 			// sign
+ 			m_f.local_get(m_aor);
+@@ -1438,7 +1497,7 @@ namespace VU1Jit
+ 			// overflow: an exponent 255
+ 			m_f.local_get(m_amax);
+ 			Splat(EXP);
+-			Simd(Simd::I32x4Eq);
++			Simd(Simd::I32x4GeU);
+ 			Simd(Simd::V128AnyTrue);
+ 			m_f.i32_const(3);
+ 			m_f.i32_shl();
+@@ -1484,7 +1543,7 @@ namespace VU1Jit
+ 			{
+ 				// (status & 0xFF0) | low4 | low4 << 6: the entry's flags go into the sticky accumulators.
+ 				m_f.local_get(r);
+-				Splat(EXP);
++				Splat(0x7fffffffu);
+ 				Simd(Simd::V128And);
+ 				m_f.local_tee(m_v[4]);
+ 				m_f.local_get(m_amin);
+@@ -1498,9 +1557,7 @@ namespace VU1Jit
+ 				m_f.local_get(m_aor);
+ 				Simd(Simd::V128Or);
+ 				m_f.local_set(m_aor);
+-				m_f.local_get(r);
+-				Splat(0x7fffffffu);
+-				Simd(Simd::V128And);
++				m_f.local_get(m_v[4]);
+ 				Splat(1);
+ 				Simd(Simd::I32x4Sub);
+ 				m_f.local_get(m_aun);
+@@ -1882,8 +1939,7 @@ namespace VU1Jit
+ 					// kept explicit, and the status of those w bits explicit.
+ 					m_f.local_get(r);
+ 					m_f.local_get(m_pr);
+-					DestConst(0xE);
+-					Simd(Simd::V128Bitselect);
++					SelectDest(0xE);
+ 					m_f.local_set(m_pr);
+ 					m_f.local_get(m_pmac);
+ 					m_f.i32_const(static_cast<s32>(0xffff1111u));
+@@ -1909,8 +1965,8 @@ namespace VU1Jit
+ 					m_f.local_set(m_pstat);
+ 					if (!sub || fd != 0) // fd 0 writes RDzero, which nothing reads
+ 					{
+-						Clamp(r);
+-						SetVF(sub ? fd : ACC_INDEX, r, 0xE, 0xf);
++						Clamp(r, ClampsResults());
++						SetVF(sub ? fd : ACC_INDEX, r, 0xE, CleanResult());
+ 					}
+ 					m_out->native_ops++;
+ 					return true;
+@@ -1926,6 +1982,17 @@ namespace VU1Jit
+ 			// applyBinaryMACOp / applyTernaryMACOp and their broadcasts (VUops.cpp:516-552, 681-710).
+ 			// Only the dest lanes of the operands matter: the others are neither stored nor flagged.
+ 			const u32 a = m_v[0], b = m_v[1], c = m_v[2], r = m_v[3];
++			if (k == SUB && bc < 0 && fs == ft)
++			{
++				// 0 whatever the register holds (_vuOpZero, VUops.cpp).
++				Splat(0);
++				m_f.local_set(r);
++				Flags(r, dest);
++				if (acc || fd != 0)
++					SetVF(acc ? ACC_INDEX : fd, r, dest, 0xf);
++				m_out->native_ops++;
++				return true;
++			}
+ 			ClampedVF(fs, dest, a);
+ 			if (bc < 0)
+ 				ClampedVF(ft, dest, b);
+@@ -1936,7 +2003,7 @@ namespace VU1Jit
+ 				m_f.i32_const(0);
+ 				m_f.simd_mem(Simd::V128Load32Splat, A(R.VI[(bc == 4) ? REG_I : REG_Q]), 2);
+ 				m_f.local_set(b);
+-				Clamp(b);
++				Clamp(b, ClampsOperands());
+ 			}
+ 			if (k == MADD || k == MSUB)
+ 			{
+@@ -1957,8 +2024,8 @@ namespace VU1Jit
+ 			Flags(r, dest);
+ 			if (acc || fd != 0) // fd 0 writes RDzero, which nothing reads
+ 			{
+-				Clamp(r);
+-				SetVF(acc ? ACC_INDEX : fd, r, dest, 0xf);
++				Clamp(r, ClampsResults());
++				SetVF(acc ? ACC_INDEX : fd, r, dest, CleanResult());
+ 			}
+ 			m_out->native_ops++;
+ 			return true;
+@@ -1972,7 +2039,7 @@ namespace VU1Jit
+ 			St32(A(R.VIOldValue), [&] { VI(p.info.backup_vi); });
+ 		}
+ 
+-		bool Emitter::Lower(const Plan& p, u32 delta)
++		bool Emitter::Lower(const Plan& p, u32 delta, bool own_memory)
+ 		{
+ 			const u32 code = p.ins.lower;
+ 			const u32 ft = (code >> 16) & 0x1f, fs = (code >> 11) & 0x1f;
+@@ -2010,17 +2077,40 @@ namespace VU1Jit
+ 				{
+ 					m_f.local_get(m_i[0]);
+ 					m_f.v128_load(0);
+-					DestConst(dest);
+-					Simd(Simd::V128Bitselect);
++					SelectDest(dest);
+ 				}
+ 				m_f.v128_store(0);
+ 			};
+ 
+-			if (((DebugMask() & 2) && !IsBranch(p.ins.lo)) || (m_vu == 0 && IsVu0Memory(p) && !Vu0MemoryNative(p))) // GET_VU_MEM
++			if ((DebugMask() & 2) && !IsBranch(p.ins.lo))
+ 			{
+ 				HelperLower(p, delta);
+ 				return true;
+ 			}
++			if (m_vu == 0 && !own_memory && IsVu0Memory(p) && !Vu0MemoryNative(p))
++			{
++				if (!Vu0MemoryReached(p))
++				{
++					HelperLower(p, delta);
++					return true;
++				}
++				// Loops load their next vertex in the branch's delay slot: the op body, with every register and flag stored
++				// and loaded again around it, only at VU1's registers.
++				u8 clean[sizeof(m_clean)];
++				u32 copies[std::size(m_cc)];
++				std::memcpy(clean, m_clean, sizeof(m_clean));
++				std::memcpy(copies, m_cc, sizeof(m_cc));
++				EmitVu0MappingTest(p);
++				m_f.if_unlikely();
++				HelperLower(p, delta);
++				m_f.else_();
++				// What is known of the registers here holds after either: the op body changes what the native op does.
++				std::memcpy(m_clean, clean, sizeof(m_clean));
++				std::memcpy(m_cc, copies, sizeof(m_cc));
++				const bool ok = Lower(p, delta, true);
++				m_f.end();
++				return ok;
++			}
+ 			switch (p.ins.lo)
+ 			{
+ 				case L::MOVE:
+@@ -2224,11 +2314,24 @@ namespace VU1Jit
+ 							m_f.select();
+ 						});
+ 					};
+-					// ft < 0.0 after vuDouble: the sign bit with a non-zero exponent.
++					// ft < 0.0 after vuDouble: the sign bit with a non-zero exponent, and not a NaN, which only the overflow
++					// clamp turns into a number.
+ 					const auto negative_status = [&] {
+ 						m_f.local_get(t);
+-						m_f.i32_const(0);
+-						m_f.i32_lt_s();
++						if (ClampsOperands())
++						{
++							m_f.i32_const(0);
++							m_f.i32_lt_s();
++						}
++						else
++						{
++							m_f.i32_const(static_cast<s32>(0xff800001u)); // the first negative NaN
++							m_f.i32_lt_u();
++							m_f.local_get(t);
++							m_f.i32_const(0);
++							m_f.i32_lt_s();
++							m_f.i32_and();
++						}
+ 						exp_zero(t);
+ 						m_f.i32_eqz();
+ 						m_f.i32_and();
+@@ -2315,7 +2418,7 @@ namespace VU1Jit
+ 					return true; // _vuWAITQ, _vuWAITP: empty bodies, the wait is timing (the model)
+ 				case L::XTOP:
+ 				case L::XITOP:
+-					// _vuXTOP, _vuXITOP (VUops.cpp:1818-1827, 1954-1963): MTVU's copy of VIF1's TOP/ITOP.
++					// _vuXTOP, _vuXITOP (VUops.cpp:1818-1827, 1954-1963): MTVU's copy of VIF1's TOP/ITOP, or VIF1's own.
+ 					if (it == 0)
+ 						return true;
+ 					if (m_vu == 0)
+@@ -2323,7 +2426,10 @@ namespace VU1Jit
+ 						HelperLower(p, delta); // VIF0's registers
+ 						return true;
+ 					}
+-					SetVI(it, [&] { Ld32(A(p.ins.lo == L::XTOP ? vu1Thread.vifRegs.top : vu1Thread.vifRegs.itop)); });
++					if (THREAD_VU1)
++						SetVI(it, [&] { Ld32(A(p.ins.lo == L::XTOP ? vu1Thread.vifRegs.top : vu1Thread.vifRegs.itop)); });
++					else
++						SetVI(it, [&] { Ld32(A(p.ins.lo == L::XTOP ? vif1Regs.top : vif1Regs.itop)); });
+ 					m_out->native_ops++;
+ 					return true;
+ 				case L::ILW:
+@@ -2548,6 +2654,14 @@ namespace VU1Jit
+ 					m_f.i64_add();
+ 					m_f.i64_store(A(R.xgkicklastcycle));
+ 					St32c(A(R.xgkickcyclecount), 1);
++					if (!THREAD_VU1)
++					{
++						St32(A(VU0.VI[REG_VPU_STAT]), [&] {
++							Ld32(A(VU0.VI[REG_VPU_STAT]));
++							m_f.i32_const(1 << 12);
++							m_f.i32_or();
++						});
++					}
+ 					m_out->native_ops++;
+ 					return true;
+ 				}
+@@ -3250,7 +3364,8 @@ namespace VU1Jit
+ 				std::vector<std::pair<u32, s32>> jumps;
+ 				for (const auto& [target, i] : b.jumps)
+ 					jumps.emplace_back(target, next(i));
+-				em.EmitBranchEnd(branch, exit_taken, exit_fall, exit_dyn, b.loop, last.cyc, next(b.next_taken), next(b.next_fall),
++				em.EmitBranchEnd(branch, exit_taken, exit_fall, exit_dyn, b.loop, (vu == 1 && RunsAhead()) ? 0 : last.cyc,
++					next(b.next_taken), next(b.next_fall),
+ 					jumps);
+ 			}
+ 			else if (b.stop_before)
+@@ -3450,8 +3565,12 @@ namespace VU1Jit
+ 		}
+ 		pxAssert(order.size() == nb);
+ 		// What the dispatcher tests before it enters each block, and so EmitEdge before it goes there (VU0 with slices:
+-		// the cycles its first instructions need, as the dispatcher's first_need).
+-		const auto need = [&](const BlockPlan& b) { return (vu == 0 && g_vu0_slices) ? SliceThreshold(b, 0) : b.LastStart(); };
++		// the cycles its first instructions need, as the dispatcher's first_need; VU1 running ahead: any cycle left).
++		const auto need = [&](const BlockPlan& b) {
++			if (vu == 0 && g_vu0_slices)
++				return SliceThreshold(b, 0);
++			return (vu == 1 && RunsAhead()) ? 0 : b.LastStart();
++		};
+ 		std::vector<s32> pos(nb);
+ 		std::vector<u32> last_starts(nb);
+ 		for (u32 k = 0; k < nb; k++)
+diff --git a/pcsx2/wasm/VU1JitFuzz.cpp b/pcsx2/wasm/VU1JitFuzz.cpp
+index e551d6b..50d024b 100644
+--- a/pcsx2/wasm/VU1JitFuzz.cpp
++++ b/pcsx2/wasm/VU1JitFuzz.cpp
+@@ -388,8 +388,20 @@ namespace VU1Jit
+ 			std::mt19937_64 m_engine;
+ 		};
+ 
++		// Without the overflow clamps a NaN goes on through the arithmetic. Of two, which one an operation passes on is up
++		// to the engine, so the programs then start with one kind only: the one arithmetic makes.
++		bool s_one_nan = false;
++
++		u32 AnyFloatBits(Rng& rng, u32 special_percent);
++
+ 		// A float bit pattern: mostly ordinary values, special_percent of specials (the spike's generator).
+ 		u32 RandomFloatBits(Rng& rng, u32 special_percent)
++		{
++			const u32 bits = AnyFloatBits(rng, special_percent);
++			return s_one_nan && (bits & 0x7fffffff) > 0x7f800000 ? 0xffc00000 : bits;
++		}
++
++		u32 AnyFloatBits(Rng& rng, u32 special_percent)
+ 		{
+ 			if (rng.Chance(special_percent))
+ 			{
+@@ -876,12 +888,14 @@ namespace VU1Jit
+ 			bool jit = false;
+ 			bool vu0 = false; // mode vu0: the programs on VU0 (interpreter against WasmVU0)
+ 			bool hashes = false; // log a hash of each program's interpreter result (to compare engines and tiers)
++			bool vu0_overflow = true; // the overflow clamps, which some games run without
++			bool vu1_overflow = true;
+ 		};
+ 
+ 		bool ParseFuzzSpec(const std::string& spec, FuzzSpec* out)
+ 		{
+ 			const std::vector<std::string_view> parts = StringUtil::SplitString(spec, ':', false);
+-			if (parts.size() < 2 || parts.size() > 4)
++			if (parts.size() < 2 || parts.size() > 5)
+ 				return false;
+ 			const std::optional<u64> seed = StringUtil::FromChars<u64>(parts[0]);
+ 			const std::optional<u32> count = StringUtil::FromChars<u32>(parts[1]);
+@@ -897,10 +911,17 @@ namespace VU1Jit
+ 				if (!out->timing && !out->jit && !out->vu0)
+ 					return false;
+ 			}
+-			if (parts.size() == 4)
++			for (size_t i = 3; i < parts.size(); i++)
+ 			{
+-				out->hashes = parts[3] == "hashes";
+-				if (!out->hashes)
++				if (parts[i] == "hashes")
++					out->hashes = true;
++				else if (parts[i] == "noclamp")
++					out->vu0_overflow = out->vu1_overflow = false;
++				else if (parts[i] == "noclamp0")
++					out->vu0_overflow = false;
++				else if (parts[i] == "noclamp1")
++					out->vu1_overflow = false;
++				else
+ 					return false;
+ 			}
+ 			return true;
+@@ -1272,7 +1293,7 @@ namespace VU1Jit
+ 		FuzzSpec spec;
+ 		if (!ParseFuzzSpec(spec_string, &spec))
+ 		{
+-			Console.Error(fmt::format("VU1 JIT fuzz: bad spec '{}' (use SEED:COUNT[:timing|jit|both[:hashes]])", spec_string));
++			Console.Error(fmt::format("VU1 JIT fuzz: bad spec '{}' (use SEED:COUNT[:timing|jit|both|vu0[:hashes|noclamp|noclamp0|noclamp1]])", spec_string));
+ 			s_fuzz_status.state.store(4, std::memory_order_release);
+ 			return 2;
+ 		}
+@@ -1281,11 +1302,18 @@ namespace VU1Jit
+ 		s_fuzz_status.differences.store(0, std::memory_order_relaxed);
+ 		s_fuzz_status.state.store(1, std::memory_order_release);
+ 
++		const bool saved_overflow[] = {EmuConfig.Cpu.Recompiler.vu0Overflow, EmuConfig.Cpu.Recompiler.vu1Overflow};
++		EmuConfig.Cpu.Recompiler.vu0Overflow = spec.vu0_overflow;
++		EmuConfig.Cpu.Recompiler.vu1Overflow = spec.vu1_overflow;
++		s_one_nan = !spec.vu0_overflow || !spec.vu1_overflow;
++
+ 		// Its own pthread, which then owns its JIT state (section 9.3); the thread's exit releases it.
+ 		int result = 0;
+ 		const u32 releases = VU1Jit::GetThreadExitReleases();
+ 		std::thread thread([&spec, &result]() { result = FuzzMain(spec); });
+ 		thread.join();
++		EmuConfig.Cpu.Recompiler.vu0Overflow = saved_overflow[0];
++		EmuConfig.Cpu.Recompiler.vu1Overflow = saved_overflow[1];
+ 		if (spec.jit)
+ 		{
+ 			const bool released = VU1Jit::GetThreadExitReleases() != releases;
+diff --git a/pcsx2/wasm/VU1JitHooks.cpp b/pcsx2/wasm/VU1JitHooks.cpp
+index 3f63afb..de72bd6 100644
+--- a/pcsx2/wasm/VU1JitHooks.cpp
++++ b/pcsx2/wasm/VU1JitHooks.cpp
+@@ -16,8 +16,8 @@ namespace VU1JitHooks
+ 
+ 	void Path1ToGif(u8* data, u32 size, bool complete)
+ 	{
+-		// The two calls of _vuXGKICKTransfer's MTVU path (VUops.cpp:1875-1885), which the hook replaces.
+-		if (!complete)
++		// The calls of _vuXGKICKTransfer (VUops.cpp) that the hook replaces: the MTVU path's two, or the EE thread's.
++		if (!complete && THREAD_VU1)
+ 			gifUnit.gifPath[GIF_PATH_1].CopyGSPacketData(data, size, true);
+ 		else
+ 			gifUnit.TransferGSPacketData(GIF_TRANS_XGKICK, data, size, true);
+diff --git a/pcsx2/wasm/VU1JitLockstep.cpp b/pcsx2/wasm/VU1JitLockstep.cpp
+index 0870162..241e2f0 100644
+--- a/pcsx2/wasm/VU1JitLockstep.cpp
++++ b/pcsx2/wasm/VU1JitLockstep.cpp
+@@ -98,14 +98,22 @@ namespace VU1Jit
+ 	{
+ 		std::memcpy(static_cast<void*>(&s->regs), &VU1, sizeof(VURegs));
+ 		std::memcpy(s->mem, VU1.Mem, VU1_MEMSIZE);
+-		s->running = vu1InterpMTVURunning;
++		s->running = THREAD_VU1 ? vu1InterpMTVURunning : (VU0.VI[REG_VPU_STAT].UL & 0x100) != 0;
++		s->vpu_stat = THREAD_VU1 ? 0 : VU0.VI[REG_VPU_STAT].UL;
++		s->vif_stat = THREAD_VU1 ? 0 : vif1Regs.stat._u32;
+ 	}
+ 
+ 	void RestoreRunState(const RunState& s)
+ 	{
+ 		std::memcpy(static_cast<void*>(&VU1), &s.regs, sizeof(VURegs));
+ 		std::memcpy(VU1.Mem, s.mem, VU1_MEMSIZE);
+-		vu1InterpMTVURunning = s.running;
++		if (THREAD_VU1)
++		{
++			vu1InterpMTVURunning = s.running;
++			return;
++		}
++		VU0.VI[REG_VPU_STAT].UL = s.vpu_stat;
++		vif1Regs.stat._u32 = s.vif_stat;
+ 	}
+ 
+ 	//////////////////////////////////////////////////////////////////////////
+@@ -274,6 +282,8 @@ namespace VU1Jit
+ 		}
+ 
+ 		VU1JIT_CMP("running", a.running, b.running);
++		VU1JIT_CMP("VPU_STAT", a.vpu_stat, b.vpu_stat);
++		VU1JIT_CMP("VIF1 STAT", a.vif_stat, b.vif_stat);
+ 
+ 		VU1JIT_CMP("PATH1 bytes", a.path1.size, b.path1.size);
+ 		VU1JIT_CMP("PATH1 hash", a.path1.hash, b.path1.hash);
+diff --git a/pcsx2/wasm/VU1JitLockstep.h b/pcsx2/wasm/VU1JitLockstep.h
+index b4b68ae..a3cca93 100644
+--- a/pcsx2/wasm/VU1JitLockstep.h
++++ b/pcsx2/wasm/VU1JitLockstep.h
+@@ -36,6 +36,7 @@ namespace VU1Jit
+ 		VURegs regs;
+ 		alignas(16) u8 mem[VU1_MEMSIZE];
+ 		bool running;
++		u32 vpu_stat, vif_stat; // without MTVU: VPU_STAT (VU0's) and VIF1's STAT, which the program's end and its kicks change
+ 		Path1Record path1;
+ 		u32 interrupts; // E- and T-bit interrupt flags published (VU_Thread::InterruptFlag*)
+ 	};
+diff --git a/pcsx2/wasm/WasmEmitter.h b/pcsx2/wasm/WasmEmitter.h
+index d476cd7..f139c10 100644
+--- a/pcsx2/wasm/WasmEmitter.h
++++ b/pcsx2/wasm/WasmEmitter.h
+@@ -52,6 +52,7 @@ namespace WasmJit
+ 		F32x4Splat = 0x13,
+ 		I32x4ExtractLane = 0x1b,
+ 		I32x4ReplaceLane = 0x1c,
++		I64x2ReplaceLane = 0x1e,
+ 		F32x4ExtractLane = 0x1f,
+ 		F32x4ReplaceLane = 0x20,
+ 		I8x16Eq = 0x23,

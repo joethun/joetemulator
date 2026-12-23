@@ -29,7 +29,7 @@ export const LicensePanel = memo(({ libretroCore }: LicensePanelProps) => {
         {
             label: libretroCore ? getCoreDisplayName(libretroCore) : 'Emulation core',
             description: libretroCore
-                ? `Source for the ${getCoreDisplayName(libretroCore)} libretro core.`
+                ? `Source for the ${getCoreDisplayName(libretroCore)} core.`
                 : 'No core is currently loaded.',
             href: coreSourceUrl,
         },
@@ -56,7 +56,7 @@ export const LicensePanel = memo(({ libretroCore }: LicensePanelProps) => {
     ];
 
     return (
-        <div className="grid sm:grid-cols-2 gap-2 max-w-[48rem]">
+        <div className="start-tile-sm grid sm:grid-cols-2 gap-2 max-w-[48rem]">
             {entries.map((entry, idx) => {
                 const body = (
                     <>

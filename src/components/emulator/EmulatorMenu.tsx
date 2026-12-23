@@ -135,7 +135,7 @@ function SettingsHub({ onPick, getDiscInfo }: { onPick: (tab: SettingsTab) => vo
         ...SETTINGS_TABS,
     ];
     return (
-        <div className="flex flex-col gap-1">
+        <div className="start-tile-sm flex flex-col gap-1">
             {tabs.map((key, idx) => {
                 const { title, subtitle, icon } = TAB_META[key];
                 return (

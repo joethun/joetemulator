@@ -1,5 +1,5 @@
 // Runs one of the app's RetroArch shaders over a canvas RetroArch doesn't draw
-// (Dolphin's), by covering it with a second canvas that redraws each frame
+// (Dolphin's and PCSX2's), by covering it with a second canvas that redraws each frame
 // through the shader. Every shader in the pack is a single .glsl pass, which is
 // all this supports.
 
@@ -44,6 +44,9 @@ export class CanvasShader {
     private readonly textures: [WebGLTexture, WebGLTexture];
     private readonly resize = new ResizeObserver(() => this.layOut());
     private program: WebGLProgram | null = null;
+    /** The picture's size as last laid out. */
+    private width = 0;
+    private height = 0;
     private frame = 0;
     private rafId = 0;
 
@@ -123,6 +126,8 @@ export class CanvasShader {
     private layOut(): void {
         if (!this.program) return;
         const { source, canvas, gl } = this;
+        this.width = source.width;
+        this.height = source.height;
         const scale = Math.min(source.clientWidth / source.width, source.clientHeight / source.height);
         const stretched = getComputedStyle(source).objectFit === 'fill';
         const width = stretched ? source.clientWidth : source.width * scale;
@@ -143,15 +148,17 @@ export class CanvasShader {
     }
 
     private draw = (): void => {
-        const { gl, program } = this;
+        const { gl, program, source } = this;
         if (!program) return;
         this.rafId = requestAnimationFrame(this.draw);
+        // The observer only sees the size on the page.
+        if (source.width !== this.width || source.height !== this.height) this.layOut();
         this.textures.reverse();
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, this.textures[1]);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, this.textures[0]);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.source);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
         gl.uniform1i(gl.getUniformLocation(program, 'FrameCount'), this.frame++);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     };

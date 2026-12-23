@@ -24,7 +24,7 @@ export function AchievementsView({ summary, buckets, focusId, hardcore, action }
     const pct = total ? Math.round((unlocked / total) * 100) : 0;
 
     return (
-        <div className="flex flex-col gap-8 min-w-0">
+        <div className="flex flex-col gap-8 min-w-0 pt-1">
             <div className="flex flex-wrap items-center gap-4 metro-enter">
                 <Badge url={badgeUrl} size={64} />
                 <div className="flex-1 min-w-48">
@@ -75,13 +75,13 @@ const EMPTY_TITLE: Record<AchievementsEmptyKind, string> = {
 export function AchievementsEmptyState({ kind, text }: { kind: AchievementsEmptyKind; text: string }) {
     if (kind === 'loading')
         return (
-            <div className="py-6 metro-enter">
+            <div className="metro-enter">
                 <p className="text-3xl font-light lowercase mb-2">loading</p>
                 <p className="text-subtle mb-6">{text}</p>
                 <FlyingDots className="max-w-sm" />
             </div>
         );
-    return <EmptyState icon={Trophy} title={EMPTY_TITLE[kind]} text={text} className="py-6" />;
+    return <EmptyState icon={Trophy} title={EMPTY_TITLE[kind]} text={text} className="start-tile-sm" />;
 }
 
 /** Plain trailing text in a row: points, progress. */

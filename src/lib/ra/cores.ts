@@ -31,6 +31,7 @@ const SYSTEM_TO_CORES: Record<string, readonly string[]> = {
     opera:           ['opera'],
     pce:             ['mednafen_pce'],
     pcfx:            ['mednafen_pcfx'],
+    ps2:             ['pcsx2'],
     psp:             ['ppsspp'],
     psx:             ['pcsx_rearmed', 'mednafen_psx_hw'],
     sega32x:         ['picodrive'],
@@ -48,7 +49,7 @@ const SYSTEM_TO_CORES: Record<string, readonly string[]> = {
     ws:              ['mednafen_wswan'],
 };
 
-export const CORES_REQUIRING_THREADS = new Set(['ppsspp', 'dosbox_pure', 'melondsds', 'dolphin']);
+export const CORES_REQUIRING_THREADS = new Set(['ppsspp', 'dosbox_pure', 'melondsds', 'dolphin', 'pcsx2']);
 export const CORES_REQUIRING_WEBGL2 = new Set(['ppsspp', 'melondsds', 'dolphin']);
 /** Cores that suspend wasm on promises (WebAssembly JSPI). */
 export const CORES_REQUIRING_JSPI = new Set(['dolphin']);
@@ -102,6 +103,7 @@ const CORE_DISPLAY_NAMES: Record<string, string> = {
     nestopia:             'Nestopia',
     opera:                'Opera',
     parallel_n64:         'ParaLLEl N64',
+    pcsx2:                'PCSX2',
     pcsx_rearmed:         'PCSX ReARMed',
     picodrive:            'PicoDrive',
     ppsspp:               'PPSSPP',

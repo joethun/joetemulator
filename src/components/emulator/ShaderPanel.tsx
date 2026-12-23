@@ -51,7 +51,7 @@ export const ShaderPanel = memo(({ libretroCore, onShaderChange }: ShaderPanelPr
     }, [onShaderChange, selected]);
 
     return (
-        <div className="flex flex-col gap-8 min-w-0">
+        <div className="start-tile-sm flex flex-col gap-8 min-w-0">
             <div className={GRID}>
                 <ShaderTile label="no filter" active={selected === SHADER_DISABLED} idx={0} onClick={() => handleSelect(SHADER_DISABLED)} />
             </div>

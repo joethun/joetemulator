@@ -3,6 +3,7 @@ import { Game } from '@/types';
 import { deleteGameFile, getGameFile, migrateLegacyRoms } from '@/lib/rom-storage';
 import { calculateAutoCoverArt, COVER_BASE_URL } from '@/lib/files';
 import { isDolphinSystem, readNintendoDisc } from '@/lib/nintendo-disc';
+import { deletePipelines } from '@/lib/ra/pcsx2-pipelines';
 import { deleteAllStates } from '@/lib/savestates';
 import { deleteDiscSaves } from '@/lib/ra/dolphin-saves';
 import { deleteSaveFiles } from '@/lib/ra/fs';
@@ -111,6 +112,7 @@ export function useGameLibrary() {
                 logFailure('cover', deleteCustomCover(game.id)),
                 name && logFailure('save states', deleteAllStates(name)),
                 name && logFailure('in-game saves', deleteSaveFiles(name)),
+                name && logFailure('GPU pipelines', deletePipelines(name)),
             ]);
             mutate(g => g.filter(x => x.id !== game.id));
         },

@@ -10,6 +10,7 @@
 import type { FileContents, GameFile, RomFile } from '@/lib/discs';
 import { writeFile } from '@/lib/ra/fs';
 import type { DolphinModule } from '@/lib/ra/types';
+import { hasHardwareWebGPU } from '@/lib/ra/webgpu';
 
 const ASSETS = '/cores/dolphin-webgpu/';
 
@@ -34,15 +35,6 @@ interface MaddProbeModule { probeRelaxedMadd(): string }
 // Served as-is from public/: the module starts workers by paths relative to itself.
 const importAsset = <T>(file: string): Promise<T> =>
     import(/* webpackIgnore: true */ /* turbopackIgnore: true */ ASSETS + file);
-
-async function hasHardwareWebGPU(): Promise<boolean> {
-    try {
-        const adapter = await navigator.gpu?.requestAdapter();
-        return !!adapter && !adapter.info.isFallbackAdapter;
-    } catch {
-        return false;
-    }
-}
 
 export interface DolphinVideo {
     /** The canvas RetroArch gets; the visible one belongs to the WebGPU worker. */

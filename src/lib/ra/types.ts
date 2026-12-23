@@ -19,7 +19,8 @@ export interface LibretroModule {
     FS: EmscriptenFS;
     HEAPU8: Uint8Array;
     callMain(args: string[]): void;
-    resumeMainLoop(): void;
+    /** Absent in PCSX2, which runs by itself. */
+    resumeMainLoop?(): void;
     cwrap<R = unknown>(name: string, ret: CwrapPrimitive, args: CwrapPrimitive[]): (...a: unknown[]) => R;
     UTF8ToString(ptr: number): string;
     abort?: () => void;
@@ -55,6 +56,41 @@ export interface DolphinModule extends LibretroModule {
     _free: (ptr: number) => void;
 }
 
+/** PCSX2's module (see pcsx2.ts). Its exports never block: they queue work for its own threads. */
+export interface PCSX2Module extends LibretroModule {
+    /** Shared with the disc worker. HEAPU8 can lag behind when it grows, so read this one. */
+    wasmMemory: WebAssembly.Memory;
+    PThread: { terminateAllThreads(): void };
+    /** Set by us once its threads are gone, for whatever still waits on them. */
+    stopped?: boolean;
+    pcsx2webAudioContext?: AudioContext;
+    /** Called with the core's sound output, or null when it couldn't start. */
+    pcsx2webAudioReady?: (node: AudioNode | null) => void;
+    _pcsx2web_audio_start: () => number;
+    _pcsx2web_state: () => number;
+    /** Pointer to the last frame drawn in software. */
+    _pcsx2web_frame: () => number;
+    _pcsx2web_surface_size: (width: number, height: number, scale: number) => void;
+    _pcsx2web_set_upscale: (multiplier: number) => void;
+    _pcsx2web_set_ee_cycle_rate: (rate: number) => void;
+    _pcsx2web_pad: (port: number, input: number, value: number) => number;
+    _pcsx2web_vsync_count: () => number;
+    /** Pointer to the running game's details. */
+    _pcsx2web_game: () => number;
+    /** Pointer to the block the disc worker takes requests from. */
+    _pcsx2web_disc_block: () => number;
+    _pcsx2web_disc_change_result: () => number;
+    _pcsx2web_state_result: () => number;
+    _pcsx2web_memcard_status: () => number;
+    /** Pointer to the log of the GPU pipelines the game used, and to where the core takes a list of them to make. */
+    _pcsx2web_tfx_log: () => number;
+    _pcsx2web_tfx_prewarm: () => number;
+    // Ours (scripts/cores/pcsx2/joetemulator.patch).
+    _joetemulator_set_paused: (paused: number) => void;
+    _joetemulator_set_fast_forward: (enabled: number) => void;
+    _joetemulator_reset: () => void;
+}
+
 export type ModuleFactory = (config: object) => Promise<LibretroModule>;
 
 export interface CoreInfo {
@@ -76,7 +112,8 @@ export interface ResolvedCore {
     libretroName: string;
     coreInfo: CoreInfo;
     moduleFactory: ModuleFactory;
-    wasmUrl: string;
+    /** URL of a file the module asks for by name. */
+    locateFile: (fileName: string) => string;
 }
 
 export type EmulatorPhase = 'idle' | 'loading-core' | 'booting' | 'running' | 'error';

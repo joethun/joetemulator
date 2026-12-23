@@ -1,6 +1,7 @@
 import type { PendingFile } from '@/types';
 import { fileExt, isJunkPath } from '@/lib/files';
 import { NINTENDO_DISC_EXTS, readNintendoDisc } from '@/lib/nintendo-disc';
+import { PS2_DISC_EXTS, readPS2Disc } from '@/lib/ps2-disc';
 import { IGNORABLE_EXTS } from '@/lib/discs';
 import { readZipDirectory } from '@/lib/zip';
 
@@ -11,8 +12,8 @@ import { readZipDirectory } from '@/lib/zip';
  *
  * Deliberately excludes disc/disk-image extensions shared across systems
  * (iso, bin, cue, chd, img, pbp, …) and Commodore disk formats (d64, prg, tap):
- * those are ambiguous, so they fall through to the picker. GameCube and
- * Wii discs are the exception: their header says what they are.
+ * those are ambiguous, so they fall through to the picker. GameCube, Wii and
+ * PlayStation 2 discs are the exception: they say what they are.
  */
 const EXT_TO_CORE: Record<string, string> = {
     // Nintendo
@@ -74,11 +75,13 @@ async function detectCoreFromZip(file: File): Promise<string | null> {
 /**
  * Detect the system for a pending game, or null if it should go to the picker.
  * Multi-disc sets and loose disc images stay ambiguous on purpose, except
- * GameCube and Wii discs, which their header gives away; a lone zip is peeked
- * for a zipped cartridge ROM.
+ * GameCube, Wii and PlayStation 2 discs, which their contents give away; a lone
+ * zip is peeked for a zipped cartridge ROM.
  */
 export async function detectPendingCore(item: PendingFile): Promise<string | null> {
     if (item.zip) return null;                 // zipped disc set — ambiguous CD image
+    if (item.files.every(f => PS2_DISC_EXTS.has(fileExt(f.name)))
+        && (await Promise.all(item.files.map(readPS2Disc))).every(d => d)) return 'ps2';
     if (item.files.every(f => NINTENDO_DISC_EXTS.has(fileExt(f.name)))) {
         const systems = new Set((await Promise.all(item.files.map(readNintendoDisc))).map(d => d?.system));
         return systems.size === 1 ? [...systems][0] ?? null : null;

@@ -24,7 +24,7 @@
 |---|---|
 | Nintendo | NES, SNES, N64, GameCube, Wii, Game Boy, GBC, GBA, DS, Virtual Boy |
 | Sega | Master System, Genesis, Game Gear, CD, 32X, Saturn |
-| Sony | PlayStation, PSP |
+| Sony | PlayStation, PlayStation 2, PSP |
 | Atari | 2600, 5200, 7800, Lynx, Jaguar |
 | Commodore | Amiga, 64, 128, VIC-20, Plus/4, PET |
 | NEC | TurboGrafx-16, PC-FX |
@@ -51,6 +51,16 @@
 4. Click a game to start playing.
 
 <img src="docs/readme/play.png" alt="Clicking a game in the library to play it" width="800"/>
+
+## BIOS Files
+
+Some systems need the BIOS of the original console, which isn't included. Open **Settings** → **bios**, find the system, click **Import** and choose the file. It can have any name.
+
+| | Systems |
+|---|---|
+| Needed for every game | Sega CD, PlayStation 2, PC-FX, 3DO, ColecoVision, Intellivision |
+| Needed for some games | Famicom Disk System, Saturn (multi-disc), TurboGrafx-CD, Amiga, Arcade (Neo Geo and PolyGame Master) |
+| Optional, but games run better with one | PlayStation, Saturn |
 
 ## RetroAchievements
 

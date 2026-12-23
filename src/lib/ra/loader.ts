@@ -1,4 +1,5 @@
 import { CORES_REQUIRING_JSPI, CORES_REQUIRING_THREADS, CORES_REQUIRING_WEBGL2 } from '@/lib/ra/cores';
+import { PCSX2_ASSETS } from '@/lib/ra/pcsx2';
 import type { CoreInfo, CoreVariant, ModuleFactory, ResolvedCore } from '@/lib/ra/types';
 import { once } from '@/lib/utils';
 
@@ -15,6 +16,7 @@ type SevenZipFactory = (opts: object) => Promise<SevenZipModule>;
 declare global {
     interface Window {
         EJS_Runtime?: ModuleFactory;
+        PCSX2?: ModuleFactory;
         SevenZip?: SevenZipFactory;
     }
 }
@@ -163,11 +165,29 @@ export function disposeCoreScripts(): void {
     liveBlobUrls.clear();
 }
 
+const PCSX2_INFO: CoreInfo = {
+    name: 'pcsx2',
+    extensions: ['iso', 'bin', 'img', 'chd', 'cso', 'zso', 'gz'],
+    save: 'ps2',
+    repo: 'https://github.com/TabStationToo/TabStationToo',
+};
+
+/** PCSX2 comes as plain files, which its workers load by URL, rather than as an archive. */
+async function loadPCSX2(): Promise<ResolvedCore> {
+    const moduleFactory = await loadGlobalScript(`${PCSX2_ASSETS}pcsx2-wasm.js`, 'PCSX2');
+    coreInfoByName.set('pcsx2', PCSX2_INFO);
+    return { libretroName: 'pcsx2', coreInfo: PCSX2_INFO, moduleFactory, locateFile: file => PCSX2_ASSETS + file };
+}
+
 export async function loadCore(
     libretroName: string,
     onProgress?: (msg: string) => void,
 ): Promise<ResolvedCore> {
     const variant = pickVariant(libretroName);
+    if (libretroName === 'pcsx2') {
+        onProgress?.(`Loading ${libretroName}…`);
+        return loadPCSX2();
+    }
     const archiveUrl = `/cores/${libretroName}${VARIANT_SUFFIX[variant]}-wasm.data`;
 
     onProgress?.(`Loading ${libretroName} (${variant})…`);
@@ -200,5 +220,12 @@ export async function loadCore(
     const moduleFactory = await injectScript(jsBlobUrl, archiveUrl);
 
     coreInfoByName.set(libretroName, coreInfo);
-    return { libretroName, coreInfo, moduleFactory, wasmUrl };
+    return {
+        libretroName, coreInfo, moduleFactory,
+        locateFile: file => {
+            if (file.endsWith('.wasm')) return wasmUrl;
+            if (file.endsWith('.worker.js')) return wasmUrl.replace(/\.wasm$/, '.worker.js');
+            return file;
+        },
+    };
 }

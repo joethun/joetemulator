@@ -23,7 +23,7 @@ export const DiscsPanel = memo(({ getDiscInfo, onSetDisc }: DiscsPanelProps) => 
     };
 
     return (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-w-[40rem]">
+        <div className="start-tile-sm grid grid-cols-2 sm:grid-cols-4 gap-2 max-w-[40rem]">
             {Array.from({ length: info.count }, (_, i) => {
                 const active = i === info.current;
                 return (

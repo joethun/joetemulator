@@ -74,7 +74,7 @@ export const GamePage = memo(function GamePage({
                     So no cover is wider than the button, and the button and
                     the column stay the same size from game to game, lined up
                     with the back button. */}
-                <aside className="flex flex-col gap-4 md:gap-5 shrink-0 [--cover-size:11rem] sm:[--cover-size:14rem] md:[--cover-size:min(48dvh,26rem,25vw)] sm:w-(--cover-size)">
+                <aside className="md:start-tile flex flex-col gap-4 md:gap-5 shrink-0 [--cover-size:11rem] sm:[--cover-size:14rem] md:[--cover-size:min(48dvh,26rem,25vw)] sm:w-(--cover-size)">
                     <div
                         className={`relative self-center shrink-0 ${aspect > 1 ? 'w-(--cover-size)' : 'h-(--cover-size)'} bg-surface metro-enter overflow-hidden`}
                         style={{ aspectRatio: aspect, animationDelay: '0.05s' }}

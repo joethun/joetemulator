@@ -1,6 +1,7 @@
 import { getSystemNameByCore } from '@/lib/constants';
 import { computeRomCrc } from '@/lib/crc32';
 import { isDolphinSystem, readNintendoDisc } from '@/lib/nintendo-disc';
+import { isPS2, readPS2Disc } from '@/lib/ps2-disc';
 import { stripExt } from '@/lib/utils';
 import { openZipEntry, readZipDirectory } from '@/lib/zip';
 
@@ -71,6 +72,15 @@ export async function extractRomFromZip(file: File): Promise<{ name: string; byt
     }
 }
 
+/** Systems with discs of several GB, which are read a part at a time rather than loaded. */
+export const hasBigDiscs = (core: string | undefined): boolean => isDolphinSystem(core) || isPS2(core);
+
+/** What a big disc's DAT lists it by: a PlayStation 2 game's serial, or the first
+ *  four characters of a GameCube or Wii game's code. */
+const readDiscKey = async (disc: File, core: string): Promise<string | null | undefined> => isPS2(core)
+    ? (await readPS2Disc(disc))?.serial
+    : (await readNintendoDisc(disc))?.id.slice(0, 4).toLowerCase();
+
 // CRC matching is skipped for roms larger than this.
 const MAX_CRC_BYTES = 516 * 1024 * 1024;
 
@@ -108,6 +118,7 @@ const LR_MAP: Record<string, string> = {
     '32X': 'Sega - 32X',
     'Saturn': 'Sega - Saturn',
     'PS1': 'Sony - PlayStation',
+    'PS2': 'Sony - PlayStation 2',
     'PSP': 'Sony - PlayStation Portable',
     '2600': 'Atari - 2600',
     '5200': 'Atari - 5200',
@@ -205,11 +216,10 @@ export async function calculateAutoCoverArt(rom: File, fileName: string, core: s
     if (!datMap) return null;
 
     try {
-        // GameCube and Wii discs are too big to hash, but carry their game code:
-        // their DATs are keyed by its first four characters.
-        if (isDolphinSystem(core)) {
-            const code = (await readNintendoDisc(rom))?.id.slice(0, 4).toLowerCase();
-            const name = (code && datMap[code]) || findByName(stripParenTags(stripExt(fileName)), datMap);
+        // Too big to hash, but they say which game they are.
+        if (hasBigDiscs(core)) {
+            const key = await readDiscKey(rom, core);
+            const name = (key && datMap[key]) || findByName(stripParenTags(stripExt(fileName)), datMap);
             return name ? libretroCoverUrl(lrSys, name) : null;
         }
 

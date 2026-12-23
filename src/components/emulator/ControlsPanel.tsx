@@ -344,7 +344,8 @@ export const ControlsPanel = memo(({
 
     return (
         <div className="flex flex-col gap-6 min-w-0">
-            <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+            {/* As tall without the player buttons as with them, so the tabs stay put; and higher by the room that leaves above their text. */}
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 min-h-9 -mt-1">
                 <Pivot items={MODES} active={mode} onSelect={changeMode} ariaLabel="Bindings" />
                 {maxPlayers > 1 && mode !== 'hotkeys' && (
                     <div className="flex items-center gap-2" role="group" aria-label="Player">

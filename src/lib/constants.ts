@@ -8,7 +8,7 @@ export const SYSTEM_PICKER: Record<string, Record<string, string>> = {
     "Master System": "segaMS", "Genesis": "segaMD",
     "Game Gear": "genesis_plus_gx", "CD": "segaCD", "32X": "sega32x", "Saturn": "segaSaturn",
   },
-  "Sony": { "PS1": "psx", "PSP": "psp" },
+  "Sony": { "PS1": "psx", "PS2": "ps2", "PSP": "psp" },
   "Atari": {
     "2600": "atari2600", "5200": "atari5200", "7800": "atari7800",
     "Lynx": "lynx", "Jaguar": "jaguar",
@@ -58,6 +58,7 @@ const SYSTEM_ASPECT_RATIOS: Record<string, number> = {
 
   // Sony
   "PS1": 1.0,
+  "PS2": 0.704,
   "PSP": 0.579,
 
   // Atari & PC & Arcade

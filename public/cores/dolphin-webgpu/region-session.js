@@ -10,18 +10,14 @@ export function regionSession(busy, prepare, enable) {
   // Close the lazy worker permanently without cancelling CPU translation.
   const warmup = regionWarmup(signal);
   let status = {state:'preparing'};
+  let live;
   const start = performance.now();
   async function access() {
     while (!signal.aborted && busy()) await new Promise(resolve => setTimeout(resolve, 10));
     signal.throwIfAborted();
   }
   async function run() {
-    let result;
-    try {
-      result = await prepare(signal, access, warmup);
-    } finally {
-      warmup.close();
-    }
+    const result = await prepare(signal, access, warmup);
     await access();
     const {done, totals, stale} = result ?? {};
     // The pinned optimizer can return without a completion event on fatal
@@ -33,7 +29,11 @@ export function regionSession(busy, prepare, enable) {
     status = {state:ready ? 'ready' : 'fallback', ...totals, stale,
       total:done?.total, compiled:done?.compiled, refused:done?.refused,
       deferred:done?.deferred, ms:Math.round(performance.now() - start)};
+    live = result?.live;
+    // More to compile may come for as long as the session lasts, even when the
+    // boot executable gave nothing.
+    await result?.follow?.();
   }
-  void run().catch(() => { status = {state:'failed'}; });
-  return {metrics:() => status, stopWarmup:warmup.close, close:() => controller.abort()};
+  void run().catch(() => { status = {...status, state:'failed'}; }).finally(warmup.close);
+  return {metrics:() => ({...status, ...live?.()}), stopWarmup:warmup.close, close:() => controller.abort()};
 }

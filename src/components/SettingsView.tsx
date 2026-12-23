@@ -4,6 +4,7 @@ import { memo } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { ChipButton, SettingsCard, SettingItem, SettingRow } from '@/components/SettingsCard';
 import type { AppSettings } from '@/hooks/useAppSettings';
+import { BiosSettings } from '@/components/BiosSettings';
 import { RetroAchievementsSettings } from '@/components/cheevos/RetroAchievementsSettings';
 import { NavCard } from '@/components/emulator/shared';
 import { PixelDuck } from '@/components/PixelDuck';
@@ -31,7 +32,7 @@ interface SettingsPageProps {
 export function SettingsPage({ settings, section, onSection }: SettingsPageProps) {
     return (
         <div className="px-5 md:px-12 pb-10 md:pb-16 max-w-3xl">
-            <Pivot items={SECTIONS} active={section} onSelect={onSection} ariaLabel="Settings sections" className="mb-8" />
+            <Pivot items={SECTIONS} active={section} onSelect={onSection} ariaLabel="Settings sections" className="mb-6 md:mb-8" />
             <div key={section} className="metro-enter">
                 {section === 'theme' && (
                     <ThemeGrid
@@ -40,6 +41,7 @@ export function SettingsPage({ settings, section, onSection }: SettingsPageProps
                     />
                 )}
                 {section === 'saves' && <SaveSettings settings={settings} />}
+                {section === 'bios' && <BiosSettings />}
                 {section === 'achievements' && (
                     <RetroAchievementsSettings
                         enabled={settings.raEnabled} onToggleEnabled={() => settings.setRaEnabled(!settings.raEnabled)}
@@ -63,7 +65,7 @@ const SaveSettings = memo(({ settings }: { settings: AppSettings }) => {
     } = settings;
 
     return (
-        <div className="-mt-5">
+        <div>
             <SettingsCard title="what to keep" description="Choose which kinds of save are stored for each game." isExpanded>
                 <SettingItem label="Save states" checked={saveStatesEnabled} onToggle={() => setSaveStatesEnabled(!saveStatesEnabled)} />
                 <SettingItem label="In-game saves" checked={saveFilesEnabled} onToggle={() => setSaveFilesEnabled(!saveFilesEnabled)} />
@@ -115,8 +117,8 @@ SaveSettings.displayName = 'SaveSettings';
 
 function About() {
     return (
-        <div>
-            <div className="flex items-center gap-4 pb-6">
+        <div className="start-tile">
+            <div className="flex items-start sm:items-center gap-4 pb-6">
                 <span className="w-16 h-16 bg-accent flex items-center justify-center shrink-0 duck-hover">
                     <PixelDuck scale={3} />
                 </span>

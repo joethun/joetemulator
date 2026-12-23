@@ -147,6 +147,9 @@ export class GameController {
     /** The canvas holds just the picture, stretched to fill it, rather than having bars around it. */
     protected get fillsCanvas(): boolean { return false; }
 
+    /** The core draws in software, which is slow, for lack of WebGPU. */
+    get slowVideo(): boolean { return false; }
+
     /** Copy the picture for a save's thumbnail. See snapshotCover. */
     snapshot(): HTMLCanvasElement | null {
         return snapshotCover(this.videoCanvas, this.getDisplayAspect(), this.fillsCanvas);

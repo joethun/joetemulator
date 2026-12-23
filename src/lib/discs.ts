@@ -1,3 +1,4 @@
+import { isBiosName } from '@/lib/bios';
 import { fileExt, isJunkPath, normalizeTitle } from '@/lib/files';
 import { NINTENDO_DISC_EXTS } from '@/lib/nintendo-disc';
 import { openZipEntry, readZipDirectory } from '@/lib/zip';
@@ -132,15 +133,17 @@ export const IGNORABLE_EXTS = new Set([
  * If `file` is a zip of CD-image files (a zipped disc set), list its disc
  * entries in playlist order, titled after the zip itself — cores read cue/chd
  * files from the FS, not zips, so the discs upload as one game. Readme/art
- * extras are dropped. Nothing is extracted or even fully read here: only the
- * zip's central directory is parsed (ranged reads, a few KB), so the system
- * picker can open immediately; extraction happens later via zippedDiscSources.
- * Returns null when the file isn't a listable zip or holds any other content
- * (DOS games, zipped cartridge ROMs): those keep today's behavior of being
- * stored whole.
+ * extras are dropped, and so is a BIOS: those are imported in the settings
+ * (bios.ts), and would pass for a disc here. Nothing is extracted or even
+ * fully read here: only the zip's central directory is parsed (ranged reads, a
+ * few KB), so the system picker can open immediately; extraction happens later
+ * via zippedDiscSources. Returns null when the file isn't a listable zip or
+ * holds any other content (DOS games, zipped cartridge ROMs): those keep
+ * today's behavior of being stored whole.
  */
 export async function listZippedDiscs(file: File): Promise<DiscSet<ZipDiscRef> | null> {
-    const entries = (await readZipDirectory(file))?.filter(e => !isJunkPath(e.path));
+    const entries = (await readZipDirectory(file))
+        ?.filter(e => !isJunkPath(e.path) && !isBiosName(e.path.split('/').pop() ?? e.path));
     if (!entries) return null;
 
     const discs = entries.filter(e => DISC_EXTS.has(fileExt(e.path)));

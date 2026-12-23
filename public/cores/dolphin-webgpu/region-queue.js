@@ -7,6 +7,7 @@ const address = n => word(n) && !(n & 3);
 export function createRegionQueue(core, quote) {
   let modules = 0, entries = 0, bytes = 0, codeBytes = 0;
   let declined = 0, invalid = 0;
+  let last;
   function submit({bytes:code, entries:targets, members, layout}, [ram, l1]) {
     if (!(code instanceof Uint8Array) || !Array.isArray(targets) || !Array.isArray(members) ||
         !layout || !word(layout) || !ram || !l1 || !word(ram) || !word(l1)) return 'invalid';
@@ -55,17 +56,33 @@ export function createRegionQueue(core, quote) {
       bytes += size;
       codeBytes += code.length;
       entries += targets.length;
+      last = {bytes:size, codeBytes:code.length, entries:targets.length};
       return 'accepted';
     } finally {
       core._free(ptr);
     }
   }
   return {
+    // Whether the session's budget takes a region: now, and with nothing else in it.
+    fits:({bytes:code, entries:targets, members}, alone = false) => quote(...alone ? [0, 0, 0] : [modules, entries, bytes],
+      code.length, targets.length, members.reduce((n, {ranges}) => n + ranges.length, 0), members.length) > 0,
     push(region, bases) {
       const result = submit(region, bases);
       if (result === 'invalid') ++invalid;
       if (result === 'declined') ++declined;
       return result === 'accepted';
+    },
+    // Leaves a region out without asking.
+    decline() { ++declined; },
+    // What the region just accepted takes from the session's budget.
+    charge:() => last,
+    // Gives that back once the game has rewritten the region's code, when the CPU
+    // lets go of it too, or the region was given up for others.
+    release(charge) {
+      --modules;
+      bytes -= charge.bytes;
+      codeBytes -= charge.codeBytes;
+      entries -= charge.entries;
     },
     snapshot:() => ({modules, entries, bytes, codeBytes, declined, invalid})
   };

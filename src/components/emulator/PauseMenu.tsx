@@ -176,7 +176,7 @@ export const PauseMenu = memo(({
                             </h3>
                             {active === 'achievements' && raGameId ? <RetroAchievementsPageButton gameId={raGameId} /> : null}
                         </div>
-                        <div className="flex-1 min-h-0 flex flex-col mt-6">
+                        <div className="flex-1 min-h-0 flex flex-col mt-6 md:mt-8">
                             {active === 'saves' ? (
                                 <SaveStatesPanel
                                     gameName={gameName}

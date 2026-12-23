@@ -21,7 +21,7 @@ export function regionWarmup(signal, spawn = startWorker) {
     clearTimeout(timer);
     worker?.terminate();
     worker = undefined;
-    pending.length = 0;
+    for (const {resolve} of pending.splice(0)) resolve(false);
   }
   if (signal.aborted) close();
   else signal.addEventListener('abort', close, {once:true});
@@ -30,13 +30,16 @@ export function regionWarmup(signal, spawn = startWorker) {
     if (stopped) return;
     if (!pending.length || data !== true) return close();
     ++warmed;
-    bytes -= pending.shift();
+    const {length, resolve} = pending.shift();
+    bytes -= length;
+    resolve(true);
     clearTimeout(timer);
     if (pending.length) timer = setTimeout(close, stallMs);
   }
 
+  // Resolves once the region is compiled, or at once when it won't be.
   function offer(code) {
-    if (stopped || pending.length >= maxPending || code.byteLength > maxBytes - bytes) return;
+    if (stopped || pending.length >= maxPending || code.byteLength > maxBytes - bytes) return Promise.resolve(false);
     try {
       if (!worker) {
         worker = spawn();
@@ -47,13 +50,17 @@ export function regionWarmup(signal, spawn = startWorker) {
       // Never transfer the translator's buffer, surrounding bytes or a heap.
       const copy = new Uint8Array(code);
       if (!pending.length) timer = setTimeout(close, stallMs);
-      bytes += copy.byteLength;
-      pending.push(copy.byteLength);
+      const {promise, resolve} = Promise.withResolvers();
+      const {length} = copy;
+      bytes += length;
+      pending.push({length, resolve});
       worker.postMessage(copy, [copy.buffer]);
+      return promise;
     } catch {
       // A blocked worker or allocation failure leaves the CPU path intact.
       close();
+      return Promise.resolve(false);
     }
   }
-  return {offer, close, completed:() => warmed};
+  return {offer, close, completed:() => warmed, closed:() => stopped};
 }

@@ -29,6 +29,14 @@ const TWO_STICKS: ButtonDef[] = [
     b(23, 'R STICK UP'), b(22, 'R STICK DOWN'), b(21, 'R STICK LEFT'), b(20, 'R STICK RIGHT'),
 ];
 
+/** What both PlayStation controllers have besides their sticks. */
+const PLAYSTATION: ButtonDef[] = [
+    b(9, 'TRIANGLE'), b(1, 'SQUARE'), b(0, 'CROSS'), b(8, 'CIRCLE'),
+    b(2, 'SELECT'), b(3, 'START'),
+    ...DPAD,
+    b(10, 'L1'), b(11, 'R1'), b(12, 'L2'), b(13, 'R2'),
+];
+
 const WII_REMOTE: ButtonDef[] = [
     b(8, 'A'), b(0, 'B'), b(13, 'B (TRIGGER)'), b(1, '1'), b(9, '2'),
     b(2, 'MINUS'), b(3, 'PLUS'), b(14, 'HOME'), b(11, 'SHAKE'), b(15, 'CENTER POINTER'),
@@ -194,13 +202,8 @@ const SCHEMES: Record<string, ButtonDef[]> = {
         b(10, 'L'), b(11, 'R'),
         b(19, 'STICK UP'), b(18, 'STICK DOWN'), b(17, 'STICK LEFT'), b(16, 'STICK RIGHT'),
     ],
-    psx: [
-        b(9, 'TRIANGLE'), b(1, 'SQUARE'), b(0, 'CROSS'), b(8, 'CIRCLE'),
-        b(2, 'SELECT'), b(3, 'START'),
-        ...DPAD,
-        b(10, 'L1'), b(11, 'R1'), b(12, 'L2'), b(13, 'R2'),
-        ...TWO_STICKS,
-    ],
+    psx: [...PLAYSTATION, ...TWO_STICKS],
+    ps2: [...PLAYSTATION, b(14, 'L3'), b(15, 'R3'), ...TWO_STICKS],
     arcade: ARCADE,
     mame: ARCADE,
     default: [

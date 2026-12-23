@@ -71,10 +71,10 @@ interface NavCardProps {
     padId?: string;
 }
 
-/** A Windows Phone list item: big title, subtle line under it, optional small tile. */
+/** A Windows Phone list item: big title, subtle line under it, optional small tile. The first in a list starts right at its top. */
 export function NavCard({ title, subtitle, idx, leadingIcon: Leading, trailingIcon: Trailing, onClick, href, danger, padId }: NavCardProps) {
     // A controller lights the title as hover does: in the accent, or for a destructive item in a brighter red.
-    const className = 'pad-hover group w-full flex items-center gap-4 py-3 pr-2 text-left metro-enter';
+    const className = 'pad-hover group w-full flex items-center gap-4 py-3 first:pt-0 pr-2 text-left metro-enter';
     const style = { animationDelay: stagger(idx, 0.05) };
 
     const content = (

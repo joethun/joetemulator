@@ -4,6 +4,7 @@ import { opfsDir, readFile, removeFiles, writeFile } from '@/lib/opfs';
 import { fileExt, looksLikeZip } from '@/lib/files';
 import { buildZip, openZipEntry, readZipDirectory } from '@/lib/zip';
 import { gciToSaves, isSavesZip } from '@/lib/ra/dolphin-saves';
+import { CARD_BYTES } from '@/lib/ra/pcsx2';
 
 const STATE_TS_PREFIX = 'ejs_state_ts_';
 const STATE_COVER_ASPECT_PREFIX = 'ejs_state_cover_aspect_';
@@ -265,7 +266,8 @@ export async function getStateBytes(key: string, kind: SaveKind = 'state'): Prom
 export async function putStateBytes(key: string, bytes: Uint8Array, kind: SaveKind = 'state'): Promise<boolean> {
     try {
         const stored = kind === 'state' && bytes.length >= COMPRESS_FROM_BYTES
-            ? await pipeBytes(bytes, new CompressionStream('gzip')) : bytes;
+            // PCSX2's are zips already.
+            && !looksLikeZip(bytes) ? await pipeBytes(bytes, new CompressionStream('gzip')) : bytes;
         await writeFile(await getDir(), slotFile(key, dataExt(kind)), stored);
     }
     catch (e) { console.error('write state failed:', e); return false; }
@@ -609,9 +611,10 @@ const BUNDLE_THUMB_ENTRY = 'thumb.png';
 /**
  * Battery-save extensions other emulators write: .sav (most), .srm
  * (RetroArch), .dsv (DeSmuME), .eep/.fla/.sra/.mpk (N64 by chip), .mcr/.mcd
- * (PlayStation memory cards), .bkr/.brm (Saturn/Sega CD backup RAM).
+ * (PlayStation memory cards), .ps2 (PCSX2 memory cards), .bkr/.brm (Saturn/Sega
+ * CD backup RAM).
  */
-const SAVE_FILE_EXTS = new Set(['sav', 'srm', 'dsv', 'eep', 'fla', 'sra', 'mpk', 'mcr', 'mcd', 'bkr', 'brm']);
+const SAVE_FILE_EXTS = new Set(['sav', 'srm', 'dsv', 'eep', 'fla', 'sra', 'mpk', 'mcr', 'mcd', 'ps2', 'bkr', 'brm']);
 
 async function unpackImportFile(file: File): Promise<{ kind: SaveKind; data: Uint8Array; thumbnail: Blob | null }> {
     const buf = await file.arrayBuffer();
@@ -680,7 +683,7 @@ export async function downloadState(gameName: string, key: string, savedAt: Date
         // Wii saves are zips of a game's files (DiscSaves).
         const save = await getStateBytes(key, 'save');
         if (!save) return;
-        const ext = looksLikeZip(save.subarray(0, 4)) ? '.zip' : SAVE_EXT;
+        const ext = looksLikeZip(save.subarray(0, 4)) ? '.zip' : save.length === CARD_BYTES ? '.ps2' : SAVE_EXT;
         triggerDownload(new Blob([save as Uint8Array<ArrayBuffer>]), `${gameName}${ext}`);
         return;
     }

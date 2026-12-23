@@ -133,6 +133,18 @@ input::placeholder {
   pointer-events: none;
 }
 
+/* ---------- Where pages start ----------
+   Letters sit a little below the top of their line, but a tile, a picture or a
+   button fills its box. So a page that opens with one would look closer to the
+   tabs above than the pages beside it that open with text. These start it level
+   with the letters: of a title, or (-sm) of small text. */
+@utility start-tile {
+  padding-top: 6px;
+}
+@utility start-tile-sm {
+  padding-top: 3px;
+}
+
 /* ---------- Motion ----------
    Metro motion is quick and directional: content slides in from the right
    along one easing curve, panels dock in from the edge, nothing bounces. */

@@ -117,7 +117,8 @@ export const SaveStatesPanel = memo(({
         <div className="flex flex-col gap-6 flex-1 min-h-0 min-w-0">
             <input ref={importRef} type="file" className="hidden" onChange={handleImport} />
 
-            <div className="flex items-center justify-between gap-4 shrink-0">
+            {/* The button makes this row taller than its text, so it starts a little higher to keep the text in place. */}
+            <div className="flex items-center justify-between gap-4 shrink-0 -mt-1">
                 <Pivot
                     items={KINDS.map(kind => ({ key: kind, label: KIND_UI[kind].label }))}
                     active={tab}
@@ -131,7 +132,7 @@ export const SaveStatesPanel = memo(({
             <div className="flex-1 overflow-y-auto min-h-0">
                 <div className="flex flex-col min-w-0 h-full" style={{ minHeight: '240px' }}>
                     {loading ? null : shown.length === 0 ? (
-                        <EmptyState icon={KIND_UI[tab].icon} title={KIND_UI[tab].emptyTitle} text={KIND_UI[tab].emptyText} className="py-6" />
+                        <EmptyState icon={KIND_UI[tab].icon} title={KIND_UI[tab].emptyTitle} text={KIND_UI[tab].emptyText} />
                     ) : (
                         <div key={tab} className="flex flex-col gap-8 pb-2">
                             {groupByDay(shown).map(({ label, items }) => (
