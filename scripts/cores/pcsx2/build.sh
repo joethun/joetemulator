@@ -4,14 +4,15 @@
 #
 # The source is https://github.com/TabStationToo/TabStationToo (PCSX2 compiled to
 # WebAssembly, GPL-3.0) plus joetemulator.patch, which makes the module a factory
-# like the other cores' and exports pause, fast-forward and reset. The patch also
-# speeds up the games PCSX2 runs without MTVU, such as PaRappa the Rapper 2: it
-# compiles their VU1 code, which was interpreted, and skips their waits for DMA.
-# Games PCSX2 runs without clamping, such as Hitman: Blood Money, get their VU code
-# compiled too, only where it's worth it, and VU0 runs a program in one go while VIF0
-# waits for it. Waits for the clock are skipped. A save state is compressed while the
-# game goes on. A VU register minus itself is 0, as on the console, where Hitman's
-# picture stood still. No BIOS is included: the app asks for the user's own.
+# like the other cores' and exports pause, fast-forward, reset and memory reads for
+# achievements. The patch also speeds up the games PCSX2 runs without MTVU, such as
+# PaRappa the Rapper 2: it compiles their VU1 code, which was interpreted, and skips
+# their waits for DMA. Games PCSX2 runs without clamping, such as Hitman: Blood
+# Money, get their VU code compiled too, only where it's worth it, and VU0 runs a
+# program in one go while VIF0 waits for it. Waits for the clock are skipped. A save
+# state is compressed while the game goes on. A VU register minus itself is 0, as on
+# the console, where Hitman's picture stood still. No BIOS is included: the app asks
+# for the user's own.
 #
 # Usage: scripts/cores/pcsx2/build.sh
 #

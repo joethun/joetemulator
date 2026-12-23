@@ -11,6 +11,7 @@ const SYSTEM_CONSOLE: Record<string, number> = {
     gba: 5,
     n64: 2,
     gamecube: 16,
+    wii: 19,
     melonds: 18,
     vb: 28,
     segaMS: 11,
@@ -20,6 +21,7 @@ const SYSTEM_CONSOLE: Record<string, number> = {
     sega32x: 10,
     segaSaturn: 39,
     psx: 12,
+    ps2: 21,
     psp: 41,
     atari2600: 25,
     atari5200: 50,
@@ -80,3 +82,11 @@ const LIBRARY_NAMES: Record<string, string> = {
 
 export const libraryNameFor = (libretroName: string): string =>
     LIBRARY_NAMES[libretroName] ?? libretroName;
+
+/**
+ * Whether hardcore bans an option rcheevos has no rule for. It only knows
+ * libretro cores, which PCSX2 isn't. PCSX2's own hardcore mode doesn't let the
+ * console's CPU run slower, as that can slow the game down.
+ */
+export const isBannedInHardcore = (key: string, value: string): boolean =>
+    key === 'pcsx2_cpu_underclock' && value !== 'off';

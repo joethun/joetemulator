@@ -222,6 +222,12 @@ export class WiiRemotes {
     // The mouse is the first player's pointer, its buttons A and B.
     private onMouseMove = (e: MouseEvent): void => {
         const box = this.canvas.getBoundingClientRect();
+        if (document.pointerLockElement === this.canvas) {
+            // The cursor stays put then, so move the pointer as far as it would have.
+            const { x, y } = this.pointers[0];
+            this.point(0, x + (e.movementX / box.width) * 2, y - (e.movementY / box.height) * 2);
+            return;
+        }
         this.point(0,
             ((e.clientX - box.left) / box.width) * 2 - 1,
             1 - ((e.clientY - box.top) / box.height) * 2);

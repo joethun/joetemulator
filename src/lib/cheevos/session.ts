@@ -1,6 +1,6 @@
 import { cheevos, CheevosError, type MemorySource } from '@/lib/cheevos/client';
 import { unpackForHashing } from '@/lib/cheevos/archive';
-import { consoleIdFor, libraryNameFor } from '@/lib/cheevos/consoles';
+import { consoleIdFor, isBannedInHardcore, libraryNameFor } from '@/lib/cheevos/consoles';
 import { RAM_BLOCK_IDS, type MemoryInfoFn, type MemoryReadFn } from '@/lib/cheevos/memory';
 import {
     CHEEVOS_MESSAGE, cacheHash, clearCredentials, getCheevosState, isHardcoreLocked, patchCheevosState,
@@ -46,11 +46,13 @@ const IDLE_INTERVAL_MS = 1000;
 const POINTER_CHECK_FRAMES = 300;
 const PROGRESS_VISIBLE_MS = 2500;
 const PSP_CONSOLE_ID = 41;
+const PS2_CONSOLE_ID = 21;
 
-/** Image formats rcheevos can't hash (CHD is handled by rcw_chd.c). A .pbp
- *  is only hashable for PSP (whole-file MD5), not as a PSX disc image. */
+/** Image formats rcheevos can't hash (CHD is handled by rcw_chd.c). A .cso is
+ *  only decompressed for PS2 (ps2DiscContents), and a .pbp only hashable for
+ *  PSP (whole-file MD5), not as a PSX disc image. */
 const isUnhashable = (ext: string, consoleId: number) =>
-    ext === 'cso' || (ext === 'pbp' && consoleId !== PSP_CONSOLE_ID);
+    (ext === 'cso' && consoleId !== PS2_CONSOLE_ID) || (ext === 'pbp' && consoleId !== PSP_CONSOLE_ID);
 
 const upsertById = <T extends { id: number }>(list: T[], item: T): T[] => [...list.filter(x => x.id !== item.id), item];
 const removeById = <T extends { id: number }>(list: T[], id: number): T[] => list.filter(x => x.id !== id);
@@ -76,6 +78,8 @@ export class CheevosSession {
     private pendingProgress: Uint8Array | null | undefined;
     /** Refined once an archived ROM is unpacked (a zipped .gbc is GBC, not GB). */
     private consoleId: number | null;
+    /** What a disc swap is identified by. */
+    private files: GameFile[] = [];
 
     constructor(private readonly opts: CheevosSessionOptions) {
         const bootName = opts.files[0]?.name ?? opts.bootPath;
@@ -116,8 +120,8 @@ export class CheevosSession {
     /** The core swapped to playlist entry `index`; re-identify for RA. */
     async changeDisc(index: number): Promise<void> {
         const name = this.opts.discs[index];
-        if (!this.active || !name) return;
-        const res = await cheevos.changeMedia('/' + name);
+        if (!this.active || !name || this.consoleId == null) return;
+        const res = await cheevos.changeMedia(this.consoleId, '/' + name, this.files);
         if (res.result !== 0) {
             pushCheevosToast({ kind: 'error', title: 'Disc not recognized', description: res.error ?? 'Achievements are disabled for this disc.' });
         }
@@ -126,7 +130,8 @@ export class CheevosSession {
     /** Null when the option may change; otherwise the reason it can't in hardcore. */
     checkCoreOption(key: string, value: string): string | null {
         if (!this.hardcoreLocked || this.consoleId == null) return null;
-        return cheevos.isSettingAllowed(libraryNameFor(this.opts.libretroName), this.consoleId, key, value)
+        return !isBannedInHardcore(key, value)
+            && cheevos.isSettingAllowed(libraryNameFor(this.opts.libretroName), this.consoleId, key, value)
             ? null
             : `${key} = ${value} is not allowed in hardcore mode`;
     }
@@ -162,7 +167,6 @@ export class CheevosSession {
         if (blocked) return this.fail('unsupported', `.${blocked} images can't be identified for achievements. Use .chd, .cue/.bin or .iso.`);
 
         cheevos.setHardcore(opts.hardcore);
-        cheevos.setFiles(files);
         this.unsubscribe = cheevos.onEvent(e => this.handleEvent(e));
 
         // Evaluate frames from now on; rc_client ignores do_frame until loaded.
@@ -180,10 +184,10 @@ export class CheevosSession {
             consoleId,
             bootName: files[0]?.name ?? bootPath,
         };
-        const res = await cheevos.loadGame(consoleId, bootPath, source);
+        const res = await cheevos.loadGame(consoleId, bootPath, files, source);
         if (this.disposed) return;
         // Only a disc swap hashes again; don't hold an unpacked ROM all session.
-        if (!opts.discs.length) cheevos.setFiles([]);
+        if (opts.discs.length) this.files = files;
 
         if (res.result === RC_NO_GAME_LOADED) return this.fail('unknown-game', CHEEVOS_MESSAGE.unknownGame);
         if (res.result !== 0) return this.fail('error', res.error ?? 'Could not load achievements.');

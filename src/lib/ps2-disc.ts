@@ -1,3 +1,5 @@
+import { PagedFile } from '@/lib/paged-file';
+
 /** The systems PCSX2 runs. */
 export const isPS2 = (system: string | undefined): boolean => system === 'ps2';
 
@@ -57,6 +59,29 @@ function csoReader(image: Blob, header: DataView): SectorReader {
     };
 }
 
+/** Opens a disc image, compressed or not. `size` is the disc's. */
+async function openImage(image: Blob): Promise<{ read: SectorReader; size: number }> {
+    const header = await bytesOf(image.slice(0, 0x18));
+    if (ascii(header.subarray(0, 4)) === 'CISO') {
+        const view = viewOf(header);
+        return { read: csoReader(image, view), size: Number(view.getBigUint64(8, true)) };
+    }
+    return {
+        read: (sector, count) => bytesOf(image.slice(sector * SECTOR, (sector + count) * SECTOR)),
+        size: image.size,
+    };
+}
+
+/** What's on a disc, for achievements to identify it by. */
+export function ps2DiscContents(image: Blob): PagedFile {
+    let opened: ReturnType<typeof openImage> | null = null;
+    return new PagedFile(async (offset, length) => {
+        const { read, size } = await (opened ??= openImage(image));
+        const sectors = Math.max(0, Math.ceil((Math.min(offset + length, size) - offset) / SECTOR));
+        return { bytes: sectors ? await read(offset / SECTOR, sectors) : new Uint8Array(0), size };
+    });
+}
+
 /** Extent and size of a file in the disc's root directory. */
 async function findInRoot(read: SectorReader, name: string): Promise<{ sector: number; size: number } | null> {
     const volume = await read(VOLUME_SECTOR, 1);
@@ -86,10 +111,7 @@ async function findInRoot(read: SectorReader, name: string): Promise<{ sector: n
  */
 export async function readPS2Disc(image: Blob): Promise<PS2Disc | null> {
     try {
-        const header = await bytesOf(image.slice(0, 0x18));
-        const read: SectorReader = ascii(header.subarray(0, 4)) === 'CISO'
-            ? csoReader(image, viewOf(header))
-            : (sector, count) => bytesOf(image.slice(sector * SECTOR, (sector + count) * SECTOR));
+        const { read } = await openImage(image);
         const config = await findInRoot(read, 'SYSTEM.CNF');
         if (!config) return null;
         const text = ascii((await read(config.sector, 1)).subarray(0, config.size));

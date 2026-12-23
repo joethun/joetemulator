@@ -243,7 +243,7 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
     // synthetic click (if the browser fires one) can't double-toggle the bar.
     const handleCanvasClick = () => {
         const canvas = canvasRef.current;
-        if (!canvas || isLoading || anyPanelOpen || isTouch || pointerIsMouse) return;
+        if (!canvas || isLoading || anyPanelOpen || isTouch) return;
         if (document.pointerLockElement === canvas) return;
         // why: rejection (browser refusal, sandbox restriction) is non-fatal — keep gameplay going.
         const result = canvas.requestPointerLock();

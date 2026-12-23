@@ -86,7 +86,12 @@ export function detectDiscSet<T extends { name: string }>(files: T[]): DiscSet<T
 }
 
 /** A file's contents: plain bytes, or something that reads itself in pieces. */
-export type FileContents = Pick<Uint8Array, 'length' | 'subarray'>;
+export type FileContents = Pick<Uint8Array, 'length' | 'subarray'> & {
+    /** Get what reads so far found missing (PagedFile). False when nothing was. */
+    load?(): Promise<boolean>;
+    /** Let go of what was loaded. */
+    release?(): void;
+};
 
 /** One of the files a game is made of. */
 export interface GameFile { name: string; bytes: FileContents }

@@ -6,7 +6,7 @@
 # The source is https://github.com/MoonlarkStudios/dolphin-web, which pins
 # everything else (Dolphin, wasm-dolphin, RetroArch, Emscripten, Rust), plus
 # joetemulator.patch: Wii discs and remotes, discs streamed from storage,
-# fast-forward, disc swaps, memory reads for achievements, memory cards that
+# fast-forward, disc swaps, memory and disc reads for achievements, memory cards that
 # stay in when a save state loads, and speed: Wii games, code linked while a game
 # runs and whatever else it turns out to be running get the region compiler too,
 # more kinds of memory access are inlined, float instructions take shorter paths,

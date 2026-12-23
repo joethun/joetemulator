@@ -26,6 +26,8 @@ import { getStoredShader, setStoredShader, SHADER_DISABLED } from '@/lib/ra/shad
 import type { DolphinModule, EmulatorPhase, LibretroModule, PCSX2Module, ResolvedCore } from '@/lib/ra/types';
 
 const SRM_SYNC_INTERVAL_MS = 10_000;
+/** How often to look for new frames from PCSX2, which has no main loop to hook into. */
+const FRAME_POLL_MS = 10;
 
 const patchedCanvases = new WeakSet<HTMLCanvasElement>();
 
@@ -68,6 +70,7 @@ export class Runtime {
     private input: InputController | null = null;
     private resolved: ResolvedCore | null = null;
     private srmTimer: ReturnType<typeof setInterval> | null = null;
+    private frameTimer: ReturnType<typeof setInterval> | null = null;
     private controllerPorts: ControllerPort[] = [];
     private allowedRetroIds: ReadonlySet<number> | null = null;
     private gameBaseName: string | null = null;
@@ -98,6 +101,7 @@ export class Runtime {
     /** Called for each frame, after every main-loop iteration (i.e. after each
      *  retro_run). Used by RetroAchievements to evaluate achievements. */
     setFrameHook(fn: (() => void) | null): void { this.frameHook = fn; }
+    private readonly afterFrames = (): void => { if (this.frameHook) this.gc?.eachFrame(this.frameHook); };
 
     async start(opts: RuntimeOptions): Promise<void> {
         const { canvas, system, coreOverride, roms, gameBaseName, save, bindings, handlers, onPhase, onCrash } = opts;
@@ -136,7 +140,7 @@ export class Runtime {
             noInitialRun: true,
             // MainLoop.init() registers this once, when the factory runs, so
             // it must be in the config — assigning it later has no effect.
-            postMainLoop: () => { if (this.frameHook) this.gc?.eachFrame(this.frameHook); },
+            postMainLoop: this.afterFrames,
             ...pcsx2?.config,
         });
         this.mod = mod;
@@ -169,7 +173,8 @@ export class Runtime {
 
         await gc.boot(boot.path);
         onPhase?.('running');
-        mod.resumeMainLoop?.();
+        if (mod.resumeMainLoop) mod.resumeMainLoop();
+        else this.frameTimer = setInterval(this.afterFrames, FRAME_POLL_MS);
         canvas.focus();
         this.input.attach();
 
@@ -274,6 +279,8 @@ export class Runtime {
     destroy(): void {
         if (this.srmTimer) clearInterval(this.srmTimer);
         this.srmTimer = null;
+        if (this.frameTimer) clearInterval(this.frameTimer);
+        this.frameTimer = null;
 
         try { this.gc?.saveSRAM(); } catch { /* core may already be torn down */ }
         this.input?.detach();

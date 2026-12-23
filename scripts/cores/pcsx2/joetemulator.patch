@@ -59,10 +59,10 @@ index 853f8c0..6185fab 100644
  
  void Host::OnSaveStateLoading(const std::string_view filename)
 diff --git a/pcsx2-wasm/CMakeLists.txt b/pcsx2-wasm/CMakeLists.txt
-index 266fc14..bd61496 100644
+index 266fc14..f1e4ef7 100644
 --- a/pcsx2-wasm/CMakeLists.txt
 +++ b/pcsx2-wasm/CMakeLists.txt
-@@ -102,6 +102,12 @@ list(APPEND PCSX2_WASM_EXPORTS
+@@ -102,6 +102,15 @@ list(APPEND PCSX2_WASM_EXPORTS
  	_pcsx2web_ee_code_log
  	_pcsx2web_ee_code_list
  )
@@ -71,11 +71,14 @@ index 266fc14..bd61496 100644
 +	_joetemulator_set_paused
 +	_joetemulator_set_fast_forward
 +	_joetemulator_reset
++	_joetemulator_memory_watch
++	_joetemulator_ram
++	_joetemulator_scratchpad
 +)
  # Audio (Main.cpp, "Audio").
  list(APPEND PCSX2_WASM_EXPORTS
  	_pcsx2web_audio_start
-@@ -130,7 +136,11 @@ target_link_options(pcsx2-wasm PRIVATE
+@@ -130,7 +139,11 @@ target_link_options(pcsx2-wasm PRIVATE
  	"-sDEFAULT_PTHREAD_STACK_SIZE=2MB"
  	"-sFORCE_FILESYSTEM=1"
  	"-sEXPORTED_FUNCTIONS=${PCSX2_WASM_EXPORTS}"
@@ -89,10 +92,18 @@ index 266fc14..bd61496 100644
  	# (docs/web-port/WEBGPU-DESIGN.md §3.2). It only wraps main() and thread entry points; the
  	# pcsx2web_* exports stay synchronous. jspi-fallback.js lets the module start in browsers
 diff --git a/pcsx2-wasm/Main.cpp b/pcsx2-wasm/Main.cpp
-index 3c9ff78..acefd2c 100644
+index 3c9ff78..2194fc1 100644
 --- a/pcsx2-wasm/Main.cpp
 +++ b/pcsx2-wasm/Main.cpp
-@@ -600,32 +600,44 @@ EMSCRIPTEN_KEEPALIVE int pcsx2web_set_boot_state(const char* path)
+@@ -67,6 +67,7 @@
+ #include "pcsx2/Input/InputManager.h"
+ #include "pcsx2/MTGS.h"
+ #include "pcsx2/MTVU.h"
++#include "pcsx2/MemoryTypes.h"
+ #include "pcsx2/PerformanceMetrics.h"
+ #include "pcsx2/SIO/Pad/Pad.h"
+ #include "pcsx2/SIO/Pad/PadBase.h"
+@@ -600,32 +601,44 @@ EMSCRIPTEN_KEEPALIVE int pcsx2web_set_boot_state(const char* path)
  	return 0;
  }
  
@@ -148,7 +159,7 @@ index 3c9ff78..acefd2c 100644
  	});
  	return 0;
  }
-@@ -2140,6 +2152,40 @@ EMSCRIPTEN_KEEPALIVE void pcsx2web_stop(void)
+@@ -2140,6 +2153,94 @@ EMSCRIPTEN_KEEPALIVE void pcsx2web_stop(void)
  	}
  }
  
@@ -186,9 +197,72 @@ index 3c9ff78..acefd2c 100644
 +	});
 +}
 +
++//////////////////////////////////////////////////////////////////////////
++// Joe T Emulator: memory for achievements.
++//////////////////////////////////////////////////////////////////////////
++
++/// The PS2's memory as it stood at each vsync: the game runs on while the page looks, which could
++/// catch it halfway through a frame. The page lists the words it wants, and the CPU thread copies them into a ring of
++/// frames. Laid out like the one in the Dolphin core, for the page to read both the same way.
++struct MemoryWatch
++{
++	static constexpr u32 CAPACITY = 16384;
++	static constexpr u32 FRAMES = 8;
++
++	std::atomic<u32> frame; // frames finished, the last one in slot frame % FRAMES
++	std::atomic<u32> count; // words listed, written by the page
++	u32 addresses[CAPACITY]; // word aligned: main memory from 0, then the scratchpad
++	u32 counts[FRAMES]; // words copied for each frame
++	u32 values[FRAMES][CAPACITY];
++
++	void Publish()
++	{
++		const u32 next = frame.load(std::memory_order_relaxed) + 1;
++		const u32 listed = std::min(count.load(std::memory_order_acquire), CAPACITY);
++		u32* const out = values[next % FRAMES];
++		for (u32 i = 0; i < listed; i++)
++		{
++			const u32 address = addresses[i];
++			if (address < Ps2MemSize::MainRam)
++				std::memcpy(&out[i], &eeMem->Main[address], sizeof(u32));
++			else if (address - Ps2MemSize::MainRam < Ps2MemSize::Scratch)
++				std::memcpy(&out[i], &eeMem->Scratch[address - Ps2MemSize::MainRam], sizeof(u32));
++		}
++		counts[next % FRAMES] = listed;
++		frame.store(next, std::memory_order_release);
++	}
++};
++static MemoryWatch s_memory_watch;
++
++EMSCRIPTEN_KEEPALIVE MemoryWatch* joetemulator_memory_watch(void)
++{
++	return &s_memory_watch;
++}
++
++/// The PS2's main memory, 32 MB. Null before a game boots.
++EMSCRIPTEN_KEEPALIVE u8* joetemulator_ram(void)
++{
++	return eeMem ? eeMem->Main : nullptr;
++}
++
++/// Its 16 KB scratchpad.
++EMSCRIPTEN_KEEPALIVE u8* joetemulator_scratchpad(void)
++{
++	return eeMem ? eeMem->Scratch : nullptr;
++}
++
  EMSCRIPTEN_KEEPALIVE int pcsx2web_state(void)
  {
  	return s_state.load(std::memory_order_acquire);
+@@ -2436,6 +2537,8 @@ void Host::PumpMessagesOnCPUThread()
+ 	RecordPerfVsync(vsync);
+ 	ProcessKeyEvents();
+ 	RunCPUThreadQueue();
++	// After the queue, which may have loaded a state.
++	s_memory_watch.Publish();
+ 	CheckStopRequest();
+ 	CheckCrispRequest(true);
+ 	CheckUpscaleRequest(true);
 diff --git a/pcsx2/SaveState.cpp b/pcsx2/SaveState.cpp
 index 239737c..3ad0515 100644
 --- a/pcsx2/SaveState.cpp

@@ -9,6 +9,7 @@ import type { RomFile } from '@/lib/discs';
 import { fileExt } from '@/lib/files';
 import { FramePacer } from '@/lib/ra/frame-pacer';
 import { SAVES_DIR, writeFile } from '@/lib/ra/fs';
+import { MemoryWatch } from '@/lib/ra/memory-watch';
 import type { PCSX2Module } from '@/lib/ra/types';
 
 export const PCSX2_ASSETS = '/cores/pcsx2/';
@@ -326,6 +327,18 @@ export class PCSX2States {
         return result;
     }
 }
+
+// ── memory ──────────────────────────────────────────────────────────────────
+
+const RAM_SIZE = 0x2000000;
+const SCRATCHPAD_SIZE = 0x4000;
+
+/** Watch the console's memory: its RAM, and the scratchpad next to its CPU. Call once the game runs. */
+export const watchPCSX2Memory = (mod: PCSX2Module): MemoryWatch =>
+    new MemoryWatch(() => mod.wasmMemory.buffer, mod._joetemulator_memory_watch(), [
+        { ptr: mod._joetemulator_ram() >>> 0, size: RAM_SIZE, start: 0, address: 0 },
+        { ptr: mod._joetemulator_scratchpad() >>> 0, size: SCRATCHPAD_SIZE, start: RAM_SIZE, address: 0x70000000 },
+    ]);
 
 // ── starting up ─────────────────────────────────────────────────────────────
 

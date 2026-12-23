@@ -8,14 +8,13 @@ import { readNintendoDisc, type NintendoDisc } from '@/lib/nintendo-disc';
 import { CanvasShader } from '@/lib/ra/canvas-shader';
 import type { ControllerPort } from '@/lib/ra/controllers';
 import {
-    DolphinDrive, DolphinMemory, discReaders, openDolphinVideo, showWide, streamDiscs, type DolphinVideo,
+    DolphinDrive, discReaders, openDolphinVideo, showWide, streamDiscs, watchDolphinMemory, type DolphinVideo,
 } from '@/lib/ra/dolphin';
 import { DiscSaves, linkSaves } from '@/lib/ra/dolphin-saves';
 import { GameController } from '@/lib/ra/game';
+import type { MemoryWatch } from '@/lib/ra/memory-watch';
 import type { DolphinModule } from '@/lib/ra/types';
 import { WiiRemotes, plugGameCubePad } from '@/lib/ra/wii-remote';
-
-const RETRO_MEMORY_SYSTEM_RAM = 2;
 
 /** What has to be settled before the core's module is made. */
 export interface DolphinSetup {
@@ -38,7 +37,7 @@ export class DolphinController extends GameController {
     private discs: string[] = [];
     private releaseDiscs: (() => void) | null = null;
     /** These two are set once the game has booted. */
-    private memory: DolphinMemory | null = null;
+    private memory: MemoryWatch | null = null;
     private drive: DolphinDrive | null = null;
     /** Applies shaders, as the WebGPU picture never passes through RetroArch. */
     private overlay: CanvasShader | null = null;
@@ -66,7 +65,11 @@ export class DolphinController extends GameController {
     override install(roms: RomFile[]): BootFiles {
         this.discs = discOrder(roms);
         this.releaseDiscs = streamDiscs(this.mod, roms);
-        return { path: '/' + (this.discs[0] ?? roms[0].name), files: discReaders(this.mod, roms), discs: this.discs };
+        return {
+            path: '/' + (this.discs[0] ?? roms[0].name),
+            files: discReaders(this.mod, roms, () => this.disposed || this.crashed),
+            discs: this.discs,
+        };
     }
 
     override async boot(path: string): Promise<void> {
@@ -76,7 +79,7 @@ export class DolphinController extends GameController {
         await mod.dolphinReady;
         if (this.disposed) return;
         mod.onDolphinStop = () => this.crash(new Error('Dolphin stopped unexpectedly.'));
-        this.memory = new DolphinMemory(mod);
+        this.memory = watchDolphinMemory(mod);
         this.readMemory = this.memory.read.bind(this.memory);
         this.drive = new DolphinDrive(mod, this.memory, this.discs);
         this.wii?.start();
@@ -153,13 +156,9 @@ export class DolphinController extends GameController {
 
     // ── memory, for achievements ────────────────────────────────────────
 
-    override eachFrame(fn: () => void): void { this.memory?.eachField(fn); }
-    override frameCount(): number { return this.memory?.currentField ?? 0; }
-
-    /** Its RAM is the only block it has. */
-    override getMemoryInfo(id: number): [number, number] {
-        return id === RETRO_MEMORY_SYSTEM_RAM && this.memory ? this.memory.block : [0, 0];
-    }
-
-    override getMemoryMapRaw(): null { return null; }
+    override eachFrame(fn: () => void): void { this.memory?.eachFrame(fn); }
+    override frameCount(): number { return this.memory?.currentFrame ?? 0; }
+    /** The map has it all. */
+    override getMemoryInfo(): [number, number] { return [0, 0]; }
+    override getMemoryMapRaw(): string | null { return this.memory?.map ?? null; }
 }

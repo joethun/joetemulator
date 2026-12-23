@@ -45,13 +45,12 @@ export interface DolphinModule extends LibretroModule {
     _DolphinWeb_WiiInputs: () => number;
     /** Connects the Wii Remotes of the players in `remotes`, a bit each. */
     _DolphinWeb_SetWiiRemotes: (remotes: number) => number;
-    /** Pointer to the ring of memory copies (DolphinMemory). */
+    /** Pointer to the ring of memory copies (MemoryWatch). */
     _DolphinWeb_MemoryWatch: () => number;
     /** Pointer to the console's RAM; 0 before a game boots. */
     _DolphinWeb_Ram: () => number;
-    /** Size and contents of the mounted disc, decompressed. */
-    _GetDataSize: () => number;
-    _ReadDisc: (offset: number, length: number, ptr: number) => number;
+    /** Pointer to a Wii's second memory; 0 on a GameCube. */
+    _DolphinWeb_ExRam: () => number;
     _malloc: (size: number) => number;
     _free: (ptr: number) => void;
 }
@@ -74,7 +73,6 @@ export interface PCSX2Module extends LibretroModule {
     _pcsx2web_set_upscale: (multiplier: number) => void;
     _pcsx2web_set_ee_cycle_rate: (rate: number) => void;
     _pcsx2web_pad: (port: number, input: number, value: number) => number;
-    _pcsx2web_vsync_count: () => number;
     /** Pointer to the running game's details. */
     _pcsx2web_game: () => number;
     /** Pointer to the block the disc worker takes requests from. */
@@ -89,6 +87,11 @@ export interface PCSX2Module extends LibretroModule {
     _joetemulator_set_paused: (paused: number) => void;
     _joetemulator_set_fast_forward: (enabled: number) => void;
     _joetemulator_reset: () => void;
+    /** Pointer to the ring of memory copies (MemoryWatch). */
+    _joetemulator_memory_watch: () => number;
+    /** Pointers to the console's RAM and scratchpad. */
+    _joetemulator_ram: () => number;
+    _joetemulator_scratchpad: () => number;
 }
 
 export type ModuleFactory = (config: object) => Promise<LibretroModule>;

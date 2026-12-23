@@ -6,8 +6,11 @@ import {
     RA_BUCKET, isWarningAchievement,
     type AchievementsSummary, type RAAchievement, type RAAchievementBucket,
 } from '@/lib/cheevos/types';
-import { bootFiles } from '@/lib/discs';
-import { fileExt } from '@/lib/files';
+import { bootFiles, discOrder, type GameFile, type RomFile } from '@/lib/discs';
+import { fileExt, hasBigDiscs } from '@/lib/files';
+import { isDolphinSystem } from '@/lib/nintendo-disc';
+import { pagedBlob } from '@/lib/paged-file';
+import { isPS2, ps2DiscContents } from '@/lib/ps2-disc';
 import { getGameDiscs } from '@/lib/rom-storage';
 import type { Game } from '@/types';
 
@@ -61,26 +64,32 @@ async function raRequest<T>(params: Record<string, string>): Promise<T> {
     return json;
 }
 
+/** Formats that hold a GameCube or Wii disc as it is. Only the core can read the others. */
+const PLAIN_DISC_EXTS = new Set(['iso', 'gcm']);
+
+/** The disc a game of big ones is identified by, to be read a part at a time. */
+function firstDisc(roms: RomFile[], system: string): { files: GameFile[]; path: string } {
+    const name = discOrder(roms)[0] ?? roms[0].name;
+    const file = roms.find(r => r.name === name)!.file!;
+    return { files: [{ name, bytes: isPS2(system) ? ps2DiscContents(file) : pagedBlob(file) }], path: '/' + name };
+}
+
 /** Hash the game's files the way a play session would (cached per game). */
 async function hashGame(game: Game, consoleId: number): Promise<string | null> {
     const fileName = game.fileName ?? '';
     const cached = getCachedHash(game.core!, fileName);
     if (cached) return cached;
 
-    const roms = await getGameDiscs(game.id, game.discNames ?? [fileName]);
+    const big = hasBigDiscs(game.core);
+    const roms = await getGameDiscs(game.id, game.discNames ?? [fileName], big);
     if (!roms.length) throw new Error('The game file is missing.');
 
-    const boot = bootFiles(roms);
+    const boot = big ? firstDisc(roms, game.core!) : bootFiles(roms);
     const unpacked = await unpackForHashing(boot.files, boot.path, game.core!);
 
-    cheevos.setFiles(unpacked.files);
-    try {
-        const hash = await cheevos.generateHash(unpacked.consoleId ?? consoleId, unpacked.bootPath);
-        if (hash) cacheHash(game.core!, fileName, hash);
-        return hash;
-    } finally {
-        cheevos.setFiles([]);
-    }
+    const hash = await cheevos.generateHash(unpacked.consoleId ?? consoleId, unpacked.bootPath, unpacked.files);
+    if (hash) cacheHash(game.core!, fileName, hash);
+    return hash;
 }
 
 const badgeUrl = (a: SetAchievement, locked: boolean): string =>
@@ -113,8 +122,9 @@ export async function fetchLibraryAchievements(game: Game, hardcore: boolean): P
     const consoleId = game.core ? consoleIdFor(game.core, game.fileName ?? '') : null;
     if (consoleId == null) return { kind: 'unsupported', message: CHEEVOS_MESSAGE.unsupportedSystem };
 
-    // Only the core can read inside an RVZ; a play session remembers the hash.
-    if (fileExt(game.fileName ?? '') === 'rvz' && !getCachedHash(game.core!, game.fileName!)) {
+    // Only the core can read inside an RVZ, say; a play session remembers the hash.
+    if (isDolphinSystem(game.core) && !PLAIN_DISC_EXTS.has(fileExt(game.fileName ?? ''))
+        && !getCachedHash(game.core, game.fileName!)) {
         return { kind: 'unsupported', message: 'Start this game once with RetroAchievements on, and its achievements will show here.' };
     }
 

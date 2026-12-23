@@ -367,9 +367,10 @@ export const ControlsPanel = memo(({
 
             {/* The controller type can decide what the keys do, too. */}
             {(mode === 'controller' || (mode === 'keyboard' && buttonsVaryByDevice(core))) && (
-                <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
-                    {mode === 'controller' && <div className="flex items-center gap-3">
-                        <span className="text-sm text-subtle">using</span>
+                // One line or two by the panel's width alone, not by what the buttons say, so they don't jump as that changes.
+                <div className="@container"><div className="flex flex-col @xl:flex-row gap-x-8 gap-y-3">
+                    {mode === 'controller' && <div className="flex items-center gap-3 min-w-0">
+                        <span className="text-sm text-subtle w-9 @xl:w-auto shrink-0">using</span>
                         <BindingChip
                             label={assignListening
                                 ? 'press a button…'
@@ -381,10 +382,11 @@ export const ControlsPanel = memo(({
                         />
                     </div>}
                     {portForPlayer && portForPlayer.devices.length > 1 && hasDevicePicker(core) && (
-                        <div className="flex items-center gap-3">
-                            <span className="text-sm text-subtle">type</span>
+                        <div className="flex items-center gap-3 @xl:shrink-0">
+                            <span className="text-sm text-subtle w-9 @xl:w-auto shrink-0">type</span>
                             <BindingChip
                                 label={currentDevice?.name ?? 'Standard'}
+                                labels={portForPlayer.devices.map(d => d.name)}
                                 active={false}
                                 onClick={() => cycleDevice(1)}
                                 onContextMenu={e => { e.preventDefault(); cycleDevice(-1); }}
@@ -392,7 +394,7 @@ export const ControlsPanel = memo(({
                             />
                         </div>
                     )}
-                </div>
+                </div></div>
             )}
 
             {mode === 'hotkeys' ? (

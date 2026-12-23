@@ -35,7 +35,7 @@
         "browser platform",
         "region compiler and Rust policy"
       ],
-      "revision": "sha256:e156d74437814442be9bb1de4746ee648aceb9141b8e371cafc627e180025250",
+      "revision": "sha256:ad2148d5563783f4f90f7fde8d7c5669e8eda37fee6c8392df635333d35176ef",
       "source": "https://github.com/MoonlarkStudios/dolphin-web",
       "verification": {
         "command": [

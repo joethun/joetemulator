@@ -6,13 +6,15 @@ import { discOrder, type BootFiles, type RomFile } from '@/lib/discs';
 import { CanvasShader } from '@/lib/ra/canvas-shader';
 import { GameController } from '@/lib/ra/game';
 import { ANALOG_BASE, ANALOG_MAX } from '@/lib/ra/input';
+import type { MemoryWatch } from '@/lib/ra/memory-watch';
 import {
-    PCSX2Card, PCSX2Drive, PCSX2Screen, PCSX2States, bootDisc, isRunning, startAudio,
+    PCSX2Card, PCSX2Drive, PCSX2Screen, PCSX2States, bootDisc, isRunning, startAudio, watchPCSX2Memory,
 } from '@/lib/ra/pcsx2';
 import { PCSX2Pipelines } from '@/lib/ra/pcsx2-pipelines';
 import { SHADER_DISABLED } from '@/lib/ra/shaders';
 import type { PCSX2Module } from '@/lib/ra/types';
 import { hasHardwareWebGPU } from '@/lib/ra/webgpu';
+import { ps2DiscContents } from '@/lib/ps2-disc';
 
 /** PCSX2's name for each retropad id. */
 const PAD_INPUTS = [
@@ -62,7 +64,9 @@ export class PCSX2Controller extends GameController {
     /** The core's number for each retropad id. */
     private readonly pad: number[];
     private readonly options: Record<string, string> = {};
+    /** These two are set as the game boots. */
     private drive: PCSX2Drive | null = null;
+    private memory: MemoryWatch | null = null;
     private discs: RomFile[] = [];
     private stopAudio: (() => void) | null = null;
     private watch: ReturnType<typeof setInterval> | null = null;
@@ -90,7 +94,11 @@ export class PCSX2Controller extends GameController {
     override install(roms: RomFile[]): BootFiles {
         const order = discOrder(roms);
         this.discs = order.length ? order.map(name => roms.find(r => r.name === name)!) : roms.slice(0, 1);
-        return { path: this.discs[0].name, files: roms, discs: order };
+        return {
+            path: '/' + this.discs[0].name,
+            files: roms.map(({ name, file }) => ({ name, bytes: ps2DiscContents(file!) })),
+            discs: order,
+        };
     }
 
     override async boot(): Promise<void> {
@@ -101,6 +109,8 @@ export class PCSX2Controller extends GameController {
         mod.callMain(['-gpu', setup.hardware ? '1' : '0']);
         this.stopAudio = startAudio(mod);
         await bootDisc(mod, new Uint8Array(bios), disc);
+        this.memory = watchPCSX2Memory(mod);
+        this.readMemory = this.memory.read.bind(this.memory);
         this.watch = setInterval(() => {
             if (isRunning(mod)) return;
             this.stopWatching();
@@ -129,13 +139,13 @@ export class PCSX2Controller extends GameController {
     override resume(): void { this.mod._joetemulator_set_paused(0); }
     override restart(): void { this.mod._joetemulator_reset(); }
     override toggleFastForward(enabled: boolean): void { this.mod._joetemulator_set_fast_forward(Number(enabled)); }
-    override frameCount(): number { return this.mod._pcsx2web_vsync_count(); }
 
     // ── saves ───────────────────────────────────────────────────────────
 
     override saveState(): Promise<Uint8Array | null> { return this.states.save(); }
     override async loadState(state: Uint8Array): Promise<void> {
         if (!await this.states.load(state)) throw new Error('PCSX2 refused the save state.');
+        this.memory?.skip();
     }
 
     override saveSRAM(): void { this.card.keep(); }
@@ -193,9 +203,11 @@ export class PCSX2Controller extends GameController {
     override setCurrentDisc(index: number): void { this.drive?.change(index); }
 
     // ── memory, for achievements ────────────────────────────────────────
-    // Not supported yet: the game runs on another thread, so reads need the
-    // frame-by-frame copies DolphinMemory makes.
 
+    override get heap(): Uint8Array { return this.memory?.heap ?? super.heap; }
+    override eachFrame(fn: () => void): void { this.memory?.eachFrame(fn); }
+    override frameCount(): number { return this.memory?.currentFrame ?? 0; }
+    /** The map has it all. */
     override getMemoryInfo(): [number, number] { return [0, 0]; }
-    override getMemoryMapRaw(): null { return null; }
+    override getMemoryMapRaw(): string | null { return this.memory?.map ?? null; }
 }

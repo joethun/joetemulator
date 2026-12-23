@@ -6435,6 +6435,49 @@ index 0000000..76b83a8
 +   void Flush() override { FlushToFile(); }
 +
 + private:
+diff --git a/emulatorjs/patches/VolumeWii.cpp.patch b/emulatorjs/patches/VolumeWii.cpp.patch
+new file mode 100644
+index 0000000..f4bd002
+--- /dev/null
++++ b/emulatorjs/patches/VolumeWii.cpp.patch
+@@ -0,0 +1,37 @@
++# wasm-dolphin/vendor/dolphin/Source/Core/DiscIO/VolumeWii.cpp
++# SHA256 3787f71218214c901d33093354c0ce4a29e6529ff80902c4f2b5817820fdb336
++# Encrypt a Wii disc's data on the thread that reads it.
++--- a/VolumeWii.cpp
+++++ b/VolumeWii.cpp
++@@ -505,6 +505,13 @@
++   return CheckBlockIntegrity(block_index, cluster.data(), partition);
++ }
++ 
+++#ifdef __EMSCRIPTEN__
+++// Every thread is a worker here, and these come to a hundred for each 2 MB.
+++constexpr auto GROUP_LAUNCH = std::launch::deferred;
+++#else
+++constexpr auto GROUP_LAUNCH = std::launch::async;
+++#endif
+++
++ bool VolumeWii::HashGroup(const std::array<u8, BLOCK_DATA_SIZE> in[BLOCKS_PER_GROUP],
++                           HashBlock out[BLOCKS_PER_GROUP],
++                           const std::function<bool(size_t block)>& read_function)
++@@ -517,7 +524,7 @@
++     if (read_function && success)
++       success = read_function(i);
++ 
++-    hash_futures[i] = std::async(std::launch::async, [&in, &out, &hash_futures, success, i] {
+++    hash_futures[i] = std::async(GROUP_LAUNCH, [&in, &out, &hash_futures, success, i] {
++       const size_t h1_base = Common::AlignDown(i, 8);
++ 
++       if (success)
++@@ -618,7 +625,7 @@
++   for (size_t i = 0; i < threads; ++i)
++   {
++     encryption_futures[i] = std::async(
++-        std::launch::async,
+++        GROUP_LAUNCH,
++         [&unencrypted_data, &unencrypted_hashes, &aes_context, &out](size_t start, size_t end) {
++           for (size_t j = start; j < end; ++j)
++           {
 diff --git a/emulatorjs/patches/WebGPUTexture.cpp.patch b/emulatorjs/patches/WebGPUTexture.cpp.patch
 new file mode 100644
 index 0000000..ba12a9d
@@ -6669,10 +6712,10 @@ index 3681c41..38004bb 100644
    message(FATAL_ERROR "Unexpected upstream JIT setup")
  endif()
 diff --git a/engine/dolphin.cpp b/engine/dolphin.cpp
-index 22284b1..72ec315 100644
+index 22284b1..86b1652 100644
 --- a/engine/dolphin.cpp
 +++ b/engine/dolphin.cpp
-@@ -3,17 +3,29 @@
+@@ -3,17 +3,32 @@
  #include "port.h"
  #include "field-control.h"
  #include <algorithm>
@@ -6680,8 +6723,10 @@ index 22284b1..72ec315 100644
  #include <cstdint>
  #include <cstring>
 +#include <memory>
++#include <mutex>
 +#include <optional>
 +#include <string>
++#include <thread>
 +#include <utility>
  #include <emscripten/emscripten.h>
  #include <emscripten/threading.h>
@@ -6697,12 +6742,13 @@ index 22284b1..72ec315 100644
 +#include "Core/HW/VideoInterface.h"
 +#include "Core/HW/Wiimote.h"
  #include "Core/System.h"
++#include "DiscIO/Blob.h"
 +#include "InputCommon/ControllerInterface/ControllerInterface.h"
 +#include "InputCommon/ControllerInterface/CoreDevice.h"
  #include "VideoCommon/VideoEvents.h"
  #ifdef DOLPHIN_BROWSER_CLOCK
  #include "Core/CoreTiming.h"
-@@ -40,6 +52,7 @@ std::uint32_t SetCachedInterpreterDisableMask(std::uint32_t);
+@@ -40,6 +55,7 @@ std::uint32_t SetCachedInterpreterDisableMask(std::uint32_t);
  int SetEmulationSpeed(float);
  int SetFastSoftwareRaster(int);
  void SetPpcWasmJitWarmup(int, std::uint32_t);
@@ -6710,7 +6756,7 @@ index 22284b1..72ec315 100644
  int SetAudioMuted(int);
  int MountDisc(const char*);
  const char* GetPlatform();
-@@ -61,6 +74,130 @@ int MixAudio(int);
+@@ -61,6 +77,162 @@ int MixAudio(int);
  int SetPadState(int, int, std::uint32_t, int, int, int, int, int, int, int, int, std::uint32_t);
  }
  
@@ -6723,20 +6769,25 @@ index 22284b1..72ec315 100644
 +  static constexpr std::uint32_t capacity = 16384, fields = 8;
 +  std::atomic<std::uint32_t> field;  // fields finished, the last one in slot field % fields
 +  std::atomic<std::uint32_t> count;  // words listed, written by the page
-+  std::uint32_t offsets[capacity];   // from the start of RAM, word aligned
++  std::uint32_t addresses[capacity]; // as `find` takes them, word aligned
 +  std::uint32_t counts[fields];      // words copied for each field
 +  std::uint32_t values[fields][capacity];
++
++  // Where the console has a word: MEM1 from 0, a Wii's MEM2 from 0x10000000.
++  static const std::uint8_t* find(Memory::MemoryManager& memory, std::uint32_t address) {
++    if (address <= memory.GetRamSizeReal() - 4) return memory.GetRAM() + address;
++    address -= 0x10000000;
++    return memory.GetEXRAM() && address <= memory.GetExRamSizeReal() - 4 ? memory.GetEXRAM() + address : nullptr;
++  }
 +
 +  void publish() {
 +    const auto next = field.load(std::memory_order_relaxed) + 1;
 +    const auto listed = std::min(count.load(std::memory_order_acquire), capacity);
 +    if (listed) {
 +      auto& memory = Core::System::GetInstance().GetMemory();
-+      const auto* ram = memory.GetRAM();
-+      const auto size = memory.GetRamSizeReal();
 +      auto* out = values[next % fields];
 +      for (std::uint32_t i = 0; i < listed; ++i)
-+        if (offsets[i] <= size - 4) std::memcpy(out + i, ram + offsets[i], 4);
++        if (const auto* word = find(memory, addresses[i])) std::memcpy(out + i, word, 4);
 +    }
 +    counts[next % fields] = listed;
 +    field.store(next, std::memory_order_release);
@@ -6796,9 +6847,12 @@ index 22284b1..72ec315 100644
 +extern "C" {
 +EMSCRIPTEN_KEEPALIVE MemoryWatch* DolphinWeb_MemoryWatch() { return &memory_watch; }
 +
-+EMSCRIPTEN_KEEPALIVE std::uint8_t* DolphinWeb_Ram() {
-+  return dolphin_engine_ready() ? Core::System::GetInstance().GetMemory().GetRAM() : nullptr;
-+}
++// The console's RAM, once a game has booted. Not left to dolphin_engine_ready(), which
++// says no whenever the frontend's thread is in the middle of something.
++EMSCRIPTEN_KEEPALIVE std::uint8_t* DolphinWeb_Ram() { return Core::System::GetInstance().GetMemory().GetRAM(); }
++
++// A Wii's second memory, 64 MB. Null on a GameCube.
++EMSCRIPTEN_KEEPALIVE std::uint8_t* DolphinWeb_ExRam() { return Core::System::GetInstance().GetMemory().GetEXRAM(); }
 +
 +EMSCRIPTEN_KEEPALIVE int DolphinWeb_IsWii() { return wii_disc; }
 +
@@ -6824,8 +6878,32 @@ index 22284b1..72ec315 100644
 +  return 1;
 +}
 +
-+// Points ReadDisc and GetDataSize at another disc. The game's drive is separate.
-+EMSCRIPTEN_KEEPALIVE int DolphinWeb_MountDisc(const char* path) { return MountDisc(path); }
++// Reads part of a disc as it was pressed, which is how achievements know it: ReadDisc
++// has a Wii game decrypted. The game's drive is separate. On a thread of its own, since
++// an .rvz has to be encrypted again for this. `result` is 0 until it's done, then 1, or
++// -1 if it can't be read. `size` is the whole disc's; `out` is left as it was past its end.
++EMSCRIPTEN_KEEPALIVE void DolphinWeb_ReadRaw(const char* path, double offset, int length, std::uint8_t* out,
++                                             double* size, std::atomic<int>* result) {
++  result->store(0, std::memory_order_relaxed);
++  std::thread([path = std::string(path), offset = std::uint64_t(offset), length = std::uint64_t(length), out,
++               size, result] {
++    static std::mutex mutex;
++    static std::string opened;
++    static std::unique_ptr<DiscIO::BlobReader> disc;
++    const std::lock_guard lock(mutex);
++    if (opened != path) {
++      disc = DiscIO::CreateBlobReader(path);
++      opened = path;
++    }
++    bool read = false;
++    if (disc) {
++      const std::uint64_t total = disc->GetDataSize();
++      *size = double(total);
++      read = offset >= total || disc->Read(offset, std::min(length, total - offset), out);
++    }
++    result->store(read ? 1 : -1, std::memory_order_release);
++  }).detach();
++}
 +
 +// Opens the lid, then inserts the disc a second of guest time later. Don't call
 +// again before that: Dolphin holds one waiting disc.
@@ -6841,7 +6919,7 @@ index 22284b1..72ec315 100644
  namespace dolphin_engine::port {
  namespace {
  Common::EventHook field_hook;
-@@ -71,6 +208,7 @@ void end_field(FieldControl& fields) {
+@@ -71,6 +243,7 @@ void end_field(FieldControl& fields) {
  #ifdef DOLPHIN_BROWSER_CLOCK
    guest_clock.publish(Core::System::GetInstance().GetCoreTiming().GetTicks());
  #endif
@@ -6849,7 +6927,7 @@ index 22284b1..72ec315 100644
    [[maybe_unused]] const bool continued = fields.end_field([] {
      Core::System::GetInstance().GetCPU().Break();
  #ifdef DOLPHIN_GUEST_PROFILE
-@@ -118,7 +256,9 @@ bool initialize(bool webgpu) {
+@@ -118,7 +291,9 @@ bool initialize(bool webgpu) {
  }
  
  bool mount(const char* path, dolphin_game& game) {
@@ -6860,7 +6938,7 @@ index 22284b1..72ec315 100644
    game.pal = std::strcmp(GetRegion(), "PAL") == 0;
    std::strncpy(game.id, GetGameId(), sizeof(game.id) - 1);
    game.initial_frame = GetFrame(); // Exclude the pre-boot metadata image.
-@@ -131,7 +271,12 @@ bool boot(const char* path, FieldControl& fields) {
+@@ -131,7 +306,12 @@ bool boot(const char* path, FieldControl& fields) {
    // on the same browser thread that is synchronously stopping the core.
    // Apply this per boot. Never change the user's persistent configuration.
    Config::SetCurrent(Config::MAIN_TIME_TRACKING, false);
@@ -6965,10 +7043,10 @@ index 7ee38e3..4f0044c 100644
    const auto* payload = static_cast<const uint8_t*>(data) + sizeof(header);
    if (!accepted(dolphin_engine_load(payload, header.length))) return false;
 diff --git a/libretro/target.cmake b/libretro/target.cmake
-index 211ad30..b9c90fd 100644
+index 211ad30..257a3f1 100644
 --- a/libretro/target.cmake
 +++ b/libretro/target.cmake
-@@ -36,11 +36,17 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+@@ -36,11 +36,18 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
      # The plain Libretro and direct hosts use the compiler from the archive.
      # Share FIFO semantics with the worker without its region or probe flags.
      replace_guest_source(core "^PowerPC/CachedInterpreter/CachedInterpreter[.]cpp$")
@@ -6977,6 +7055,7 @@ index 211ad30..b9c90fd 100644
 +    replace_guest_source(core "^HW/GCMemcard/GCMemcardDirectory[.]cpp$")
      replace_guest_source(audiocommon "^Mixer[.]cpp$")
 +    replace_guest_source(common "^DirectIOFile[.]cpp$")
++    replace_guest_source(discio "^VolumeWii[.]cpp$")
      replace_guest_source(glslang "/SPIRV/SpvTools[.]cpp$")
      replace_guest_source(videocommon "^CommandProcessor[.]cpp$")
      replace_guest_source(videocommon "^Fifo[.]cpp$")
@@ -7024,10 +7103,10 @@ index cd3d5c3..cec4558 100644
    for (const name of ['mounted-regions.js','region-volume.js','region-planner.js'])
      assets.set(name, readFileSync('emulatorjs/' + name));
 diff --git a/scripts/stage_sources.py b/scripts/stage_sources.py
-index c6e2d2b..7caddee 100644
+index c6e2d2b..84d532a 100644
 --- a/scripts/stage_sources.py
 +++ b/scripts/stage_sources.py
-@@ -23,7 +23,15 @@ GROUPS = {
+@@ -23,7 +23,16 @@ GROUPS = {
          'wasm-dolphin/vendor/dolphin/Source/Core/VideoCommon/Fifo.h',
          'wasm-dolphin/vendor/dolphin/Source/Core/VideoCommon/PixelEngine.cpp',
          'wasm-dolphin/vendor/dolphin/Source/Core/VideoBackends/WebGPU/WebGPUCommandStream.cpp',
@@ -7035,6 +7114,7 @@ index c6e2d2b..7caddee 100644
 +        'wasm-dolphin/vendor/dolphin/Source/Core/VideoBackends/WebGPU/WebGPUVertexManager.cpp',
          'wasm-dolphin/vendor/dolphin/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp',
 +        'wasm-dolphin/vendor/dolphin/Source/Core/Common/DirectIOFile.cpp',
++        'wasm-dolphin/vendor/dolphin/Source/Core/DiscIO/VolumeWii.cpp',
 +        'wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/EXI/EXI_Channel.cpp',
 +        'wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/EXI/EXI_DeviceMemoryCard.cpp',
 +        'wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/EXI/EXI_DeviceMemoryCard.h',
@@ -7043,7 +7123,7 @@ index c6e2d2b..7caddee 100644
      ),
      'native': (
          'ejs-retroarch/runloop.c',
-@@ -98,6 +106,8 @@ def stage_sources(root, source, out, group):
+@@ -98,6 +107,8 @@ def stage_sources(root, source, out, group):
                  'upstream-discio-worker.js': 'replay-base.js',
                  'Mixer.h': 'headers/AudioCommon/Mixer.h',
                  'Fifo.h': 'headers/VideoCommon/Fifo.h',
@@ -7667,7 +7747,7 @@ index 0000000..53fb5e7
 +console.log(`${wii ? 'Wii' : 'GameCube'}: ${single} accesses and ${trials - single} programs of several, ${failures.length} differ from the interpreter`);
 +process.exit(failures.length ? 1 : 0);
 diff --git a/test/stage-sources.test.mjs b/test/stage-sources.test.mjs
-index 41749a7..b6ddbea 100644
+index 41749a7..66f693d 100644
 --- a/test/stage-sources.test.mjs
 +++ b/test/stage-sources.test.mjs
 @@ -62,9 +62,10 @@ test('source checks write nothing and native and browser patches only publish th
@@ -7679,7 +7759,7 @@ index 41749a7..b6ddbea 100644
 -      'WebGPUCommandStream.cpp', 'dolphin_web_core.cpp', 'dolphin_web_discio.cpp', 'headers']);
 +    ['CachedInterpreter.cpp', 'CommandProcessor.cpp', 'DirectIOFile.cpp', 'EXI_Channel.cpp', 'EXI_DeviceMemoryCard.cpp',
 +      'Fifo.cpp', 'GCMemcardDirectory.cpp', 'Mixer.cpp', 'PixelEngine.cpp', 'SpvTools.cpp', 'VideoInterface.cpp',
-+      'WebGPUCommandStream.cpp', 'WebGPUTexture.cpp', 'WebGPUVertexManager.cpp', 'dolphin_web_core.cpp',
++      'VolumeWii.cpp', 'WebGPUCommandStream.cpp', 'WebGPUTexture.cpp', 'WebGPUVertexManager.cpp', 'dolphin_web_core.cpp',
 +      'dolphin_web_discio.cpp', 'headers']);
    const verified = stage('verify');
    assert.equal(verified.status, 0, verified.stderr);
