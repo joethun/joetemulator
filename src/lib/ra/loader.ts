@@ -1,6 +1,6 @@
-import { CORES_REQUIRING_JSPI, CORES_REQUIRING_THREADS, CORES_REQUIRING_WEBGL2 } from '@/lib/ra/cores';
+import { CORES_REQUIRING_JSPI } from '@/lib/ra/cores';
 import { PCSX2_ASSETS } from '@/lib/ra/pcsx2';
-import type { CoreInfo, CoreVariant, ModuleFactory, ResolvedCore } from '@/lib/ra/types';
+import type { CoreInfo, ModuleFactory, ResolvedCore } from '@/lib/ra/types';
 import { once } from '@/lib/utils';
 
 interface SevenZipFS {
@@ -35,43 +35,27 @@ const coreInfoByName = new Map<string, CoreInfo>();
 export const getCachedCoreInfo = (libretroName: string): CoreInfo | undefined =>
     coreInfoByName.get(libretroName);
 
-const VARIANT_SUFFIX: Record<CoreVariant, string> = {
-    'default':        '',
-    'legacy':         '-legacy',
-    'thread':         '-thread',
-    'thread-legacy': '-thread-legacy',
-};
-
 const hasWebGL2 = (): boolean => {
-    if (typeof document === 'undefined') return false;
     try { return !!document.createElement('canvas').getContext('webgl2'); }
     catch { return false; }
 };
 
-const hasThreads = (): boolean =>
-    typeof window !== 'undefined'
-    && typeof SharedArrayBuffer === 'function'
-    && (window as { crossOriginIsolated?: boolean }).crossOriginIsolated === true;
-
-function pickVariant(libretroName: string): CoreVariant {
-    const threads = hasThreads();
-    const webgl2 = hasWebGL2();
-    if (CORES_REQUIRING_THREADS.has(libretroName) && !threads) {
-        throw new Error(
-            `Core "${libretroName}" requires threads, but SharedArrayBuffer is unavailable. ` +
-            `Verify COOP/COEP headers are present.`,
-        );
+/** Throws, saying what to do about it, when the browser can't run a core. Every core is built with threads. */
+function assertCanRun(libretroName: string): void {
+    if (!window.isSecureContext) {
+        throw new Error('Games only run over a secure connection. Open this page at its https:// address, or on localhost.');
     }
-    if (CORES_REQUIRING_WEBGL2.has(libretroName) && !webgl2) {
-        throw new Error(`Core "${libretroName}" requires WebGL2.`);
+    // Threads need the page to be isolated, which takes the COOP and COEP headers (see next.config.ts).
+    if (!window.crossOriginIsolated) {
+        throw new Error('Games need a newer browser, such as an up-to-date Chrome or Edge. If you host this site yourself, check that it sends the COOP and COEP headers.');
+    }
+    // PCSX2 doesn't use WebGL: it draws with WebGPU, or slowly without.
+    if (libretroName !== 'pcsx2' && !hasWebGL2()) {
+        throw new Error("Games need WebGL 2. Turn on graphics acceleration in your browser's settings, or try another browser.");
     }
     if (CORES_REQUIRING_JSPI.has(libretroName) && !('Suspending' in WebAssembly)) {
         throw new Error('This system needs a newer browser, such as an up-to-date Chrome or Edge.');
     }
-    if (threads && webgl2) return 'thread';
-    if (threads)           return 'thread-legacy';
-    if (webgl2)            return 'default';
-    return 'legacy';
 }
 
 // The 7z decoder is loaded once via a side-loaded UMD script (the npm package
@@ -130,7 +114,7 @@ export async function extractArchive(archive: Uint8Array): Promise<Map<string, U
 
 function makeBlobUrl(bytes: Uint8Array, type: string): string {
     // Copy into a fresh ArrayBuffer — Emscripten's HEAPU8 view is backed by a
-    // SharedArrayBuffer in threaded builds, which Blob refuses.
+    // SharedArrayBuffer, which Blob refuses.
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
     const url = URL.createObjectURL(new Blob([copy.buffer], { type }));
@@ -138,9 +122,9 @@ function makeBlobUrl(bytes: Uint8Array, type: string): string {
     return url;
 }
 
-// Load the core script via a blob URL (matching EmulatorJS). Threaded cores
-// capture `document.currentScript.src` as `_scriptName` and reuse it to spawn
-// pthread workers — pointing the tag at a same-origin /cores/… URL works on
+// Load the core script via a blob URL (matching EmulatorJS). Cores capture
+// `document.currentScript.src` as `_scriptName` and reuse it to spawn pthread
+// workers — pointing the tag at a same-origin /cores/… URL works on
 // most browsers, but on ChromeOS the subsequent Worker fetch can hang under
 // COEP/service-worker mediation. A blob URL sidesteps both.
 function injectScript(blobUrl: string, sourceUrl: string): Promise<ModuleFactory> {
@@ -183,14 +167,11 @@ export async function loadCore(
     libretroName: string,
     onProgress?: (msg: string) => void,
 ): Promise<ResolvedCore> {
-    const variant = pickVariant(libretroName);
-    if (libretroName === 'pcsx2') {
-        onProgress?.(`Loading ${libretroName}…`);
-        return loadPCSX2();
-    }
-    const archiveUrl = `/cores/${libretroName}${VARIANT_SUFFIX[variant]}-wasm.data`;
+    assertCanRun(libretroName);
+    onProgress?.(`Loading ${libretroName}…`);
+    if (libretroName === 'pcsx2') return loadPCSX2();
 
-    onProgress?.(`Loading ${libretroName} (${variant})…`);
+    const archiveUrl = `/cores/${libretroName}-thread-wasm.data`;
     // The decoder loads alongside the archive. If it fails, extractArchive reports it.
     load7z().catch(() => {});
     const files = await extractArchive(new Uint8Array(await fetchBytes(archiveUrl)));

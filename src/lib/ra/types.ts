@@ -119,8 +119,6 @@ export interface CoreInfo {
     retroarchOpts?: Array<{ name: string; default: string }>;
 }
 
-export type CoreVariant = 'default' | 'thread' | 'legacy' | 'thread-legacy';
-
 export interface ResolvedCore {
     libretroName: string;
     coreInfo: CoreInfo;

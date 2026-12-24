@@ -64,7 +64,6 @@ const LIBRARY_NAMES: Record<string, string> = {
     nestopia: 'Nestopia',
     snes9x: 'Snes9x',
     genesis_plus_gx: 'Genesis Plus GX',
-    genesis_plus_gx_wide: 'Genesis Plus GX Wide',
     picodrive: 'PicoDrive',
     smsplus: 'SMS Plus GX',
     pcsx_rearmed: 'PCSX-ReARMed',
@@ -77,7 +76,6 @@ const LIBRARY_NAMES: Record<string, string> = {
     melondsds: 'melonDS',
     virtualjaguar: 'Virtual Jaguar',
     vice_x64: 'VICE x64',
-    cap32: 'cap32',
 };
 
 export const libraryNameFor = (libretroName: string): string =>

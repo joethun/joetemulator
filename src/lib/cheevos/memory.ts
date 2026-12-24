@@ -42,11 +42,6 @@ export function syntheticMemoryMap(libretroName: string, bootName: string, info:
             if (save && saveSize && fileExt(bootName) !== 'fds') d.push(desc(save, 0x6000, Math.min(saveSize, 0x2000)));
             return d;
         }
-        case 'vice_x64sc': {
-            // SYSTEM_RAM is the flat 64K bus; screen RAM at $0400 lives in it.
-            if (!sys || sysSize < 0x10000) return null;
-            return [desc(sys, 0x0000, 0x10000)];
-        }
         default:
             return null;
     }

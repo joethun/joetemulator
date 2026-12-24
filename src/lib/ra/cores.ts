@@ -50,8 +50,6 @@ const SYSTEM_TO_CORES: Record<string, readonly string[]> = {
     ws:              ['mednafen_wswan'],
 };
 
-export const CORES_REQUIRING_THREADS = new Set(['ppsspp', 'dosbox_pure', 'melondsds', 'dolphin', 'pcsx2', 'azahar']);
-export const CORES_REQUIRING_WEBGL2 = new Set(['ppsspp', 'melondsds', 'dolphin', 'azahar']);
 /** Cores that suspend wasm on promises (WebAssembly JSPI). */
 export const CORES_REQUIRING_JSPI = new Set(['dolphin']);
 

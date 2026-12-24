@@ -20,10 +20,10 @@
 #   scripts/cores/build.sh                 # all cores listed below
 #   scripts/cores/build.sh fceumm gambatte # just these
 #
-# Each core builds the variants (normal / legacy / thread / thread-legacy) that
-# public/cores already ships, and reuses core.json, license.txt and build.json
-# from the shipped archive. A core that fails is reported at the end and the
-# rest still get built and installed.
+# Cores are only built with threads and WebGL 2, the one build the app loads.
+# Each reuses core.json, license.txt and build.json from the archive already in
+# public/cores. A core that fails is reported at the end and the rest still get
+# built and installed.
 #
 # Requires podman or docker; the build image (Containerfile) is created on
 # first use. Replaced archives are backed up to
@@ -38,13 +38,9 @@ RETROARCH_REF=97f2cfa65d01d57406e4ce9459242c8ada7c7e3b   # v1.22.2 branch
 # builder is make unless noted: ppsspp runs the core's own emscripten script,
 # cmake uses CMAKE_ARGS_<name> below.
 CORES_TABLE='
-81|https://github.com/EmulatorJS/81-libretro|86decf3ee61ea5803972948e80197bee8474796b|./|Makefile.libretro||make
 a5200|https://github.com/EmulatorJS/a5200|ad6fa8cebc2698b23d0c60d4c975b4ea3a37e76a|./|Makefile||make
 azahar|https://github.com/EmulatorJS/azahar|62cfcfb5e488f158f5f7ba83b725bb0ddd04da44|./|||cmake
 beetle_vb|https://github.com/EmulatorJS/beetle-vb-libretro|f94d3e8f285a5ba1d011b224655f113c96a55235|./|Makefile||make
-bsnes|https://github.com/EmulatorJS/bsnes-libretro|4b344745e3878e7c0675a60c624582935524b8f7|./|Makefile||make
-cap32|https://github.com/EmulatorJS/libretro-cap32|c67cdf9ccd145c94ef9ca08d756ad4d1f040806a|./|Makefile||make
-crocods|https://github.com/EmulatorJS/libretro-crocods|be00fb904da08d66221017f6708508298f17ff07|./|Makefile||make
 desmume|https://github.com/EmulatorJS/desmume|c6317a446c3146ee30efe55a5c0763975a100ce7|./desmume/src/frontend/libretro|Makefile.libretro||make
 desmume2015|https://github.com/EmulatorJS/desmume2015|b4ae0af744cf8f7895f3586ece449f876f3142e6|./desmume|Makefile.libretro||make
 dosbox_pure|https://github.com/EmulatorJS/dosbox-pure|ef363f86d7ce7ff632064d969b891be2932dd767|./|Makefile||make
@@ -53,11 +49,9 @@ fbalpha2012_cps2|https://github.com/EmulatorJS/fbalpha2012_cps2|3fb5b89d2ab719e4
 fbneo|https://github.com/EmulatorJS/FBNeo|d5f072e147cfd01cb7c095470fd9c5c2697753d8|./src/burner/libretro|Makefile||make
 fceumm|https://github.com/EmulatorJS/libretro-fceumm|e1630de02074801eb96f3bc4ff33f69df9554c69|./|Makefile.libretro||make
 freeintv|https://github.com/EmulatorJS/FreeIntv|d80fbad3922dc3d082410b5b379073614bec1842|./|Makefile||make
-fuse|https://github.com/EmulatorJS/fuse-libretro|046de567db1f5169154afdad8a13272cd78e57b7|./|Makefile.libretro||make
 gambatte|https://github.com/EmulatorJS/gambatte-libretro|c8c8bb71e0abeec34c753eab0e754e4cab61445a|./|Makefile.libretro||make
 gearcoleco|https://github.com/EmulatorJS/Gearcoleco|5ee7ca213a491007ed82e411823fd0ccbe7614cd|./platforms/libretro/|Makefile||make
 genesis_plus_gx|https://github.com/EmulatorJS/Genesis-Plus-GX|63f0c6870601c4bde3836519cb80d79b5798677f|./|Makefile.libretro||make
-genesis_plus_gx_wide|https://github.com/EmulatorJS/Genesis-Plus-GX-Wide|275b7425d27e1a84deccfe74a1e278b96c6efcf6|./|Makefile.libretro||make
 handy|https://github.com/EmulatorJS/libretro-handy|3559612a695cf54e0ba39f39327b643b0670b322|./|Makefile||make
 mame2003|https://github.com/EmulatorJS/mame2003-libretro|d4d26b007b1be7887dc686d8e1198cad1094452d|./|Makefile||make
 mame2003_plus|https://github.com/EmulatorJS/mame2003-plus-libretro|10d708576a7b42e347bf61aecdb6e87783be5d1d|./|Makefile||make
@@ -75,16 +69,13 @@ parallel_n64|https://github.com/EmulatorJS/parallel-n64|917b47be676d1b34e2a8dd64
 pcsx_rearmed|https://github.com/EmulatorJS/pcsx_rearmed|588e1338f85a5867e46245f861e3d5958e7a4592|./|Makefile.libretro||make
 picodrive|https://github.com/EmulatorJS/picodrive|c38cb8a0d9099d9c5a120af17d20f5e762209bfd|./|Makefile.libretro||make
 ppsspp|https://github.com/EmulatorJS/ppsspp|fa917ebd212e083912d742c830eecb242b6a98ae|./|||ppsspp
-prboom|https://github.com/EmulatorJS/libretro-prboom|bf377c6efc630a452d38dc331fdf1cc1a42f18d5|./|Makefile||make
 prosystem|https://github.com/EmulatorJS/prosystem-libretro|f73c953c02e104b384ae842344e4a3f25e5e5067|./|Makefile||make
 puae|https://github.com/EmulatorJS/libretro-uae|063af5822129135c51b42c50522b71c8a01797dc|./|Makefile||make
-same_cdi|https://github.com/EmulatorJS/same_cdi|cfb05d803f54130adf94efef88edd816d01df7a3|./|Makefile.libretro||make
 smsplus|https://github.com/EmulatorJS/smsplus-gx|c642bbd0680b5959180a420036108893d0aec961|./|Makefile.libretro||make
 snes9x|https://github.com/EmulatorJS/snes9x|2d4cce69f4fe1c53a2c1423cdc06f2dea8b870a1|./libretro|Makefile||make
 stella2014|https://github.com/EmulatorJS/stella2014-libretro|1f578c36382bb5a86a0fe245973fa557f369738b|./|Makefile||make
 vice_x128|https://github.com/EmulatorJS/vice-libretro|1b4309f4d56ded7bfc5ad7ba8d5a9a44ac3388a8|./|Makefile|EMUTYPE=x128|make
 vice_x64|https://github.com/EmulatorJS/vice-libretro|1b4309f4d56ded7bfc5ad7ba8d5a9a44ac3388a8|./|Makefile|EMUTYPE=x64|make
-vice_x64sc|https://github.com/EmulatorJS/vice-libretro|1b4309f4d56ded7bfc5ad7ba8d5a9a44ac3388a8|./|Makefile|EMUTYPE=x64sc|make
 vice_xpet|https://github.com/EmulatorJS/vice-libretro|1b4309f4d56ded7bfc5ad7ba8d5a9a44ac3388a8|./|Makefile|EMUTYPE=xpet|make
 vice_xplus4|https://github.com/EmulatorJS/vice-libretro|1b4309f4d56ded7bfc5ad7ba8d5a9a44ac3388a8|./|Makefile|EMUTYPE=xplus4|make
 vice_xvic|https://github.com/EmulatorJS/vice-libretro|1b4309f4d56ded7bfc5ad7ba8d5a9a44ac3388a8|./|Makefile|EMUTYPE=xvic|make
@@ -107,17 +98,6 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 WORK="${WORK:-$HERE/.build}"
 # Tagged by Containerfile contents so a changed recipe gets a fresh image.
 IMAGE="${IMAGE:-localhost/joetemulator-cores:$EMSDK_VERSION-$(sha256sum "$HERE/Containerfile" | cut -c1-8)}"
-
-# Make flags for a core build variant, build-emulatorjs.sh flags for its link,
-# and the archive suffix it produces.
-variant_flags() {
-  case $1 in
-    normal)        flags="";                                        ra="--clean";                    suffix="wasm.data" ;;
-    legacy)        flags="EMULATORJS_LEGACY=1";                     ra="--clean --legacy";           suffix="legacy-wasm.data" ;;
-    threads)       flags="EMULATORJS_THREADS=1";                    ra="--clean --threads";          suffix="thread-wasm.data" ;;
-    legacyThreads) flags="EMULATORJS_THREADS=1 EMULATORJS_LEGACY=1"; ra="--clean --threads --legacy"; suffix="thread-legacy-wasm.data" ;;
-  esac
-}
 
 # ── inside the container ─────────────────────────────────────────────────────
 if [ "${1:-}" = "--inside" ]; then
@@ -142,40 +122,37 @@ if [ "${1:-}" = "--inside" ]; then
     echo "!! couldn't turn off Asyncify for azahar" >&2; exit 1
   fi
 
-  # Builds one core's bitcode for each variant into $STAGE/$name/<variant>/.
+  # Builds one core's bitcode into $STAGE/$name/.
   build_core() {
     case $builder in
       make)
         # Same make invocation as EmulatorJS/build's build.sh.
         args="INITIAL_HEAP=268435456 AUTO_MEMORY_GROWTH=1 $extra"
-        for v in $variants; do
-          variant_flags "$v"
-          echo "    bitcode ($v)"
-          (
-            cd "$src/$buildpath"
-            rm -f ./*.bc
-            emmake make -f "$makefile" clean $args >/dev/null 2>&1 || true
-            # shellcheck disable=SC2086
-            emmake make -j"$JOBS" -f "$makefile" platform=emscripten $flags $args
-            mv ./*.bc "$STAGE/$name/$v/"
-          ) >"$LOGS/$name-$v-core.log" 2>&1 || { echo "!! core build failed: $LOGS/$name-$v-core.log" >&2; return 1; }
-        done
+        echo "    bitcode"
+        (
+          cd "$src/$buildpath"
+          rm -f ./*.bc
+          emmake make -f "$makefile" clean $args >/dev/null 2>&1 || true
+          # shellcheck disable=SC2086
+          emmake make -j"$JOBS" -f "$makefile" platform=emscripten EMULATORJS_THREADS=1 $args
+          mv ./*.bc "$STAGE/$name/"
+        ) >"$LOGS/$name-core.log" 2>&1 || { echo "!! core build failed: $LOGS/$name-core.log" >&2; return 1; }
         ;;
       ppsspp)
         # The core's script builds ffmpeg too; RetroArch links ffmpeg/*.a for ppsspp.
-        echo "    bitcode (threads)"
+        echo "    bitcode"
         (
           cd "$src"
           rm -rf libretro/emscripten/build "$RA/ffmpeg"
           bash libretro/emscripten/build_emscripten.sh
           cp -r libretro/emscripten/build "$RA/ffmpeg"
-          mv libretro/emscripten/build/*.bc "$STAGE/$name/threads/"
+          mv libretro/emscripten/build/*.bc "$STAGE/$name/"
           rm -f "$OUT/ppsspp-assets.zip"
           (cd assets && zip -qr "$OUT/ppsspp-assets.zip" ./*)
-        ) >"$LOGS/$name-threads-core.log" 2>&1 || { echo "!! core build failed: $LOGS/$name-threads-core.log" >&2; return 1; }
+        ) >"$LOGS/$name-core.log" 2>&1 || { echo "!! core build failed: $LOGS/$name-core.log" >&2; return 1; }
         ;;
       cmake)
-        echo "    bitcode (threads)"
+        echo "    bitcode"
         local -n cmake_args="CMAKE_ARGS_$name"
         (
           cd "$src"
@@ -192,39 +169,35 @@ if [ "${1:-}" = "--inside" ]; then
             echo "end"
           } > merge.mri
           emar -M < merge.mri
-          mv "${name}_libretro_emscripten.a" "$STAGE/$name/threads/${name}_libretro_emscripten.bc"
-        ) >"$LOGS/$name-threads-core.log" 2>&1 || { echo "!! core build failed: $LOGS/$name-threads-core.log" >&2; return 1; }
+          mv "${name}_libretro_emscripten.a" "$STAGE/$name/${name}_libretro_emscripten.bc"
+        ) >"$LOGS/$name-core.log" 2>&1 || { echo "!! core build failed: $LOGS/$name-core.log" >&2; return 1; }
         ;;
     esac
   }
 
-  # Links each staged variant with RetroArch (one clean build per variant, as
-  # upstream), then packs in the metadata from the stock archive (core.json
-  # keeps the frontend's pinned core options; build.json/license are unchanged).
+  # Links the staged bitcode with RetroArch (a clean build, as upstream), then
+  # packs in the metadata from the stock archive (core.json keeps the frontend's
+  # pinned core options; build.json/license are unchanged).
   link_core() {
     rm -f /work/EmulatorJS/data/cores/"$name"-*wasm.data
-    for v in $variants; do
-      variant_flags "$v"
-      echo "    link ($v)"
-      (
-        cd "$RA/emulatorjs"
-        rm -f ./*.bc
-        cp "$STAGE/$name/$v/"*.bc ./
-        # shellcheck disable=SC2086
-        emmake ./build-emulatorjs.sh $ra
-        rm -f ./*.bc
-      ) >"$LOGS/$name-$v-link.log" 2>&1 || { echo "!! link failed: $LOGS/$name-$v-link.log" >&2; return 1; }
+    echo "    link"
+    (
+      cd "$RA/emulatorjs"
+      rm -f ./*.bc
+      cp "$STAGE/$name/"*.bc ./
+      emmake ./build-emulatorjs.sh --clean --threads
+      rm -f ./*.bc
+    ) >"$LOGS/$name-link.log" 2>&1 || { echo "!! link failed: $LOGS/$name-link.log" >&2; return 1; }
 
-      base="$name-$suffix"
-      f="/work/EmulatorJS/data/cores/$base"
-      [ -f "$f" ] || { echo "!! link produced no $base" >&2; return 1; }
-      meta="$(mktemp -d)"
-      (cd "$meta" && 7z x -y "/stock/$base" core.json license.txt build.json >/dev/null) || true
-      (cd "$meta" && 7z a -t7z "$f" ./* >/dev/null)
-      rm -rf "$meta"
-      mv "$f" "$OUT/$base"
-      echo "    packed $base"
-    done
+    base="$name-thread-wasm.data"
+    f="/work/EmulatorJS/data/cores/$base"
+    [ -f "$f" ] || { echo "!! link produced no $base" >&2; return 1; }
+    meta="$(mktemp -d)"
+    (cd "$meta" && 7z x -y "/stock/$base" core.json license.txt build.json >/dev/null) || true
+    (cd "$meta" && 7z a -t7z "$f" ./* >/dev/null)
+    rm -rf "$meta"
+    mv "$f" "$OUT/$base"
+    echo "    packed $base"
   }
 
   failed=()
@@ -234,15 +207,9 @@ if [ "${1:-}" = "--inside" ]; then
     IFS='|' read -r name repo commit buildpath makefile extra builder <<<"$row"
     src="/work/src/$(basename "$repo")"
 
-    # Build the variants public/cores ships for this core.
-    variants=""
-    for v in normal legacy threads legacyThreads; do
-      variant_flags "$v"
-      [ -f "/stock/$name-$suffix" ] && variants="$variants $v"
-    done
-    [ -n "$variants" ] || { echo "!! $name: no archive in public/cores to replace" >&2; failed+=("$name"); continue; }
+    [ -f "/stock/$name-thread-wasm.data" ] || { echo "!! $name: no archive in public/cores to replace" >&2; failed+=("$name"); continue; }
 
-    echo "==> $name @ ${commit:0:10} ($builder:$variants)"
+    echo "==> $name @ ${commit:0:10} ($builder)"
     if ! {
       { [ -d "$src/.git" ] || git clone --quiet "$repo" "$src"; } &&
       { git -C "$src" fetch --quiet origin || true; } &&
@@ -261,7 +228,7 @@ if [ "${1:-}" = "--inside" ]; then
     fi
 
     rm -rf "${STAGE:?}/$name"
-    for v in $variants; do mkdir -p "$STAGE/$name/$v"; done
+    mkdir -p "$STAGE/$name"
     build_core && link_core || failed+=("$name")
   done
 
