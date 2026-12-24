@@ -5880,6 +5880,54 @@ index b8685c5..074601c 100644
  
   // out: compiles, us (lo, hi), max us of one compile.
  -extern "C" EMSCRIPTEN_KEEPALIVE void DolphinWeb_JitTimeStats(u32* out)
+diff --git a/emulatorjs/patches/Camera.cpp.patch b/emulatorjs/patches/Camera.cpp.patch
+new file mode 100644
+index 0000000..67987a0
+--- /dev/null
++++ b/emulatorjs/patches/Camera.cpp.patch
+@@ -0,0 +1,42 @@
++# wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/WiimoteEmu/Camera.cpp
++# SHA256 950a74cf313d6b231486d8b81820043d6b141c69e164af079db596e78e112132
++# Let the pointer's readings waver, as a real Wii Remote's do.
++--- a/Camera.cpp
+++++ b/Camera.cpp
++@@ -10,6 +10,9 @@
++ #include "Common/ChunkFile.h"
++ #include "Common/MathUtil.h"
++ #include "Common/Matrix.h"
+++#include "Core/CoreTiming.h"
+++#include "Core/HW/SystemTimers.h"
+++#include "Core/System.h"
++
++ namespace WiimoteEmu
++ {
++@@ -95,8 +98,25 @@
++   return camera_points;
++ }
++
++-void CameraLogic::Update(const std::array<CameraPoint, NUM_POINTS>& camera_points)
+++// A real camera's readings waver however still the remote is held, and some games count on it: LEGO
+++// Batman 2 takes four frames without a change to mean the remote points off the screen, and moves
+++// its crosshair to the edge. So have one LED read a unit off, the least there is, half the time.
+++// Each spell of 1/16 s outlasts a frame, for no game to miss it, but not four of them at 60 Hz.
+++static void Waver(CameraPoint* led)
+++{
+++  constexpr u32 SPELLS_PER_SECOND = 16;
+++  auto& system = Core::System::GetInstance();
+++  const u64 spell = system.GetCoreTiming().GetTicks() /
+++                    (system.GetSystemTimers().GetTicksPerSecond() / SPELLS_PER_SECOND);
+++  if (spell % 2 && led->position.x < CameraLogic::CAMERA_RES_X)
+++    led->position.x ^= 1;
+++}
+++
+++void CameraLogic::Update(const std::array<CameraPoint, NUM_POINTS>& steady_points)
++ {
+++  auto camera_points = steady_points;
+++  Waver(&camera_points[0]);
+++
++   // IR data is read from offset 0x37 on real hardware.
++   auto& data = m_reg_data.camera_data;
++   data.fill(0xff);
 diff --git a/emulatorjs/patches/CommandProcessor.cpp.patch b/emulatorjs/patches/CommandProcessor.cpp.patch
 index 15e4e88..f6a0246 100644
 --- a/emulatorjs/patches/CommandProcessor.cpp.patch
@@ -7043,16 +7091,17 @@ index 7ee38e3..4f0044c 100644
    const auto* payload = static_cast<const uint8_t*>(data) + sizeof(header);
    if (!accepted(dolphin_engine_load(payload, header.length))) return false;
 diff --git a/libretro/target.cmake b/libretro/target.cmake
-index 211ad30..257a3f1 100644
+index 211ad30..3302651 100644
 --- a/libretro/target.cmake
 +++ b/libretro/target.cmake
-@@ -36,11 +36,18 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+@@ -36,11 +36,19 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
      # The plain Libretro and direct hosts use the compiler from the archive.
      # Share FIFO semantics with the worker without its region or probe flags.
      replace_guest_source(core "^PowerPC/CachedInterpreter/CachedInterpreter[.]cpp$")
 +    replace_guest_source(core "^HW/EXI/EXI_Channel[.]cpp$")
 +    replace_guest_source(core "^HW/EXI/EXI_DeviceMemoryCard[.]cpp$")
 +    replace_guest_source(core "^HW/GCMemcard/GCMemcardDirectory[.]cpp$")
++    replace_guest_source(core "^HW/WiimoteEmu/Camera[.]cpp$")
      replace_guest_source(audiocommon "^Mixer[.]cpp$")
 +    replace_guest_source(common "^DirectIOFile[.]cpp$")
 +    replace_guest_source(discio "^VolumeWii[.]cpp$")
@@ -7103,10 +7152,10 @@ index cd3d5c3..cec4558 100644
    for (const name of ['mounted-regions.js','region-volume.js','region-planner.js'])
      assets.set(name, readFileSync('emulatorjs/' + name));
 diff --git a/scripts/stage_sources.py b/scripts/stage_sources.py
-index c6e2d2b..84d532a 100644
+index c6e2d2b..945ce2c 100644
 --- a/scripts/stage_sources.py
 +++ b/scripts/stage_sources.py
-@@ -23,7 +23,16 @@ GROUPS = {
+@@ -23,7 +23,17 @@ GROUPS = {
          'wasm-dolphin/vendor/dolphin/Source/Core/VideoCommon/Fifo.h',
          'wasm-dolphin/vendor/dolphin/Source/Core/VideoCommon/PixelEngine.cpp',
          'wasm-dolphin/vendor/dolphin/Source/Core/VideoBackends/WebGPU/WebGPUCommandStream.cpp',
@@ -7120,10 +7169,11 @@ index c6e2d2b..84d532a 100644
 +        'wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/EXI/EXI_DeviceMemoryCard.h',
 +        'wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp',
 +        'wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.h',
++        'wasm-dolphin/vendor/dolphin/Source/Core/Core/HW/WiimoteEmu/Camera.cpp',
      ),
      'native': (
          'ejs-retroarch/runloop.c',
-@@ -98,6 +107,8 @@ def stage_sources(root, source, out, group):
+@@ -98,6 +108,8 @@ def stage_sources(root, source, out, group):
                  'upstream-discio-worker.js': 'replay-base.js',
                  'Mixer.h': 'headers/AudioCommon/Mixer.h',
                  'Fifo.h': 'headers/VideoCommon/Fifo.h',
@@ -7747,7 +7797,7 @@ index 0000000..53fb5e7
 +console.log(`${wii ? 'Wii' : 'GameCube'}: ${single} accesses and ${trials - single} programs of several, ${failures.length} differ from the interpreter`);
 +process.exit(failures.length ? 1 : 0);
 diff --git a/test/stage-sources.test.mjs b/test/stage-sources.test.mjs
-index 41749a7..66f693d 100644
+index 41749a7..34ce7da 100644
 --- a/test/stage-sources.test.mjs
 +++ b/test/stage-sources.test.mjs
 @@ -62,9 +62,10 @@ test('source checks write nothing and native and browser patches only publish th
@@ -7757,7 +7807,7 @@ index 41749a7..66f693d 100644
 -    ['CachedInterpreter.cpp', 'CommandProcessor.cpp', 'Fifo.cpp', 'Mixer.cpp', 'PixelEngine.cpp',
 -      'SpvTools.cpp', 'VideoInterface.cpp',
 -      'WebGPUCommandStream.cpp', 'dolphin_web_core.cpp', 'dolphin_web_discio.cpp', 'headers']);
-+    ['CachedInterpreter.cpp', 'CommandProcessor.cpp', 'DirectIOFile.cpp', 'EXI_Channel.cpp', 'EXI_DeviceMemoryCard.cpp',
++    ['CachedInterpreter.cpp', 'Camera.cpp', 'CommandProcessor.cpp', 'DirectIOFile.cpp', 'EXI_Channel.cpp', 'EXI_DeviceMemoryCard.cpp',
 +      'Fifo.cpp', 'GCMemcardDirectory.cpp', 'Mixer.cpp', 'PixelEngine.cpp', 'SpvTools.cpp', 'VideoInterface.cpp',
 +      'VolumeWii.cpp', 'WebGPUCommandStream.cpp', 'WebGPUTexture.cpp', 'WebGPUVertexManager.cpp', 'dolphin_web_core.cpp',
 +      'dolphin_web_discio.cpp', 'headers']);
