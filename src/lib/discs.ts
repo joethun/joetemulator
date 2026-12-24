@@ -1,12 +1,15 @@
 import { isBiosName } from '@/lib/bios';
 import { fileExt, isJunkPath, normalizeTitle } from '@/lib/files';
+import { N3DS_ROM_EXTS } from '@/lib/n3ds-rom';
 import { NINTENDO_DISC_EXTS } from '@/lib/nintendo-disc';
 import { openZipEntry, readZipDirectory } from '@/lib/zip';
 import { stripExt } from '@/lib/utils';
 import type { ZipDiscRef } from '@/types';
 
-/** File extensions that can be part of a disc set. */
-export const DISC_EXTS = new Set(['cue', 'ccd', 'toc', 'mdf', 'chd', 'pbp', 'iso', 'img', 'bin', 'sub', ...NINTENDO_DISC_EXTS]);
+/** File extensions that can be part of a disc set, and those of 3DS games, which are as big and unpacked from zips alike. */
+export const DISC_EXTS = new Set([
+    'cue', 'ccd', 'toc', 'mdf', 'chd', 'pbp', 'iso', 'img', 'bin', 'sub', ...NINTENDO_DISC_EXTS, ...N3DS_ROM_EXTS,
+]);
 
 /** Descriptor files that reference companion track files (cue → bin, ccd → img/sub, …).
  *  When any are present, only descriptors belong in the playlist. */

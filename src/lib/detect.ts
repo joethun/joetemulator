@@ -1,5 +1,6 @@
 import type { PendingFile } from '@/types';
 import { fileExt, isJunkPath } from '@/lib/files';
+import { N3DS_ROM_EXTS } from '@/lib/n3ds-rom';
 import { NINTENDO_DISC_EXTS, readNintendoDisc } from '@/lib/nintendo-disc';
 import { PS2_DISC_EXTS, readPS2Disc } from '@/lib/ps2-disc';
 import { IGNORABLE_EXTS } from '@/lib/discs';
@@ -23,6 +24,7 @@ const EXT_TO_CORE: Record<string, string> = {
     vb: 'vb', vboy: 'vb',
     n64: 'n64', z64: 'n64', v64: 'n64',
     nds: 'melonds',
+    ...Object.fromEntries([...N3DS_ROM_EXTS].map(ext => [ext, 'n3ds'])),
     // Sega
     sms: 'segaMS',
     gg: 'genesis_plus_gx',
@@ -49,6 +51,12 @@ const EXT_TO_CORE: Record<string, string> = {
 const detectCoreFromName = (name: string): string | null =>
     EXT_TO_CORE[fileExt(name)] ?? null;
 
+/** The system all of these files are for, or null when any is unknown or for another one. */
+function detectSharedCore(names: string[]): string | null {
+    const cores = new Set(names.map(detectCoreFromName));
+    return cores.size === 1 ? [...cores][0] : null;
+}
+
 /**
  * Detect a system core from the contents of a zip (a zipped cartridge ROM).
  * Returns a core only when every content file (ignoring readme/art extras)
@@ -60,16 +68,7 @@ async function detectCoreFromZip(file: File): Promise<string | null> {
     const entries = (await readZipDirectory(file))?.filter(e => !isJunkPath(e.path));
     if (!entries?.length) return null;
 
-    const content = entries.filter(e => !IGNORABLE_EXTS.has(fileExt(e.path)));
-    if (!content.length) return null;
-
-    let core: string | null = null;
-    for (const e of content) {
-        const detected = detectCoreFromName(e.path);
-        if (!detected || (core && detected !== core)) return null;
-        core = detected;
-    }
-    return core;
+    return detectSharedCore(entries.map(e => e.path).filter(path => !IGNORABLE_EXTS.has(fileExt(path))));
 }
 
 /**
@@ -79,7 +78,8 @@ async function detectCoreFromZip(file: File): Promise<string | null> {
  * zip is peeked for a zipped cartridge ROM.
  */
 export async function detectPendingCore(item: PendingFile): Promise<string | null> {
-    if (item.zip) return null;                 // zipped disc set — ambiguous CD image
+    // Null for most zipped disc sets, as CD images are ambiguous.
+    if (item.zip) return detectSharedCore(item.discs.map(d => d.name));
     if (item.files.every(f => PS2_DISC_EXTS.has(fileExt(f.name)))
         && (await Promise.all(item.files.map(readPS2Disc))).every(d => d)) return 'ps2';
     if (item.files.every(f => NINTENDO_DISC_EXTS.has(fileExt(f.name)))) {

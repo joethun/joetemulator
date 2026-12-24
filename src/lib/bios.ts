@@ -2,9 +2,11 @@
 // the app doesn't come with any: the user imports theirs, which are kept in this browser.
 
 import { fileExt, looksLikeZip } from '@/lib/files';
+import { MII_DATA_ID, openMiiData } from '@/lib/n3ds-rom';
 import { opfsDir, readFile, removeFiles, writeFile } from '@/lib/opfs';
 import { readBiosVersion } from '@/lib/ps2-bios';
-import { SYSTEM_DIR } from '@/lib/ra/fs';
+import { SYSTEM_DIR, deleteStored } from '@/lib/ra/fs';
+import { MII_DATA_PATH } from '@/lib/ra/n3ds-saves';
 import { createListeners } from '@/lib/utils';
 
 export interface BiosFile {
@@ -19,6 +21,12 @@ export interface BiosFile {
     accepts: (file: Blob) => boolean | Promise<boolean>;
     /** What the file itself says it is. */
     describe?: (file: Blob) => Promise<string | null>;
+    /** What to call it, when it isn't a BIOS. */
+    title?: string;
+    /** The part of the file to keep, when that's not all of it. */
+    unwrap?: (file: Blob) => Promise<Blob | null>;
+    /** The one place the core looks for it, when that's among what it saves. */
+    path?: string;
 }
 
 /** What decides whether a game needs a BIOS. */
@@ -94,6 +102,16 @@ export const BIOS_SYSTEMS: readonly BiosSystem[] = [
             { name: 'scph5502.bin', label: 'Europe', ...dump(512) },
             { name: 'scph5500.bin', label: 'Japan', ...dump(512) },
         ],
+    },
+    {
+        title: 'Nintendo 3DS', cores: ['n3ds'],
+        description: "Without its Mii data, every Mii's head is a “no entry” sign. Save states made before you import it keep the sign.",
+        files: [{
+            name: 'n3ds-mii-data.app', label: 'Mii data', title: "Nintendo 3DS's Mii data",
+            hint: `title ${MII_DATA_ID}`, expected: `the title ${MII_DATA_ID}, decrypted, as a .cia or .app file`,
+            accepts: async file => !!await openMiiData(file),
+            unwrap: openMiiData, path: MII_DATA_PATH,
+        }],
     },
     {
         title: 'PlayStation 2', cores: ['ps2'],
@@ -194,13 +212,15 @@ export async function listBios(): Promise<Map<string, string | null>> {
 /** Use this file from now on. False when it can't be the one it's imported as. */
 export async function importBios(bios: BiosFile, file: Blob): Promise<boolean> {
     if (!await bios.accepts(file)) return false;
-    await writeFile(await getDir(), bios.name, file);
+    await writeFile(await getDir(), bios.name, await bios.unwrap?.(file) ?? file);
     listeners.emit();
     return true;
 }
 
 export async function removeBios(bios: BiosFile): Promise<void> {
     await removeFiles(await getDir(), [bios.name]);
+    // The copy the core was given stays with its saves otherwise.
+    if (bios.path) await deleteStored(new RegExp(`^${bios.path}$`));
     listeners.emit();
 }
 
@@ -221,5 +241,8 @@ export async function requireBios(core: string, startFile: string, discs: number
     if (!enough && system.needed?.({ ext: fileExt(startFile), discs })) {
         throw new Error(`This game needs the ${system.title} BIOS. Import yours in Settings, under bios.`);
     }
-    return found.map(file => ({ path: `${system.dir ?? SYSTEM_DIR}/${file.name}`, file }));
+    return found.map(file => ({
+        path: system.files.find(f => f.name === file.name)?.path ?? `${system.dir ?? SYSTEM_DIR}/${file.name}`,
+        file,
+    }));
 }

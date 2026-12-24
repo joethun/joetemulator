@@ -1,4 +1,5 @@
 import type { GameController } from '@/lib/ra/game';
+import { isTextField } from '@/lib/gamepad/focus';
 import { readPads, type PadView } from '@/lib/gamepad/layout';
 
 const RetroPad = {
@@ -340,6 +341,8 @@ export class InputController {
         const code = e.code;
         const b = this.bindings;
 
+        // What's typed into a field on the page is only that, whatever the key would do.
+        if (e.key.length === 1 && isTextField(document.activeElement)) return;
         // A key the page already handled (Esc closing a panel or the menu itself) isn't also a toggle.
         if (code === b.menuKey)        { if (!e.defaultPrevented) { e.preventDefault(); this.handlers.onMenu?.(); } return; }
         if (code === b.saveStateKey)   { e.preventDefault(); this.handlers.onSaveState?.(); return; }

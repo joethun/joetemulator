@@ -2,10 +2,10 @@
 // cores it names saves after the disc's own ID, not the file that was booted.
 
 import type { NintendoDisc } from '@/lib/nintendo-disc';
-import { SAVES_DIR, deleteStored, escapeRegExp, mkdirP, writeFile } from '@/lib/ra/fs';
+import { SAVES_DIR, deleteStored, escapeRegExp, mkdirP } from '@/lib/ra/fs';
+import { SaveFiles } from '@/lib/ra/save-files';
 import type { LibretroModule } from '@/lib/ra/types';
-import { fnv1a } from '@/lib/utils';
-import { buildZip, openZipEntry, readZipDirectory } from '@/lib/zip';
+import { buildZip } from '@/lib/zip';
 
 /** Where Dolphin keeps its own files. */
 export const USER_DIR = '/dolphin-user';
@@ -46,58 +46,14 @@ export async function deleteDiscSaves(disc: NintendoDisc): Promise<void> {
     await deleteStored(savesOf(disc, '(?:/|$)'));
 }
 
-/**
- * What a disc's game has saved, in the running core. Read and written as a zip
- * of its files, where they'd be in Dolphin's user folder: any number of them
- * then make one save, which unpacks into Dolphin on a computer.
- */
-export class DiscSaves {
-    private readonly ours: RegExp;
-    private readonly root: string;
-
-    constructor(private readonly mod: LibretroModule, disc: NintendoDisc) {
-        this.ours = savesOf(disc);
-        this.root = disc.system === 'wii' ? `${NAND_DIR}/title` : CARDS_DIR;
-    }
-
-    /** Changes when the game saves. Goes by the files' dates, as Wii saves can be big. Null without any. */
-    stamp(): number | null {
-        const files = this.list();
-        if (!files.length) return null;
-        return fnv1a(new TextEncoder().encode(files.map(path => {
-            const { size, mtime } = this.mod.FS.stat(path);
-            return `${path}:${size}:${Number(mtime)}`;
-        }).join('\n')));
-    }
-
-    async read(): Promise<Uint8Array | null> {
-        const files = this.list().map(path => ({ path: toUserPath(path), data: this.mod.FS.readFile(path) }));
-        return files.length ? new Uint8Array(await buildZip(files).arrayBuffer()) : null;
-    }
-
-    /** Replace the game's saves. Only before it boots, as it won't look again. False if they're another game's. */
-    async write(zip: Uint8Array): Promise<boolean> {
-        const file = new File([zip as Uint8Array<ArrayBuffer>], 'saves.zip');
-        const files: Array<[path: string, data: Uint8Array]> = [];
-        for (const entry of await readZipDirectory(file) ?? []) {
-            const path = fromUserPath(entry.path);
-            if (!path || !this.ours.test(path) || path.includes('/../')) continue;
-            files.push([path, new Uint8Array(await new Response(await openZipEntry(file, entry)).arrayBuffer())]);
-        }
-        if (!files.length) return false;
-        for (const path of this.list()) this.mod.FS.unlink(path);
-        for (const [path, data] of files) writeFile(this.mod, path, data);
-        return true;
-    }
-
-    private list(dir = this.root): string[] {
-        const { FS } = this.mod;
-        let names: string[];
-        try { names = FS.readdir(dir); } catch { return []; }
-        return names.filter(name => name !== '.' && name !== '..').sort().flatMap(name => {
-            const path = `${dir}/${name}`;
-            if (FS.isDir(FS.stat(path).mode)) return this.list(path);
-            return this.ours.test(path) ? [path] : [];
+/** What a disc's game has saved, in the running core. */
+export class DiscSaves extends SaveFiles {
+    constructor(mod: LibretroModule, disc: NintendoDisc) {
+        super(mod, {
+            root: disc.system === 'wii' ? `${NAND_DIR}/title` : CARDS_DIR,
+            ours: savesOf(disc),
+            toZipPath: toUserPath,
+            fromZipPath: fromUserPath,
         });
     }
 }

@@ -25,6 +25,7 @@ const SYSTEM_TO_CORES: Record<string, readonly string[]> = {
     lynx:            ['handy'],
     mame2003_plus:   ['mame2003_plus', 'mame2003'],
     melonds:         ['melondsds', 'melonds', 'desmume', 'desmume2015'],
+    n3ds:            ['azahar'],
     n64:             ['mupen64plus_next', 'parallel_n64'],
     nes:             ['fceumm', 'nestopia'],
     ngp:             ['mednafen_ngp'],
@@ -49,14 +50,14 @@ const SYSTEM_TO_CORES: Record<string, readonly string[]> = {
     ws:              ['mednafen_wswan'],
 };
 
-export const CORES_REQUIRING_THREADS = new Set(['ppsspp', 'dosbox_pure', 'melondsds', 'dolphin', 'pcsx2']);
-export const CORES_REQUIRING_WEBGL2 = new Set(['ppsspp', 'melondsds', 'dolphin']);
+export const CORES_REQUIRING_THREADS = new Set(['ppsspp', 'dosbox_pure', 'melondsds', 'dolphin', 'pcsx2', 'azahar']);
+export const CORES_REQUIRING_WEBGL2 = new Set(['ppsspp', 'melondsds', 'dolphin', 'azahar']);
 /** Cores that suspend wasm on promises (WebAssembly JSPI). */
 export const CORES_REQUIRING_JSPI = new Set(['dolphin']);
 
 // Single-player consoles (handhelds + Game Gear) get no player switcher.
 const SINGLE_PLAYER = new Set([
-    'gb', 'gbc', 'gba', 'melonds', 'vb', 'psp',
+    'gb', 'gbc', 'gba', 'melonds', 'n3ds', 'vb', 'psp',
     'lynx', 'ngp', 'ws', 'genesis_plus_gx',
 ]);
 const FOUR_PLAYER = new Set(['n64', 'atari5200', 'gamecube', 'wii']);
@@ -75,6 +76,7 @@ export const getMaxPlayers = (system: string): number =>
 
 const CORE_DISPLAY_NAMES: Record<string, string> = {
     a5200:                'a5200',
+    azahar:               'Azahar',
     beetle_vb:            'Beetle VB',
     desmume:              'DeSmuME',
     desmume2015:          'DeSmuME 2015',

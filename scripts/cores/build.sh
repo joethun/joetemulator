@@ -11,6 +11,11 @@
 # melondsds is not built here: it has its own recipe and toolchain, see
 # https://github.com/joethun/melondsds.
 #
+# A core with a <name>/joetemulator.patch gets it applied first. azahar's runs
+# vertex shaders on the graphics card, keeps translated code between the
+# console's cores, fixes a deadlock on file reads, and has the page show the
+# console's keyboard.
+#
 # Usage:
 #   scripts/cores/build.sh                 # all cores listed below
 #   scripts/cores/build.sh fceumm gambatte # just these
@@ -130,6 +135,12 @@ if [ "${1:-}" = "--inside" ]; then
   git -C "$RA" checkout --quiet -f "$RETROARCH_REF"
   git -C "$RA" clean -fdxq
   git -C "$RA" apply /patches/retroarch-memory-map.patch
+  # Azahar is linked without Asyncify, which would make every call slower. So it
+  # can't wait for the page: with its patch the keyboard, which did, no longer has to.
+  sed -i '/^needsAsync=/s/ "azahar"//' "$RA/emulatorjs/build-emulatorjs.sh"
+  if grep -q '^needsAsync=.*azahar' "$RA/emulatorjs/build-emulatorjs.sh"; then
+    echo "!! couldn't turn off Asyncify for azahar" >&2; exit 1
+  fi
 
   # Builds one core's bitcode for each variant into $STAGE/$name/<variant>/.
   build_core() {
@@ -240,7 +251,11 @@ if [ "${1:-}" = "--inside" ]; then
       # Not fatal, as in EmulatorJS/build: mupen64plus_next has a nested
       # submodule (lightning/gnulib) with no URL that it builds fine without.
       { git -C "$src" submodule update --quiet --init --recursive --force ||
-        echo "warning: submodule update failed, continuing"; }
+        echo "warning: submodule update failed, continuing"; } &&
+      # Left uncommitted: Azahar's save states only load in a core with the
+      # same commit, which it takes from HEAD.
+      { [ ! -f "/patches/$name/joetemulator.patch" ] ||
+        git -C "$src" apply "/patches/$name/joetemulator.patch"; }
     } >"$LOGS/$name-checkout.log" 2>&1; then
       echo "!! checkout failed: $LOGS/$name-checkout.log" >&2; failed+=("$name"); continue
     fi

@@ -19,6 +19,8 @@ import {
     InputController, DEFAULT_BINDINGS, filterBindingsToButtons,
     type InputBindings, type InputHandlers,
 } from '@/lib/ra/input';
+import { N3DSController, openN3DS } from '@/lib/ra/n3ds-controller';
+import type { TextRequest } from '@/lib/ra/n3ds-keyboard';
 import { PCSX2Controller, openPCSX2 } from '@/lib/ra/pcsx2-controller';
 import { getRetroIdsForCore } from '@/lib/ra/control-schemes';
 import { disposeCoreScripts, loadCore } from '@/lib/ra/loader';
@@ -60,6 +62,10 @@ export interface RuntimeOptions {
     bindings?: Partial<InputBindings>;
     handlers?: InputHandlers;
     onPhase?: (phase: EmulatorPhase, message?: string) => void;
+    /** The game wants something typed in, and waits for answerText. */
+    onTextRequest?: (request: TextRequest) => void;
+    /** The game has something to say about what was typed in. */
+    onTextMessage?: (message: string) => void;
     /** The core died after it started; the session can't continue. */
     onCrash?: (error: Error) => void;
 }
@@ -104,7 +110,7 @@ export class Runtime {
     private readonly afterFrames = (): void => { if (this.frameHook) this.gc?.eachFrame(this.frameHook); };
 
     async start(opts: RuntimeOptions): Promise<void> {
-        const { canvas, system, coreOverride, roms, gameBaseName, save, bindings, handlers, onPhase, onCrash } = opts;
+        const { canvas, system, coreOverride, roms, gameBaseName, save, bindings, handlers, onPhase, onTextRequest, onTextMessage, onCrash } = opts;
         this.gameBaseName = gameBaseName;
 
         // Before the core loads, which can take a while.
@@ -127,6 +133,7 @@ export class Runtime {
         onPhase?.('booting');
         const dolphin = this.dolphin = libretroName === 'dolphin' ? await openDolphin(canvas, roms) : null;
         const pcsx2 = libretroName === 'pcsx2' ? await openPCSX2(canvas, bios[0].file) : null;
+        const n3ds = libretroName === 'azahar' ? await openN3DS(roms, r => onTextRequest?.(r), m => onTextMessage?.(m)) : null;
         const mod = await moduleFactory({
             canvas: dolphin?.video?.placeholder ?? canvas,
             // Emscripten registers `specialHTMLTargets["!parent"] = Module.parent` and looks
@@ -142,6 +149,7 @@ export class Runtime {
             // it must be in the config — assigning it later has no effect.
             postMainLoop: this.afterFrames,
             ...pcsx2?.config,
+            ...n3ds?.config,
         });
         this.mod = mod;
 
@@ -156,6 +164,7 @@ export class Runtime {
         const gc = dolphin
             ? new DolphinController(mod as DolphinModule, canvas, dolphin, storedDevices, onCrash)
             : pcsx2 ? new PCSX2Controller(mod as PCSX2Module, canvas, pcsx2, gameBaseName, onCrash)
+            : n3ds ? new N3DSController(mod, canvas, n3ds)
             : new GameController(mod, canvas, libretroName);
         this.gc = gc;
         const boot = this.boot = gc.install(roms);
@@ -213,6 +222,7 @@ export class Runtime {
 
     pause():  void { this.gc?.pause();  this.input?.setSuspended(true);  }
     resume(): void { this.gc?.resume(); this.input?.setSuspended(false); }
+    answerText(text: string, button: number): string | null { return this.gc?.answerText?.(text, button) ?? null; }
     setInputBindings(b: InputBindings): void {
         if (!this.input || !this.allowedRetroIds) return;
         this.input.setBindings(filterBindingsToButtons(b, this.allowedRetroIds));

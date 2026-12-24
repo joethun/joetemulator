@@ -1,11 +1,20 @@
 type CwrapPrimitive = 'string' | 'number' | 'null';
 
+/** A file in the core's file system, with what Emscripten calls to use it. */
+interface FSNode {
+    usedBytes: number;
+    stream_ops: {
+        read(stream: unknown, buffer: Int8Array | Uint8Array, offset: number, length: number, position: number): number;
+    };
+}
+
 interface EmscriptenFS {
     writeFile(path: string, data: string | Uint8Array): void;
     mkdir(path: string): void;
     symlink(target: string, path: string): void;
     unlink(path: string): void;
     readdir(path: string): string[];
+    lookupPath(path: string): { node: FSNode };
     readFile(path: string): Uint8Array;
     stat(path: string): { mode: number; size: number; mtime: Date | number };
     isDir(mode: number): boolean;
@@ -24,6 +33,7 @@ export interface LibretroModule {
     cwrap<R = unknown>(name: string, ret: CwrapPrimitive, args: CwrapPrimitive[]): (...a: unknown[]) => R;
     UTF8ToString(ptr: number): string;
     abort?: () => void;
+    _free?: (ptr: number) => void;
     /** Only in cores built with scripts/cores/retroarch-memory-map.patch. */
     _ejs_get_memory_map?: () => number;
     /** Dolphin only: stops the core and its workers, which don't survive abort(). */

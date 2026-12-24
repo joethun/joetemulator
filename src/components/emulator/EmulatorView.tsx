@@ -5,6 +5,7 @@ import Image from 'next/image';
 import { EMULATOR_MENU_EVENT, type EmulatorSession } from '@/hooks/useEmulator';
 import { EmulatorMenu } from '@/components/emulator/EmulatorMenu';
 import { PauseButton, PauseMenu, type PauseTab } from '@/components/emulator/PauseMenu';
+import { TextPrompt } from '@/components/emulator/TextPrompt';
 import { useIsTouch } from '@/hooks/useIsTouch';
 import { useUnloadWarning } from '@/hooks/useUnloadWarning';
 import { useDelayedUnmount } from '@/hooks/useDelayedUnmount';
@@ -19,6 +20,7 @@ import { FlyingDots } from '@/components/emulator/shared';
 import { useSuspendPadNav } from '@/lib/gamepad/state';
 import { usePadNav } from '@/components/gamepad/GamepadLayer';
 import { PadGlyph } from '@/components/gamepad/PadGlyph';
+import type { TextRequest } from '@/lib/ra/n3ds-keyboard';
 import type { Game } from '@/types';
 
 interface EmulatorViewProps {
@@ -48,7 +50,16 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
     const [focusAchievementId, setFocusAchievementId] = useState<number | null>(null);
     // Bumped on each save so the menu's list picks it up.
     const [savesVersion, setSavesVersion] = useState(0);
-    const anyPanelOpen = menuOpen || settingsOpen;
+    // What the game wants typed in. Kept through the close animation, after it's been answered.
+    const { textRequest } = session;
+    const [shownRequest, setShownRequest] = useState<TextRequest | null>(null);
+    const [requestKey, setRequestKey] = useState(0);
+    if (textRequest && textRequest !== shownRequest) {
+        setShownRequest(textRequest);
+        setRequestKey(k => k + 1);
+    }
+    const textPrompt = useDelayedUnmount(!!textRequest);
+    const anyPanelOpen = menuOpen || settingsOpen || !!textRequest;
     const [showButton, setShowButton] = useState(false);
     const [pointerLocked, setPointerLocked] = useState(false);
     const hideTimer = useTimer();
@@ -78,6 +89,11 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
         document.addEventListener('pointerlockchange', onChange);
         return () => document.removeEventListener('pointerlockchange', onChange);
     }, [canvasRef]);
+
+    // Typing needs the cursor back from a mouse-driven game.
+    useEffect(() => {
+        if (textRequest && document.pointerLockElement) document.exitPointerLock();
+    }, [textRequest]);
 
     // Reset transient UI state when the session leaves the active screen or fails.
     useEffect(() => {
@@ -187,7 +203,7 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
         if (isVisible) syncPaused();
     }, [anyPanelOpen, isVisible, phase]);
 
-    const canOpenMenu = isVisible && !isLoading && !error;
+    const canOpenMenu = isVisible && !isLoading && !error && !textRequest;
 
     const openMenu = (tab: PauseTab | null = null, focusId: number | null = null) => {
         if (!canOpenMenu) return;
@@ -376,6 +392,16 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
                     onOpenSettings={() => setSettingsOpen(true)}
                     onExit={handleExit}
                     onDuplicateError={onDuplicateError}
+                />
+            )}
+
+            {textPrompt.shouldRender && shownRequest && (
+                <TextPrompt
+                    key={requestKey}
+                    request={shownRequest}
+                    game={title ?? 'the game'}
+                    isClosing={textPrompt.isClosing}
+                    onAnswer={actions.answerText}
                 />
             )}
 

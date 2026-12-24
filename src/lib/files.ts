@@ -1,5 +1,6 @@
 import { getSystemNameByCore } from '@/lib/constants';
 import { computeRomCrc } from '@/lib/crc32';
+import { isN3DS } from '@/lib/n3ds-rom';
 import { isDolphinSystem, readNintendoDisc } from '@/lib/nintendo-disc';
 import { isPS2, readPS2Disc } from '@/lib/ps2-disc';
 import { stripExt } from '@/lib/utils';
@@ -72,14 +73,17 @@ export async function extractRomFromZip(file: File): Promise<{ name: string; byt
     }
 }
 
-/** Systems with discs of several GB, which are read a part at a time rather than loaded. */
-export const hasBigDiscs = (core: string | undefined): boolean => isDolphinSystem(core) || isPS2(core);
+/** Systems with games of up to several GB, which are read a part at a time rather than loaded. */
+export const hasBigDiscs = (core: string | undefined): boolean => isDolphinSystem(core) || isPS2(core) || isN3DS(core);
 
 /** What a big disc's DAT lists it by: a PlayStation 2 game's serial, or the first
  *  four characters of a GameCube or Wii game's code. */
-const readDiscKey = async (disc: File, core: string): Promise<string | null | undefined> => isPS2(core)
-    ? (await readPS2Disc(disc))?.serial
-    : (await readNintendoDisc(disc))?.id.slice(0, 4).toLowerCase();
+const readDiscKey = async (disc: File, core: string): Promise<string | null | undefined> => {
+    if (isPS2(core)) return (await readPS2Disc(disc))?.serial;
+    // The 3DS's DAT only has hashes, of encrypted copies, which the core can't play.
+    if (isN3DS(core)) return null;
+    return (await readNintendoDisc(disc))?.id.slice(0, 4).toLowerCase();
+};
 
 // CRC matching is skipped for roms larger than this.
 const MAX_CRC_BYTES = 516 * 1024 * 1024;
@@ -111,6 +115,7 @@ const LR_MAP: Record<string, string> = {
     'GameCube': 'Nintendo - GameCube',
     'Wii': 'Nintendo - Wii',
     'DS': 'Nintendo - Nintendo DS',
+    '3DS': 'Nintendo - Nintendo 3DS',
     'Master System': 'Sega - Master System - Mark III',
     'Genesis': 'Sega - Mega Drive - Genesis',
     'Game Gear': 'Sega - Game Gear',
@@ -178,7 +183,7 @@ const regionRank = (title: string): number => {
     return i === -1 ? REGION_PRIORITY.length : i;
 };
 
-// Bare title -> best-region DAT entry, built once per DAT. Keyed on the parsed
+// Full title -> its DAT entry, and bare title -> best-region one, built once per DAT. Keyed on the parsed
 // DAT object (stable per system via datCache), so importing a batch of roms
 // normalizes each DAT's titles once instead of once per file.
 const nameIndexCache = new WeakMap<Record<string, string>, Map<string, string>>();
@@ -188,18 +193,28 @@ function nameIndex(datMap: Record<string, string>): Map<string, string> {
     if (cached) return cached;
 
     const index = new Map<string, string>();
-    for (const title of Object.values(datMap)) {
+    // The 3DS's DAT also lists copies as installed on the console, which have no covers.
+    const titles = Object.values(datMap).filter(title => !title.includes('CIA)'));
+    for (const title of titles) {
         // Strip region/version tags to get the bare title for comparison
         const bare = normalizeTitle(stripParenTags(title));
         const best = index.get(bare);
         if (best === undefined || regionRank(title) < regionRank(best)) index.set(bare, title);
     }
+    for (const title of titles) {
+        const full = normalizeTitle(title);
+        if (!index.has(full)) index.set(full, title);
+    }
     nameIndexCache.set(datMap, index);
     return index;
 }
 
-const findByName = (cleanTitle: string, datMap: Record<string, string>): string | null =>
-    nameIndex(datMap).get(normalizeTitle(cleanTitle)) ?? null;
+/** The entry a file is named after: that very one, else the best region's of the same game. */
+function findByName(fileName: string, datMap: Record<string, string>): string | null {
+    const index = nameIndex(datMap);
+    const title = stripExt(fileName);
+    return index.get(normalizeTitle(title)) ?? index.get(normalizeTitle(stripParenTags(title))) ?? null;
+}
 
 /**
  * Box-art URL for a rom, matched against the system's DAT by CRC, then SHA-1,
@@ -219,7 +234,7 @@ export async function calculateAutoCoverArt(rom: File, fileName: string, core: s
         // Too big to hash, but they say which game they are.
         if (hasBigDiscs(core)) {
             const key = await readDiscKey(rom, core);
-            const name = (key && datMap[key]) || findByName(stripParenTags(stripExt(fileName)), datMap);
+            const name = (key && datMap[key]) || findByName(fileName, datMap);
             return name ? libretroCoverUrl(lrSys, name) : null;
         }
 
@@ -234,7 +249,7 @@ export async function calculateAutoCoverArt(rom: File, fileName: string, core: s
             if (sha1 && datMap[sha1]) return datMap[sha1];
             const serial = findSerial(bytes);
             if (serial && datMap[serial]) return datMap[serial];
-            return findByName(stripParenTags(stripExt(fileName)), datMap);
+            return findByName(fileName, datMap);
         };
 
         const hashName = await lookup();

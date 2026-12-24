@@ -106,6 +106,17 @@ const SCHEMES: Record<string, ButtonDef[]> = {
         ...DPAD,
         b(10, 'L'), b(11, 'R'), b(14, 'Microphone', 'Other'),
     ],
+    n3ds: [
+        b(8, 'A'), b(0, 'B'), b(9, 'X'), b(1, 'Y'),
+        b(2, 'SELECT'), b(3, 'START'),
+        ...DPAD,
+        b(10, 'L'), b(11, 'R'), b(12, 'ZL'), b(13, 'ZR'),
+        b(19, 'CIRCLE PAD UP'), b(18, 'CIRCLE PAD DOWN'), b(17, 'CIRCLE PAD LEFT'), b(16, 'CIRCLE PAD RIGHT'),
+        // The core moves its touch cursor with the C-stick too. L3 is left out, as it's both the
+        // Home button and swaps the screens, which clicking the stick by accident shouldn't do.
+        b(23, 'C-STICK UP'), b(22, 'C-STICK DOWN'), b(21, 'C-STICK LEFT'), b(20, 'C-STICK RIGHT'),
+        b(15, 'TOUCH AT CURSOR', 'Other'),
+    ],
     vb: [
         b(8, 'A'), b(0, 'B'), b(10, 'L'), b(11, 'R'),
         b(2, 'SELECT'), b(3, 'START'),

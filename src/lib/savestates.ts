@@ -4,6 +4,7 @@ import { opfsDir, readFile, removeFiles, writeFile } from '@/lib/opfs';
 import { fileExt, looksLikeZip } from '@/lib/files';
 import { buildZip, openZipEntry, readZipDirectory } from '@/lib/zip';
 import { gciToSaves, isSavesZip } from '@/lib/ra/dolphin-saves';
+import { isTitleSavesZip } from '@/lib/ra/n3ds-saves';
 import { CARD_BYTES } from '@/lib/ra/pcsx2';
 
 const STATE_TS_PREFIX = 'ejs_state_ts_';
@@ -629,8 +630,9 @@ async function unpackImportFile(file: File): Promise<{ kind: SaveKind; data: Uin
         return { kind: 'state', data: bytes, thumbnail: null };
     }
     const entries = await readZipDirectory(file);
-    // A GameCube or Wii save, as downloadState makes them.
-    if (entries && isSavesZip(entries.map(e => e.path))) return { kind: 'save', data: bytes, thumbnail: null };
+    const paths = entries?.map(e => e.path) ?? [];
+    // A GameCube, Wii or 3DS save, as downloadState makes them.
+    if (isSavesZip(paths) || isTitleSavesZip(paths)) return { kind: 'save', data: bytes, thumbnail: null };
     const stateEntry = entries?.find(e => e.path === BUNDLE_STATE_ENTRY);
     if (!entries || !stateEntry) throw new Error('invalid bundle: missing state');
     const state = new Uint8Array(await new Response(await openZipEntry(file, stateEntry)).arrayBuffer());
@@ -679,8 +681,8 @@ function triggerDownload(blob: Blob, filename: string): void {
 
 export async function downloadState(gameName: string, key: string, savedAt: Date | null, kind: SaveKind): Promise<void> {
     if (kind === 'save') {
-        // Raw, under the name emulators look for next to the ROM. GameCube and
-        // Wii saves are zips of a game's files (DiscSaves).
+        // Raw, under the name emulators look for next to the ROM. GameCube, Wii
+        // and 3DS saves are zips of a game's files (SaveFiles).
         const save = await getStateBytes(key, 'save');
         if (!save) return;
         const ext = looksLikeZip(save.subarray(0, 4)) ? '.zip' : save.length === CARD_BYTES ? '.ps2' : SAVE_EXT;

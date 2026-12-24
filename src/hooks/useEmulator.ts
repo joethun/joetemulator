@@ -20,6 +20,7 @@ import type { CoreOption } from '@/lib/ra/core-options';
 import { setCorePref } from '@/lib/ra/cores';
 import type { InputBindings } from '@/lib/ra/input';
 import type { ControllerPort } from '@/lib/ra/controllers';
+import type { TextRequest } from '@/lib/ra/n3ds-keyboard';
 
 /** Fired on window when the pause-menu hotkey (key or pad button) is pressed in game. */
 export const EMULATOR_MENU_EVENT = 'emulator-menu';
@@ -67,7 +68,7 @@ interface UseEmulatorOpts {
     cheevos?: { hardcore: boolean };
 }
 
-type StartArgs = Omit<RuntimeOptions, 'canvas' | 'handlers' | 'onPhase'> & {
+type StartArgs = Omit<RuntimeOptions, 'canvas' | 'handlers' | 'onPhase' | 'onTextRequest' | 'onTextMessage'> & {
     opts?: UseEmulatorOpts;
     /** Clean game title for display. Falls back to gameBaseName (the
      * filename-derived save key) when omitted. Kept separate so multi-disc
@@ -85,11 +86,13 @@ interface SessionStatus {
     system: string | null;
     libretroCore: string | null;
     statesEnabled: boolean;
+    textRequest: TextRequest | null;
 }
 
 const IDLE_STATUS: SessionStatus = {
     phase: 'idle', message: '', paused: false, error: null,
     game: null, title: null, system: null, libretroCore: null, statesEnabled: true,
+    textRequest: null,
 };
 
 interface EmulatorActions {
@@ -121,6 +124,8 @@ interface EmulatorActions {
      *  (rc_client_can_pause) so pause-buffering can't be used to react
      *  frame-perfectly; a refusal is explained in a toast. */
     requestPause: () => boolean;
+    /** Answer textRequest, with the button pressed. Returns why the game can't take that, if so. */
+    answerText: (text: string, button: number) => string | null;
 }
 
 export interface EmulatorSession {
@@ -145,6 +150,8 @@ export interface EmulatorSession {
     currentLibretroCore: string | null;
     /** Save states are on for this session (else Save/Load State are hidden). */
     statesEnabled: boolean;
+    /** What the game wants typed in, while it waits for that. */
+    textRequest: TextRequest | null;
     bindings: InputBindings;
 }
 
@@ -187,6 +194,7 @@ export function useEmulator(): EmulatorSession {
     const cheevosRef = useRef<CheevosSession | null>(null);
     const statesEnabledRef = useRef(true);
     const saveWatchRef = useRef<SaveWatch | null>(null);
+    const textRequestRef = useRef<TextRequest | null>(null);
 
     const [status, setStatus] = useState<SessionStatus>(IDLE_STATUS);
     const [canvasEpoch, setCanvasEpoch] = useState(0);
@@ -199,6 +207,10 @@ export function useEmulator(): EmulatorSession {
         (p: Partial<SessionStatus>) => setStatus(s => ({ ...s, ...p })),
         [],
     );
+    const setTextRequest = useCallback((textRequest: TextRequest | null) => {
+        textRequestRef.current = textRequest;
+        patchStatus({ textRequest });
+    }, [patchStatus]);
 
     // Cores leak GL state into the shared WebGL context; each session needs a fresh one.
     const setCanvas = useCallback((el: HTMLCanvasElement | null) => {
@@ -219,6 +231,11 @@ export function useEmulator(): EmulatorSession {
         // Skip timed saves while paused — the core hasn't advanced. Manual saves
         // (from the pause menu) and exit saves still run.
         if (source === 'auto' && pausedRef.current) return;
+        // The state would leave out the keyboard, which the game would then wait for forever.
+        if (textRequestRef.current) {
+            if (source === 'manual') pushCheevosToast({ kind: 'info', label: 'Save States', title: 'Not saved', description: 'Type what the game is asking for first.' });
+            return;
+        }
         try {
             const bytes = await gc.saveState();
             if (!bytes) return;
@@ -302,9 +319,10 @@ export function useEmulator(): EmulatorSession {
         // The loaded save is already stored — don't capture it as a new one.
         markSaveCaptured(saveWatchRef.current, gc.saveRamHash());
         gc.restart();
+        setTextRequest(null);
         cheevosRef.current?.onReset();
         notifyEmulator({ type: 'load', source });
-    }, []);
+    }, [setTextRequest]);
 
     const loadState = useCallback(async (slot?: SlotRef, source: 'manual' | 'auto' = 'manual') => {
         const rt = runtimeRef.current;
@@ -332,12 +350,13 @@ export function useEmulator(): EmulatorSession {
             ]);
             if (!data) return;
             await rt.controller.loadState(data);
+            setTextRequest(null);
             ra?.onStateLoaded(progress);
             notifyEmulator({ type: 'load', source });
         } catch (e) {
             console.error('load state failed:', e);
         }
-    }, [applySaveFile]);
+    }, [applySaveFile, setTextRequest]);
 
     // See EmulatorActions.flushExitSave. stop() reuses it before destroy().
     const flushExitSave = useCallback(async () => {
@@ -368,6 +387,7 @@ export function useEmulator(): EmulatorSession {
         saveOnExitRef.current = false;
         startArgsRef.current = null;
         pausedRef.current = false;
+        textRequestRef.current = null;
         setStatus(IDLE_STATUS);
     }, [flushExitSave, stopSaveWatch]);
 
@@ -412,6 +432,10 @@ export function useEmulator(): EmulatorSession {
                 onMenu: () => window.dispatchEvent(new Event(EMULATOR_MENU_EVENT)),
             },
             onPhase: (p, m) => patchStatus(m ? { phase: p, message: m } : { phase: p }),
+            onTextRequest: setTextRequest,
+            onTextMessage: description => pushCheevosToast({
+                kind: 'info', label: getSystemNameByCore(runtimeOpts.system), title: gameTitle ?? runtimeOpts.gameBaseName, description,
+            }),
             onCrash: e => {
                 console.error('emulator crashed:', e);
                 // There's no longer a machine to snapshot.
@@ -455,7 +479,7 @@ export function useEmulator(): EmulatorSession {
                 if (runtimeRef.current && !document.hidden) saveState('auto');
             }, ms);
         }
-    }, [stop, saveState, loadState, startSaveWatch, patchStatus]);
+    }, [stop, saveState, loadState, startSaveWatch, patchStatus, setTextRequest]);
 
     const start: EmulatorSession['start'] = useCallback(async (args) => {
         if (!canvasRef.current) {
@@ -533,7 +557,12 @@ export function useEmulator(): EmulatorSession {
             if (frames) pushHardcoreToast(`You can pause again in ${Math.max(1, Math.ceil(frames / 60))}s.`);
             return !frames;
         },
-    }), [saveState, loadState, bootFromSave, switchCore, flushExitSave, patchStatus, applyBindings]);
+        answerText: (text, button) => {
+            const refusal = runtimeRef.current?.answerText(text, button) ?? null;
+            if (!refusal) setTextRequest(null);
+            return refusal;
+        },
+    }), [saveState, loadState, bootFromSave, switchCore, flushExitSave, patchStatus, applyBindings, setTextRequest]);
 
     return useMemo<EmulatorSession>(() => ({
         start, canvasRef, setCanvas, canvasEpoch, actions,
@@ -546,6 +575,7 @@ export function useEmulator(): EmulatorSession {
         currentCore: status.system,
         currentLibretroCore: status.libretroCore,
         statesEnabled: status.statesEnabled,
+        textRequest: status.textRequest,
         bindings,
     }), [start, setCanvas, canvasEpoch, actions, status, bindings]);
 }

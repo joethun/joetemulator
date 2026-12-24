@@ -13,6 +13,9 @@ interface TextInputProps {
     id?: string;
     onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
     type?: 'text' | 'password';
+    maxLength?: number;
+    /** The kind of keyboard a phone shows for it. */
+    inputMode?: 'text' | 'numeric';
     autoComplete?: string;
     /** The search box a controller's Y jumps to. */
     padSearch?: boolean;
@@ -26,7 +29,7 @@ interface TextInputProps {
  */
 export function TextInput({
     value, onChange, onClear, leftIcon,
-    placeholder, ariaLabel, id, onKeyDown, type = 'text', autoComplete, padSearch, autoFocus,
+    placeholder, ariaLabel, id, onKeyDown, type = 'text', maxLength, inputMode, autoComplete, padSearch, autoFocus,
 }: TextInputProps) {
     return (
         <div
@@ -42,6 +45,8 @@ export function TextInput({
             <input
                 id={id}
                 type={type}
+                maxLength={maxLength}
+                inputMode={inputMode}
                 autoComplete={autoComplete}
                 placeholder={placeholder}
                 value={value}

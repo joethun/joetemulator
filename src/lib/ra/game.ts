@@ -88,13 +88,24 @@ export class GameController {
         if (ok !== '1') return null;
         const size = parseInt(sizeStr, 10);
         const ptr = parseInt(ptrStr, 10);
-        return new Uint8Array(this.mod.HEAPU8.subarray(ptr, ptr + size));
+        const state = new Uint8Array(this.mod.HEAPU8.subarray(ptr, ptr + size));
+        this.releaseState?.(ptr);
+        return state;
     }
+
+    /** Lets go of a state in the core's memory, once it's been copied. */
+    protected releaseState?(ptr: number): void;
 
     async loadState(state: Uint8Array): Promise<void> {
         this.mod.FS.writeFile(STATE_FILE, state);
         await this.fn.loadState(STATE_FILE, 0);
     }
+
+    /**
+     * Give the game what it wanted typed in (RuntimeOptions.onTextRequest), and which of
+     * the buttons was pressed. Returns why it can't be that, if so; the game still waits then.
+     */
+    answerText?(text: string, button: number): string | null;
 
     pause():  void { this.fn.toggleLoop(0); }
     resume(): void { this.fn.toggleLoop(1); }

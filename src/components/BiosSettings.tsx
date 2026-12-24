@@ -33,7 +33,7 @@ export function BiosSettings() {
     return (
         <div>
             <p className="text-sm text-subtle pt-0.5 pb-3">
-                Some games need the BIOS of the machine they were made for, which isn&apos;t included.
+                Some games need the BIOS of the machine they were made for, or other files from it, which aren&apos;t included.
                 Import the ones you dumped from your own. They stay in this browser.
             </p>
             {BIOS_SYSTEMS.map((system, i) => (
@@ -57,7 +57,7 @@ function BiosRow({ system, file, imported }: { system: BiosSystem; file: BiosFil
     const input = useRef<HTMLInputElement>(null);
     const [problem, setProblem] = useState<string | null>(null);
     const present = imported?.has(file.name) ?? false;
-    const name = `${system.title} ${file.label === 'BIOS' ? '' : `${file.label} `}BIOS`;
+    const name = file.title ?? `${system.title} ${file.label === 'BIOS' ? '' : `${file.label} `}BIOS`;
 
     const attempt = async (action: () => Promise<string | null>) => {
         setProblem(null);

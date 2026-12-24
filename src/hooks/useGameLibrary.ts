@@ -2,11 +2,13 @@ import { useState, useEffect, useCallback } from 'react';
 import { Game } from '@/types';
 import { deleteGameFile, getGameFile, migrateLegacyRoms } from '@/lib/rom-storage';
 import { calculateAutoCoverArt, COVER_BASE_URL } from '@/lib/files';
+import { isN3DS, readTitleId } from '@/lib/n3ds-rom';
 import { isDolphinSystem, readNintendoDisc } from '@/lib/nintendo-disc';
 import { deletePipelines } from '@/lib/ra/pcsx2-pipelines';
 import { deleteAllStates } from '@/lib/savestates';
 import { deleteDiscSaves } from '@/lib/ra/dolphin-saves';
 import { deleteSaveFiles } from '@/lib/ra/fs';
+import { deleteTitleSaves } from '@/lib/ra/n3ds-saves';
 import { deleteCustomCover, isCustomCoverRef, migrateDataUrlCover } from '@/lib/cover-storage';
 import { getSystemNameByCore } from '@/lib/constants';
 import { autoCoverPatch, gameSaveName } from '@/lib/utils';
@@ -45,17 +47,26 @@ async function refreshAutoCovers(games: Game[], update: (id: number, updates: Pa
     saveJSON(COVER_RECOVERY_KEY, COVER_RECOVERY_VERSION);
 }
 
-/** Delete what a GameCube or Wii game saved, unless another copy of it in the library uses it. */
+/** For a system whose games save under an ID of their own: a game's, and how to delete what it saved. */
+async function readConsoleSaves(game: Game): Promise<{ id: string; remove: () => Promise<void> } | null> {
+    if (!isDolphinSystem(game.core) && !isN3DS(game.core)) return null;
+    const file = await getGameFile(game.id);
+    if (!file) return null;
+    if (isN3DS(game.core)) {
+        const id = await readTitleId(file);
+        return id ? { id, remove: () => deleteTitleSaves(id) } : null;
+    }
+    const disc = await readNintendoDisc(file);
+    return disc && { id: disc.id, remove: () => deleteDiscSaves(disc) };
+}
+
+/** Delete what a GameCube, Wii or 3DS game saved, unless another copy of it in the library uses it. */
 async function deleteConsoleSaves(game: Game, library: Game[]): Promise<void> {
-    const readDisc = async (g: Game) => {
-        const file = isDolphinSystem(g.core) ? await getGameFile(g.id) : null;
-        return file && readNintendoDisc(file);
-    };
-    const disc = await readDisc(game);
-    if (!disc) return;
-    const others = await Promise.all(library.filter(g => g.id !== game.id).map(readDisc));
-    if (others.some(d => d?.id === disc.id)) return;
-    await deleteDiscSaves(disc);
+    const saves = await readConsoleSaves(game);
+    if (!saves) return;
+    const others = await Promise.all(library.filter(g => g.id !== game.id).map(readConsoleSaves));
+    if (others.some(o => o?.id === saves.id)) return;
+    await saves.remove();
 }
 
 export function useGameLibrary() {

@@ -16,10 +16,14 @@ export interface CoreOption {
 const stripDefault = (s: string): string =>
     s.startsWith(DEFAULT_PREFIX) ? s.slice(DEFAULT_PREFIX.length) : s;
 
+/** What a core's options start with, where it isn't the core's own name. Azahar kept Citra's, which it came from. */
+const OPTION_PREFIXES: Record<string, string> = { azahar: 'citra' };
+
 function stripCorePrefix(key: string, libretroName?: string): string {
-    if (!libretroName || !key.startsWith(libretroName)) return key;
-    const sep = key[libretroName.length];
-    return sep === '_' || sep === '-' ? key.slice(libretroName.length + 1) : key;
+    const prefix = libretroName && (OPTION_PREFIXES[libretroName] ?? libretroName);
+    if (!prefix || !key.startsWith(prefix)) return key;
+    const sep = key[prefix.length];
+    return sep === '_' || sep === '-' ? key.slice(prefix.length + 1) : key;
 }
 
 /**
