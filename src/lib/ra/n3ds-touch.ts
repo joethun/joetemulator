@@ -6,7 +6,7 @@ interface Layout {
 }
 
 /** Azahar's screen layouts (its citra_layout_option), each as it is and with the screens swapped. */
-const LAYOUTS: Record<string, readonly [Layout, Layout]> = {
+const LAYOUTS: Record<string, readonly [Layout | null, Layout]> = {
     default: [
         { size: [400, 480], touch: [40, 240, 360, 480] },
         { size: [400, 480], touch: [40, 0, 360, 240] },
@@ -19,33 +19,66 @@ const LAYOUTS: Record<string, readonly [Layout, Layout]> = {
         { size: [480, 240], touch: [400, 180, 480, 240] },
         { size: [420, 240], touch: [0, 0, 320, 240] },
     ],
+    single_screen: [
+        null,
+        { size: [320, 240], touch: [0, 0, 320, 240] },
+    ],
 };
 
 /**
- * Keep presses beside the touch screen from the core, which would take each for
- * one where the screen was last touched. Bringing up the pause button on a phone
- * takes such a press. `option` gives the value of a core option. Returns a
- * function that stops this.
+ * Keep the core to its touch screen. It would take a press beside it for one where the
+ * screen was last touched: bringing up the pause button on a phone takes such a press.
+ * And a captured mouse could go on past the edges, where the core's cursor doesn't follow.
+ * `option` gives the value of a core option. Returns a function that stops this.
  */
 export function guardTouchScreen(canvas: HTMLCanvasElement, option: (key: string) => string | undefined): () => void {
-    const isBeside = (x: number, y: number): boolean => {
-        // With a single screen, the core only takes presses when it's the touch screen.
+    /** Where the touch screen is, from the canvas's corner. Null when it isn't shown. */
+    const touchArea = () => {
         const layout = LAYOUTS[option('citra_layout_option') ?? '']?.[option('citra_swap_screen') === 'Bottom' ? 1 : 0];
-        if (!layout) return false;
+        if (!layout) return null;
         const [width, height] = layout.size;
         const [left, top, right, bottom] = layout.touch;
         // The picture is as big as fits, in the middle, or at the top of a canvas that's taller than wide.
         const box = canvas.getBoundingClientRect();
         const scale = Math.min(box.width / width, box.height / height);
-        const above = box.width < box.height ? 0 : (box.height - height * scale) / 2;
-        const atX = (x - box.left - (box.width - width * scale) / 2) / scale;
-        const atY = (y - box.top - above) / scale;
-        return atX < left || atX >= right || atY < top || atY >= bottom;
+        const x = (box.width - width * scale) / 2;
+        const y = box.width < box.height ? 0 : (box.height - height * scale) / 2;
+        return { left: x + left * scale, top: y + top * scale, right: x + right * scale, bottom: y + bottom * scale };
     };
 
-    // While locked, the mouse moves the core's own cursor, which can't leave the touch screen.
+    const isBeside = (clientX: number, clientY: number): boolean => {
+        const area = touchArea();
+        if (!area) return false;
+        const box = canvas.getBoundingClientRect();
+        const x = clientX - box.left;
+        const y = clientY - box.top;
+        return x < area.left || x >= area.right || y < area.top || y >= area.bottom;
+    };
+
+    /** Where the core has the mouse, in device pixels from the canvas's corner. */
+    let mouse = { x: 0, y: 0 };
     const onMouse = (e: MouseEvent): void => {
-        if (document.pointerLockElement !== canvas && isBeside(e.clientX, e.clientY)) e.stopImmediatePropagation();
+        const ratio = window.devicePixelRatio;
+        if (document.pointerLockElement !== canvas) {
+            const box = canvas.getBoundingClientRect();
+            mouse = { x: (e.clientX - box.left) * ratio, y: (e.clientY - box.top) * ratio };
+            if (e.type === 'mousedown' && isBeside(e.clientX, e.clientY)) e.stopImmediatePropagation();
+            return;
+        }
+        // The core adds up a captured mouse's movements. Leave out what would take it off the
+        // touch screen, or it would have to come all the way back before its cursor moves again.
+        const area = touchArea();
+        if (!area) return;
+        const within = (at: number, from: number, to: number): number => Math.max(from * ratio, Math.min(to * ratio - 1, at));
+        const next = {
+            x: within(mouse.x + e.movementX, area.left, area.right),
+            y: within(mouse.y + e.movementY, area.top, area.bottom),
+        };
+        Object.defineProperties(e, {
+            movementX: { value: Math.round(next.x) - Math.round(mouse.x) },
+            movementY: { value: Math.round(next.y) - Math.round(mouse.y) },
+        });
+        mouse = next;
     };
 
     let ignored = false;
@@ -60,7 +93,7 @@ export function guardTouchScreen(canvas: HTMLCanvasElement, option: (key: string
     const listeners = new AbortController();
     // Capturing, to come before the core's own.
     const how = { capture: true, passive: false, signal: listeners.signal };
-    canvas.addEventListener('mousedown', onMouse, how);
+    for (const type of ['mousemove', 'mousedown', 'mouseup'] as const) canvas.addEventListener(type, onMouse, how);
     canvas.addEventListener('touchstart', onTouch, how);
     canvas.addEventListener('touchmove', onTouch, how);
     return () => listeners.abort();

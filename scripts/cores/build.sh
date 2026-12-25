@@ -14,8 +14,9 @@
 # A core with a <name>/joetemulator.patch gets it applied first. azahar's runs
 # vertex shaders on the graphics card, keeps translated code between the
 # console's cores, fixes a deadlock on file reads, has the page show the
-# console's keyboard, and does without what WebGL lacks: it converts depth
-# buffers to textures another way, and leaves out shadow maps.
+# console's keyboard, has the touch cursor reach the screen's edges, and does without what WebGL lacks: it converts depth
+# buffers to textures another way, keeps the fog and lighting tables in
+# ordinary textures, and leaves out shadow maps.
 #
 # Usage:
 #   scripts/cores/build.sh                 # all cores listed below

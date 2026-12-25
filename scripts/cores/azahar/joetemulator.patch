@@ -24,6 +24,99 @@ index d7ef6e9dc..8c49fc74f 100644
          auto result = system.RunLoop();
          if (result != Core::System::ResultStatus::Success) {
              emu_instance->emu_window->suppressPresentation = false;
+diff --git a/src/citra_libretro/input/mouse_tracker.cpp b/src/citra_libretro/input/mouse_tracker.cpp
+index 6829aad2d..8e9934d14 100644
+--- a/src/citra_libretro/input/mouse_tracker.cpp
++++ b/src/citra_libretro/input/mouse_tracker.cpp
+@@ -62,38 +62,6 @@ struct CursorCoordinates {
+     }
+ };
+ 
+-/// Helper function to check if coordinates are within the touchscreen area
+-/// (uses the same logic as EmuWindow::IsWithinTouchscreen)
+-static bool IsWithinTouchscreen(const Layout::FramebufferLayout& layout, unsigned framebuffer_x,
+-                                unsigned framebuffer_y) {
+-    // Note: LibRetro doesn't support SeparateWindows, so we can skip that check
+-
+-    Settings::StereoRenderOption render_3d_mode = Settings::values.render_3d.GetValue();
+-
+-    if (render_3d_mode == Settings::StereoRenderOption::SideBySide ||
+-        render_3d_mode == Settings::StereoRenderOption::SideBySideFull) {
+-        return (framebuffer_y >= layout.bottom_screen.top &&
+-                framebuffer_y < layout.bottom_screen.bottom &&
+-                ((framebuffer_x >= layout.bottom_screen.left / 2 &&
+-                  framebuffer_x < layout.bottom_screen.right / 2) ||
+-                 (framebuffer_x >= (layout.bottom_screen.left / 2) + (layout.width / 2) &&
+-                  framebuffer_x < (layout.bottom_screen.right / 2) + (layout.width / 2))));
+-    } else if (render_3d_mode == Settings::StereoRenderOption::CardboardVR) {
+-        return (framebuffer_y >= layout.bottom_screen.top &&
+-                framebuffer_y < layout.bottom_screen.bottom &&
+-                ((framebuffer_x >= layout.bottom_screen.left &&
+-                  framebuffer_x < layout.bottom_screen.right) ||
+-                 (framebuffer_x >= layout.cardboard.bottom_screen_right_eye + (layout.width / 2) &&
+-                  framebuffer_x < layout.cardboard.bottom_screen_right_eye +
+-                                      layout.bottom_screen.GetWidth() + (layout.width / 2))));
+-    } else {
+-        return (framebuffer_y >= layout.bottom_screen.top &&
+-                framebuffer_y < layout.bottom_screen.bottom &&
+-                framebuffer_x >= layout.bottom_screen.left &&
+-                framebuffer_x < layout.bottom_screen.right);
+-    }
+-}
+-
+ MouseTracker::MouseTracker() {
+     // Create renderer-specific cursor renderer based on current graphics API
+     cursor_renderer = nullptr;
+@@ -145,15 +113,10 @@ void MouseTracker::Update(int bufferWidth, int bufferHeight,
+             lastMouseX = newX;
+             lastMouseY = newY;
+ 
+-            // Use layout system to validate and map coordinates
+-            if (IsWithinTouchscreen(layout, newX, newY)) {
+-                x = std::clamp(newX, static_cast<int>(layout.bottom_screen.left),
+-                               static_cast<int>(layout.bottom_screen.right)) -
+-                    layout.bottom_screen.left;
+-                y = std::clamp(newY, static_cast<int>(layout.bottom_screen.top),
+-                               static_cast<int>(layout.bottom_screen.bottom)) -
+-                    layout.bottom_screen.top;
+-            }
++            // From outside the touch screen, the cursor goes to the edge that's nearest. Left where
++            // it was, a quick movement would have it stop short of the edge.
++            x = newX - static_cast<int>(layout.bottom_screen.left);
++            y = newY - static_cast<int>(layout.bottom_screen.top);
+         }
+     }
+ 
+@@ -172,15 +135,10 @@ void MouseTracker::Update(int bufferWidth, int bufferHeight,
+             lastMouseX = newX;
+             lastMouseY = newY;
+ 
+-            // Use layout system to validate and map coordinates
+-            if (IsWithinTouchscreen(layout, newX, newY)) {
+-                x = std::clamp(newX, static_cast<int>(layout.bottom_screen.left),
+-                               static_cast<int>(layout.bottom_screen.right)) -
+-                    layout.bottom_screen.left;
+-                y = std::clamp(newY, static_cast<int>(layout.bottom_screen.top),
+-                               static_cast<int>(layout.bottom_screen.bottom)) -
+-                    layout.bottom_screen.top;
+-            }
++            // From outside the touch screen, the cursor goes to the edge that's nearest. Left where
++            // it was, a quick movement would have it stop short of the edge.
++            x = newX - static_cast<int>(layout.bottom_screen.left);
++            y = newY - static_cast<int>(layout.bottom_screen.top);
+         }
+     }
+ 
+@@ -217,7 +175,8 @@ void MouseTracker::Update(int bufferWidth, int bufferHeight,
+                     static_cast<int>(controllerY * heightSpeed));
+     }
+ 
+-    Restrict(0, 0, layout.bottom_screen.GetWidth(), layout.bottom_screen.GetHeight());
++    // Up to the last pixel, as a press past it doesn't count.
++    Restrict(0, 0, layout.bottom_screen.GetWidth() - 1, layout.bottom_screen.GetHeight() - 1);
+ 
+     // Make the coordinates 0 -> 1
+     projectedX = (float)x / layout.bottom_screen.GetWidth();
 diff --git a/src/common/logging/backend.cpp b/src/common/logging/backend.cpp
 index e1b8621bd..e00b6a750 100644
 --- a/src/common/logging/backend.cpp
@@ -757,10 +850,10 @@ index 054fdef84..11b743cae 100644
      OGLTexture temp_tex;
      VideoCore::Extent temp_extent{};
 diff --git a/src/video_core/renderer_opengl/gl_rasterizer.cpp b/src/video_core/renderer_opengl/gl_rasterizer.cpp
-index ac8c41a01..587bc9c0f 100644
+index ac8c41a01..d2300b854 100644
 --- a/src/video_core/renderer_opengl/gl_rasterizer.cpp
 +++ b/src/video_core/renderer_opengl/gl_rasterizer.cpp
-@@ -83,6 +83,16 @@ GLenum MakeAttributeType(Pica::PipelineRegs::VertexAttributeFormat format) {
+@@ -83,6 +83,55 @@ GLenum MakeAttributeType(Pica::PipelineRegs::VertexAttributeFormat format) {
  #endif
  }
  
@@ -774,10 +867,64 @@ index ac8c41a01..587bc9c0f 100644
 +#endif
 +}
 +
++#if defined(__EMSCRIPTEN__)
++/// WebGL has no buffer textures. The LUTs go in 2D ones instead, with this many entries to a row,
++/// which is how the fragment shaders look them up (FragmentModule::DefineBindingsGL).
++constexpr GLsizei LUT_TEXTURE_WIDTH = 256;
++
++/// What a LUT's place in its buffer has to be aligned to, for it to start a row.
++template <typename Entry>
++constexpr GLintptr LUT_ALIGNMENT = LUT_TEXTURE_WIDTH * sizeof(Entry);
++
++template <typename Entry>
++constexpr GLenum LUT_FORMAT = sizeof(Entry) == sizeof(Common::Vec4f) ? GL_RGBA : GL_RG;
++
++/// Makes a texture for all that a buffer holds.
++template <typename Entry>
++void AllocateLUTTexture(TextureUnits::TextureUnit unit, GLsizeiptr buffer_size) {
++    glActiveTexture(unit.Enum());
++    glTexStorage2D(GL_TEXTURE_2D, 1, LUT_FORMAT<Entry> == GL_RGBA ? GL_RGBA32F : GL_RG32F,
++                   LUT_TEXTURE_WIDTH, static_cast<GLsizei>(buffer_size / LUT_ALIGNMENT<Entry>));
++    // It can't be read with any filtering.
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++}
++
++/// Copies what was just written to a buffer to its texture, in whole rows.
++template <typename Entry>
++void UploadLUTs(TextureUnits::TextureUnit unit, GLuint texture, const u8* data, GLintptr offset,
++                std::size_t size) {
++    const auto rows = Common::AlignUp(size, LUT_ALIGNMENT<Entry>) / LUT_ALIGNMENT<Entry>;
++    glActiveTexture(unit.Enum());
++    glBindTexture(GL_TEXTURE_2D, texture);
++    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, static_cast<GLint>(offset / LUT_ALIGNMENT<Entry>),
++                    LUT_TEXTURE_WIDTH, static_cast<GLsizei>(rows), LUT_FORMAT<Entry>, GL_FLOAT,
++                    data);
++}
++#else
++template <typename Entry>
++constexpr GLintptr LUT_ALIGNMENT = sizeof(Common::Vec4f);
++#endif
++
  } // Anonymous namespace
  
  RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore& pica,
-@@ -397,7 +407,7 @@ void RasterizerOpenGL::SetupVertexArray(u8* array_ptr, GLintptr buffer_offset,
+@@ -155,7 +204,13 @@ RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore&
+     state.texture_buffer_lut_rg.texture_buffer = texture_buffer_lut_rg.handle;
+     state.texture_buffer_lut_rgba.texture_buffer = texture_buffer_lut_rgba.handle;
+     state.Apply();
+-#if !defined(__EMSCRIPTEN__)
++#if defined(__EMSCRIPTEN__)
++    AllocateLUTTexture<Common::Vec2f>(TextureUnits::TextureBufferLUT_LF,
++                                      texture_lf_buffer.GetSize());
++    AllocateLUTTexture<Common::Vec2f>(TextureUnits::TextureBufferLUT_RG, texture_buffer.GetSize());
++    AllocateLUTTexture<Common::Vec4f>(TextureUnits::TextureBufferLUT_RGBA,
++                                      texture_buffer.GetSize());
++#else
+     glActiveTexture(TextureUnits::TextureBufferLUT_LF.Enum());
+     glTexBuffer(GL_TEXTURE_BUFFER, GL_RG32F, texture_lf_buffer.GetHandle());
+     glActiveTexture(TextureUnits::TextureBufferLUT_RG.Enum());
+@@ -397,7 +452,7 @@ void RasterizerOpenGL::SetupVertexArray(u8* array_ptr, GLintptr buffer_offset,
                      u32 input_reg = regs.vs.GetRegisterForAttribute(attribute_index);
                      GLint size = vertex_attributes.GetNumElements(attribute_index);
                      GLenum type = MakeAttributeType(vertex_attributes.GetFormat(attribute_index));
@@ -786,7 +933,7 @@ index ac8c41a01..587bc9c0f 100644
                      glVertexAttribPointer(input_reg, size, type, GL_FALSE, stride,
                                            reinterpret_cast<GLvoid*>(buffer_offset + offset));
                      enable_attributes[input_reg] = true;
-@@ -417,12 +427,21 @@ void RasterizerOpenGL::SetupVertexArray(u8* array_ptr, GLintptr buffer_offset,
+@@ -417,12 +472,21 @@ void RasterizerOpenGL::SetupVertexArray(u8* array_ptr, GLintptr buffer_offset,
  
          const u32 vertex_num = vs_input_index_max - vs_input_index_min + 1;
          const u32 data_size = loader.byte_count * vertex_num;
@@ -811,7 +958,7 @@ index ac8c41a01..587bc9c0f 100644
      }
  
      for (std::size_t i = 0; i < enable_attributes.size(); ++i) {
-@@ -462,10 +481,16 @@ bool RasterizerOpenGL::SetupGeometryShader() {
+@@ -462,10 +526,16 @@ bool RasterizerOpenGL::SetupGeometryShader() {
      // Enable the quaternion fix-up geometry-shader only if we are actually doing per-fragment
      // lighting and care about proper quaternions. Otherwise just use standard vertex+fragment
      // shaders
@@ -831,7 +978,7 @@ index ac8c41a01..587bc9c0f 100644
      }
  
      return true;
-@@ -473,9 +498,14 @@ bool RasterizerOpenGL::SetupGeometryShader() {
+@@ -473,9 +543,14 @@ bool RasterizerOpenGL::SetupGeometryShader() {
  
  bool RasterizerOpenGL::AccelerateDrawBatch(bool is_indexed) {
  #if defined(__EMSCRIPTEN__)
@@ -849,7 +996,7 @@ index ac8c41a01..587bc9c0f 100644
      if (regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No) {
          if (regs.pipeline.gs_config.mode != Pica::PipelineRegs::GSMode::Point) {
              return false;
-@@ -494,12 +524,12 @@ bool RasterizerOpenGL::AccelerateDrawBatch(bool is_indexed) {
+@@ -494,12 +569,12 @@ bool RasterizerOpenGL::AccelerateDrawBatch(bool is_indexed) {
      }
  
      return Draw(true, is_indexed);
@@ -864,7 +1011,7 @@ index ac8c41a01..587bc9c0f 100644
  
      if (vs_input_size > VERTEX_BUFFER_SIZE) {
          LOG_WARNING(Render_OpenGL, "Too large vertex input size {}", vs_input_size);
-@@ -520,7 +550,11 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
+@@ -520,7 +595,11 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
  
      if (is_indexed) {
          bool index_u16 = regs.pipeline.index_array.format != 0;
@@ -876,7 +1023,7 @@ index ac8c41a01..587bc9c0f 100644
  
          if (index_buffer_size > INDEX_BUFFER_SIZE) {
              LOG_WARNING(Render_OpenGL, "Too large index input size {}", index_buffer_size);
-@@ -531,6 +565,25 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
+@@ -531,6 +610,25 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
              memory.GetPhysicalPointer(regs.pipeline.vertex_attributes.GetPhysicalBaseAddress() +
                                        regs.pipeline.index_array.offset);
          std::tie(buffer_ptr, buffer_offset, std::ignore) = index_buffer.Map(index_buffer_size, 4);
@@ -902,7 +1049,7 @@ index ac8c41a01..587bc9c0f 100644
          std::memcpy(buffer_ptr, index_data, index_buffer_size);
          index_buffer.Unmap(index_buffer_size);
  
-@@ -538,6 +591,7 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
+@@ -538,6 +636,7 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
              primitive_mode, vs_input_index_min, vs_input_index_max, regs.pipeline.num_vertices,
              index_u16 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE,
              reinterpret_cast<const void*>(buffer_offset), -static_cast<GLint>(vs_input_index_min));
@@ -910,7 +1057,7 @@ index ac8c41a01..587bc9c0f 100644
      } else {
          glDrawArrays(primitive_mode, 0, regs.pipeline.num_vertices);
      }
-@@ -555,6 +609,18 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
+@@ -555,6 +654,18 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
      SyncDrawState();
  
      const bool shadow_rendering = regs.framebuffer.IsShadowRendering();
@@ -929,6 +1076,57 @@ index ac8c41a01..587bc9c0f 100644
      const bool has_stencil = regs.framebuffer.HasStencil();
  
      const bool write_color_fb = shadow_rendering || state.color_mask.red_enabled == GL_TRUE ||
+@@ -889,9 +1000,11 @@ void RasterizerOpenGL::SyncAndUploadLUTsLF() {
+     }
+ 
+     std::size_t bytes_used = 0;
++#if !defined(__EMSCRIPTEN__)
+     glBindBuffer(GL_TEXTURE_BUFFER, texture_lf_buffer.GetHandle());
++#endif
+     const auto [buffer, offset, invalidate] =
+-        texture_lf_buffer.Map(max_size, sizeof(Common::Vec4f));
++        texture_lf_buffer.Map(max_size, LUT_ALIGNMENT<Common::Vec2f>);
+ 
+     if (invalidate) {
+         pica.lighting.lut_dirty = pica.lighting.LutAllDirty;
+@@ -927,6 +1040,10 @@ void RasterizerOpenGL::SyncAndUploadLUTsLF() {
+     }
+ 
+     texture_lf_buffer.Unmap(bytes_used);
++#if defined(__EMSCRIPTEN__)
++    UploadLUTs<Common::Vec2f>(TextureUnits::TextureBufferLUT_LF, texture_buffer_lut_lf.handle,
++                              buffer, offset, bytes_used);
++#endif
+ }
+ 
+ void RasterizerOpenGL::SyncAndUploadLUTs() {
+@@ -940,8 +1057,11 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
+     }
+ 
+     std::size_t bytes_used = 0;
++#if !defined(__EMSCRIPTEN__)
+     glBindBuffer(GL_TEXTURE_BUFFER, texture_buffer.GetHandle());
+-    const auto [buffer, offset, invalidate] = texture_buffer.Map(max_size, sizeof(Common::Vec4f));
++#endif
++    const auto [buffer, offset, invalidate] =
++        texture_buffer.Map(max_size, LUT_ALIGNMENT<Common::Vec4f>);
+ 
+     if (invalidate) {
+         pica.proctex.table_dirty = pica.proctex.TableAllDirty;
+@@ -1000,6 +1120,13 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
+     pica.proctex.table_dirty = 0;
+ 
+     texture_buffer.Unmap(bytes_used);
++#if defined(__EMSCRIPTEN__)
++    // Each kind of entry is only read from its own, but they're mixed in the buffer.
++    UploadLUTs<Common::Vec2f>(TextureUnits::TextureBufferLUT_RG, texture_buffer_lut_rg.handle,
++                              buffer, offset, bytes_used);
++    UploadLUTs<Common::Vec4f>(TextureUnits::TextureBufferLUT_RGBA, texture_buffer_lut_rgba.handle,
++                              buffer, offset, bytes_used);
++#endif
+ }
+ 
+ void RasterizerOpenGL::UploadUniforms(bool accelerate_draw) {
 diff --git a/src/video_core/renderer_opengl/gl_shader_manager.cpp b/src/video_core/renderer_opengl/gl_shader_manager.cpp
 index 786fb3fc5..b927632aa 100644
 --- a/src/video_core/renderer_opengl/gl_shader_manager.cpp
@@ -973,8 +1171,50 @@ index ead08b762..42e6fb0a4 100644
      return shader_id;
  }
  
+diff --git a/src/video_core/renderer_opengl/gl_state.cpp b/src/video_core/renderer_opengl/gl_state.cpp
+index ab0659eb9..5c926f051 100644
+--- a/src/video_core/renderer_opengl/gl_state.cpp
++++ b/src/video_core/renderer_opengl/gl_state.cpp
+@@ -8,6 +8,13 @@
+ 
+ namespace OpenGL {
+ 
++#if defined(__EMSCRIPTEN__)
++// WebGL has no buffer textures.
++constexpr GLenum LUT_TEXTURE_TARGET = GL_TEXTURE_2D;
++#else
++constexpr GLenum LUT_TEXTURE_TARGET = GL_TEXTURE_BUFFER;
++#endif
++
+ OpenGLState OpenGLState::cur_state;
+ 
+ OpenGLState::OpenGLState() {
+@@ -223,20 +230,20 @@ void OpenGLState::Apply() const {
+     // Texture buffer LUTs
+     if (texture_buffer_lut_lf.texture_buffer != cur_state.texture_buffer_lut_lf.texture_buffer) {
+         glActiveTexture(TextureUnits::TextureBufferLUT_LF.Enum());
+-        glBindTexture(GL_TEXTURE_BUFFER, texture_buffer_lut_lf.texture_buffer);
++        glBindTexture(LUT_TEXTURE_TARGET, texture_buffer_lut_lf.texture_buffer);
+     }
+ 
+     // Texture buffer LUTs
+     if (texture_buffer_lut_rg.texture_buffer != cur_state.texture_buffer_lut_rg.texture_buffer) {
+         glActiveTexture(TextureUnits::TextureBufferLUT_RG.Enum());
+-        glBindTexture(GL_TEXTURE_BUFFER, texture_buffer_lut_rg.texture_buffer);
++        glBindTexture(LUT_TEXTURE_TARGET, texture_buffer_lut_rg.texture_buffer);
+     }
+ 
+     // Texture buffer LUTs
+     if (texture_buffer_lut_rgba.texture_buffer !=
+         cur_state.texture_buffer_lut_rgba.texture_buffer) {
+         glActiveTexture(TextureUnits::TextureBufferLUT_RGBA.Enum());
+-        glBindTexture(GL_TEXTURE_BUFFER, texture_buffer_lut_rgba.texture_buffer);
++        glBindTexture(LUT_TEXTURE_TARGET, texture_buffer_lut_rgba.texture_buffer);
+     }
+ 
+     // Color buffer
 diff --git a/src/video_core/renderer_opengl/gl_stream_buffer.cpp b/src/video_core/renderer_opengl/gl_stream_buffer.cpp
-index 440815e08..46d64394d 100644
+index 440815e08..d0d71ced3 100644
 --- a/src/video_core/renderer_opengl/gl_stream_buffer.cpp
 +++ b/src/video_core/renderer_opengl/gl_stream_buffer.cpp
 @@ -15,7 +15,8 @@ namespace OpenGL {
@@ -987,11 +1227,37 @@ index 440815e08..46d64394d 100644
  }
  #endif
  
+@@ -128,7 +129,8 @@ std::tuple<u8*, GLintptr, bool> OGLStreamBuffer::Map(GLsizeiptr size, GLintptr a
+ void OGLStreamBuffer::Unmap(GLsizeiptr size) {
+     ASSERT(size <= mapped_size);
+ #if defined(__EMSCRIPTEN__)
+-    if (size > 0) {
++    // Shaders can't read from a buffer. What's for them is copied to textures from the shadow.
++    if (size > 0 && gl_target != GL_COPY_WRITE_BUFFER) {
+         glBindBuffer(gl_target, gl_buffer.handle);
+         glBufferSubData(gl_target, buffer_pos, size, shadow.data() + buffer_pos);
+     }
 diff --git a/src/video_core/shader/generator/glsl_fs_shader_gen.cpp b/src/video_core/shader/generator/glsl_fs_shader_gen.cpp
-index 4007d02cd..1244c017c 100644
+index 4007d02cd..8df45cb87 100644
 --- a/src/video_core/shader/generator/glsl_fs_shader_gen.cpp
 +++ b/src/video_core/shader/generator/glsl_fs_shader_gen.cpp
-@@ -1467,6 +1467,13 @@ bool AreQuaternionsOpposite(vec4 qa, vec4 qb) {
+@@ -1340,10 +1340,11 @@ void FragmentModule::DefineBindingsGL() {
+     // Uniform and texture buffers
+     out += FSUniformBlockDef;
+ #if defined(__EMSCRIPTEN__)
+-    out += "uniform sampler2D texture_buffer_lut_lf;\n";
+-    out += "uniform sampler2D texture_buffer_lut_rg;\n";
+-    out += "uniform sampler2D texture_buffer_lut_rgba;\n";
+-    out += "#define texelFetchBuf(s, i) texelFetch((s), ivec2((i), 0), 0)\n";
++    // In rows of 256 entries, as the rasterizer uploads them.
++    out += "uniform highp sampler2D texture_buffer_lut_lf;\n";
++    out += "uniform highp sampler2D texture_buffer_lut_rg;\n";
++    out += "uniform highp sampler2D texture_buffer_lut_rgba;\n";
++    out += "#define texelFetchBuf(s, i) texelFetch((s), ivec2((i) & 255, (i) >> 8), 0)\n";
+     out += "float fma(float a, float b, float c) { return a * b + c; }\n";
+     out += "vec2 fma(vec2 a, vec2 b, vec2 c) { return a * b + c; }\n";
+     out += "vec3 fma(vec3 a, vec3 b, vec3 c) { return a * b + c; }\n";
+@@ -1467,6 +1468,13 @@ bool AreQuaternionsOpposite(vec4 qa, vec4 qb) {
  }
  
  void FragmentModule::DefineShadowHelpers() {
