@@ -82,6 +82,7 @@ export async function openPCSX2(context: CoreContext): Promise<CoreSetup> {
     return {
         control: mod => new PCSX2Controller(mod as PCSX2Module, context, screen, hardware),
         dispose: () => screen.dispose(),
+        reportsCrashes: true,
         config: {
             tstFramePort: screen.connect,
             // Called as the core settles on how to draw. The screen shows either kind of frame.

@@ -532,8 +532,232 @@ index 58530f494..ead9c60cb 100644
      return ResultSuccess;
  }
  
+diff --git a/src/video_core/renderer_opengl/gl_blit_helper.cpp b/src/video_core/renderer_opengl/gl_blit_helper.cpp
+index 326e3be5c..bf41378b9 100644
+--- a/src/video_core/renderer_opengl/gl_blit_helper.cpp
++++ b/src/video_core/renderer_opengl/gl_blit_helper.cpp
+@@ -2,6 +2,7 @@
+ // Licensed under GPLv2 or any later version
+ // Refer to the license.txt file included.
+ 
++#include <algorithm>
+ #include "common/scope_exit.h"
+ #include "common/settings.h"
+ #include "video_core/rasterizer_cache/pixel_format.h"
+@@ -43,6 +44,51 @@ OGLSampler CreateSampler(GLenum filter) {
+     return sampler;
+ }
+ 
++#if defined(__EMSCRIPTEN__)
++// WebGL can't take the shaders above, so the conversions have their own. These go by the pixel
++// that's drawn: `offset` is how far from it the one to read is.
++constexpr std::string_view CONVERT_VERT = R"(
++void main() {
++    vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
++    gl_Position = vec4(corner * 4.0 - 1.0, 0.0, 1.0);
++}
++)";
++
++/// All but the stencil, which goes in red.
++constexpr std::string_view DEPTH_TO_GBA_FRAG = R"(
++uniform highp sampler2D tex0;
++uniform ivec2 offset;
++layout(location = 0) out vec4 color;
++
++void main() {
++    float depth = texelFetch(tex0, ivec2(gl_FragCoord.xy) + offset, 0).r;
++    uint bits = uint(round(depth * 16777215.0));
++    color = vec4(uvec4(0u, bits >> 16, bits >> 8, bits) & 0xFFu) / 255.0;
++}
++)";
++
++constexpr std::string_view STENCIL_BIT_TO_R_FRAG = R"(
++uniform float value;
++layout(location = 0) out vec4 color;
++
++void main() {
++    color = vec4(value, 0.0, 0.0, 0.0);
++}
++)";
++
++constexpr std::string_view RGBA4_TO_RGB5A1_WEBGL_FRAG = R"(
++uniform highp sampler2D tex0;
++uniform ivec2 offset;
++layout(location = 0) out vec4 color;
++
++void main() {
++    uvec4 rgba4 = uvec4(round(texelFetch(tex0, ivec2(gl_FragCoord.xy) + offset, 0) * 15.0));
++    uvec3 rgb5 = ((rgba4.rgb << uvec3(1, 2, 3)) | (rgba4.gba >> uvec3(3, 2, 1))) & 0x1Fu;
++    color = vec4(vec3(rgb5) / 31.0, float(rgba4.a & 1u));
++}
++)";
++#endif
++
+ OGLProgram CreateProgram(std::string_view frag, std::string_view debug_name) {
+ #if defined(__EMSCRIPTEN__)
+     (void)frag;
+@@ -84,15 +130,92 @@ BlitHelper::BlitHelper(const Driver& driver_)
+         temp_tex.Create();
+         use_texture_view = false;
+     }
++#if defined(__EMSCRIPTEN__)
++    d24s8_to_rgba8.Create(CONVERT_VERT, DEPTH_TO_GBA_FRAG);
++    stencil_bit_to_r.Create(CONVERT_VERT, STENCIL_BIT_TO_R_FRAG);
++    rgba4_to_rgb5a1.Create(CONVERT_VERT, RGBA4_TO_RGB5A1_WEBGL_FRAG);
++    read_fbo.Create();
++#endif
+ }
+ 
+ BlitHelper::~BlitHelper() = default;
+ 
++#if defined(__EMSCRIPTEN__)
++void BlitHelper::Convert(OGLProgram& program, Surface& source, Surface& dest,
++                         const VideoCore::TextureCopy& copy) {
++    state.texture_units[0].texture_2d = source.Handle();
++    // Depth reads as 0 with any filtering.
++    state.texture_units[0].sampler = nearest_sampler.handle;
++    state.draw.shader_program = program.handle;
++    state.Apply();
++    glUniform2i(glGetUniformLocation(program.handle, "offset"),
++                static_cast<GLint>(copy.src_offset.x) - static_cast<GLint>(copy.dst_offset.x),
++                static_cast<GLint>(copy.src_offset.y) - static_cast<GLint>(copy.dst_offset.y));
++
++    const Common::Rectangle dst_rect{copy.dst_offset.x, copy.dst_offset.y + copy.extent.height,
++                                     copy.dst_offset.x + copy.extent.width, copy.dst_offset.y};
++    Draw(program, dest.Handle(), draw_fbo.handle, copy.dst_level, dst_rect);
++
++    state.texture_units[0].sampler = linear_sampler.handle;
++}
++
++void BlitHelper::AddStencil(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy) {
++    const u32 src_right = copy.src_offset.x + copy.extent.width;
++    const u32 src_top = copy.src_offset.y + copy.extent.height;
++    const u32 dst_right = copy.dst_offset.x + copy.extent.width;
++    const u32 dst_top = copy.dst_offset.y + copy.extent.height;
++
++    // WebGL only draws to textures that are all the same size.
++    const auto [full_width, full_height] = dest.RealExtent();
++    const u32 width = std::max(full_width >> copy.dst_level, 1u);
++    const u32 height = std::max(full_height >> copy.dst_level, 1u);
++    if (width != temp_extent.width || height != temp_extent.height) {
++        temp_extent = {width, height};
++        temp_tex.Release();
++        temp_tex.Create();
++        temp_tex.Allocate(GL_TEXTURE_2D, 1, GL_DEPTH24_STENCIL8, width, height);
++    }
++
++    // The test is on the stencil at the pixel that's drawn, so it has to be moved there first.
++    OpenGLState bit_state = state;
++    bit_state.draw.read_framebuffer = read_fbo.handle;
++    bit_state.draw.shader_program = stencil_bit_to_r.handle;
++    bit_state.Apply();
++    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D,
++                           source.Handle(), 0);
++    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D,
++                           temp_tex.handle, 0);
++    glBlitFramebuffer(copy.src_offset.x, copy.src_offset.y, src_right, src_top, copy.dst_offset.x,
++                      copy.dst_offset.y, dst_right, dst_top, GL_STENCIL_BUFFER_BIT, GL_NEAREST);
++
++    // Add up the bits that are set.
++    bit_state.color_mask.green_enabled = GL_FALSE;
++    bit_state.color_mask.blue_enabled = GL_FALSE;
++    bit_state.color_mask.alpha_enabled = GL_FALSE;
++    bit_state.blend.dst_rgb_func = GL_ONE;
++    bit_state.stencil.test_enabled = true;
++    bit_state.stencil.test_func = GL_EQUAL;
++    const GLint value = glGetUniformLocation(stencil_bit_to_r.handle, "value");
++    for (u32 bit = 1; bit <= 0x80; bit <<= 1) {
++        bit_state.stencil.test_ref = bit;
++        bit_state.stencil.test_mask = bit;
++        bit_state.Apply();
++        glUniform1f(value, static_cast<float>(bit) / 255.0f);
++        glDrawArrays(GL_TRIANGLES, 0, 3);
++    }
++}
++#endif
++
+ bool BlitHelper::ConvertDS24S8ToRGBA8(Surface& source, Surface& dest,
+                                       const VideoCore::TextureCopy& copy) {
+     OpenGLState prev_state = OpenGLState::GetCurState();
+     SCOPE_EXIT({ prev_state.Apply(); });
+ 
++#if defined(__EMSCRIPTEN__)
++    // WebGL can't read a texture's stencil, only test against it.
++    Convert(d24s8_to_rgba8, source, dest, copy);
++    AddStencil(source, dest, copy);
++#else
+     state.texture_units[0].texture_2d = source.Handle();
+     state.texture_units[0].sampler = 0;
+     state.texture_units[1].sampler = 0;
+@@ -141,6 +264,7 @@ bool BlitHelper::ConvertDS24S8ToRGBA8(Surface& source, Surface& dest,
+     // Restore the sampler handles
+     state.texture_units[0].sampler = linear_sampler.handle;
+     state.texture_units[1].sampler = linear_sampler.handle;
++#endif
+ 
+     return true;
+ }
+@@ -150,6 +274,9 @@ bool BlitHelper::ConvertRGBA4ToRGB5A1(Surface& source, Surface& dest,
+     OpenGLState prev_state = OpenGLState::GetCurState();
+     SCOPE_EXIT({ prev_state.Apply(); });
+ 
++#if defined(__EMSCRIPTEN__)
++    Convert(rgba4_to_rgb5a1, source, dest, copy);
++#else
+     state.texture_units[0].texture_2d = source.Handle();
+ 
+     const Common::Rectangle src_rect{copy.src_offset.x, copy.src_offset.y + copy.extent.height,
+@@ -158,11 +285,17 @@ bool BlitHelper::ConvertRGBA4ToRGB5A1(Surface& source, Surface& dest,
+                                      copy.dst_offset.x + copy.extent.width, copy.dst_offset.x};
+     SetParams(rgba4_to_rgb5a1, source.RealExtent(), src_rect);
+     Draw(rgba4_to_rgb5a1, dest.Handle(), draw_fbo.handle, 0, dst_rect);
++#endif
+ 
+     return true;
+ }
+ 
+ bool BlitHelper::Filter(Surface& surface, const VideoCore::TextureBlit& blit) {
++#if defined(__EMSCRIPTEN__)
++    // There are no shaders for these. Textures are scaled as they are without a filter.
++    return false;
++#endif
++
+     const auto filter = Settings::values.texture_filter.GetValue();
+     const bool is_depth =
+         surface.type == SurfaceType::Depth || surface.type == SurfaceType::DepthStencil;
+diff --git a/src/video_core/renderer_opengl/gl_blit_helper.h b/src/video_core/renderer_opengl/gl_blit_helper.h
+index 054fdef84..11b743cae 100644
+--- a/src/video_core/renderer_opengl/gl_blit_helper.h
++++ b/src/video_core/renderer_opengl/gl_blit_helper.h
+@@ -38,6 +38,15 @@ private:
+     void FilterXbrz(Surface& surface, const VideoCore::TextureBlit& blit);
+     void FilterMMPX(Surface& surface, const VideoCore::TextureBlit& blit);
+ 
++#if defined(__EMSCRIPTEN__)
++    /// Draws part of a texture to another, by a program that takes an offset.
++    void Convert(OGLProgram& program, Surface& source, Surface& dest,
++                 const VideoCore::TextureCopy& copy);
++
++    /// Adds the stencil of what was just converted to its red.
++    void AddStencil(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy);
++#endif
++
+     void SetParams(OGLProgram& program, const VideoCore::Extent& src_extent,
+                    Common::Rectangle<u32> src_rect);
+     void Draw(OGLProgram& program, GLuint dst_tex, GLuint dst_fbo, u32 dst_level,
+@@ -60,6 +69,10 @@ private:
+     OGLProgram refine_program;
+     OGLProgram d24s8_to_rgba8;
+     OGLProgram rgba4_to_rgb5a1;
++#if defined(__EMSCRIPTEN__)
++    OGLProgram stencil_bit_to_r;
++    OGLFramebuffer read_fbo;
++#endif
+ 
+     OGLTexture temp_tex;
+     VideoCore::Extent temp_extent{};
 diff --git a/src/video_core/renderer_opengl/gl_rasterizer.cpp b/src/video_core/renderer_opengl/gl_rasterizer.cpp
-index ac8c41a01..9296adb24 100644
+index ac8c41a01..587bc9c0f 100644
 --- a/src/video_core/renderer_opengl/gl_rasterizer.cpp
 +++ b/src/video_core/renderer_opengl/gl_rasterizer.cpp
 @@ -83,6 +83,16 @@ GLenum MakeAttributeType(Pica::PipelineRegs::VertexAttributeFormat format) {
@@ -686,6 +910,25 @@ index ac8c41a01..9296adb24 100644
      } else {
          glDrawArrays(primitive_mode, 0, regs.pipeline.num_vertices);
      }
+@@ -555,6 +609,18 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
+     SyncDrawState();
+ 
+     const bool shadow_rendering = regs.framebuffer.IsShadowRendering();
++#if defined(__EMSCRIPTEN__)
++    // Shadow maps are drawn with image stores, which WebGL doesn't have. Games go without.
++    if (shadow_rendering) {
++        static bool warned = false;
++        if (!warned) {
++            LOG_WARNING(Render_OpenGL, "Shadow maps aren't supported");
++            warned = true;
++        }
++        vertex_batch.clear();
++        return true;
++    }
++#endif
+     const bool has_stencil = regs.framebuffer.HasStencil();
+ 
+     const bool write_color_fb = shadow_rendering || state.color_mask.red_enabled == GL_TRUE ||
 diff --git a/src/video_core/renderer_opengl/gl_shader_manager.cpp b/src/video_core/renderer_opengl/gl_shader_manager.cpp
 index 786fb3fc5..b927632aa 100644
 --- a/src/video_core/renderer_opengl/gl_shader_manager.cpp
@@ -744,6 +987,24 @@ index 440815e08..46d64394d 100644
  }
  #endif
  
+diff --git a/src/video_core/shader/generator/glsl_fs_shader_gen.cpp b/src/video_core/shader/generator/glsl_fs_shader_gen.cpp
+index 4007d02cd..1244c017c 100644
+--- a/src/video_core/shader/generator/glsl_fs_shader_gen.cpp
++++ b/src/video_core/shader/generator/glsl_fs_shader_gen.cpp
+@@ -1467,6 +1467,13 @@ bool AreQuaternionsOpposite(vec4 qa, vec4 qb) {
+ }
+ 
+ void FragmentModule::DefineShadowHelpers() {
++#if defined(__EMSCRIPTEN__)
++    // The rasterizer leaves shadow maps undrawn, so nothing is in shadow.
++    out += "vec4 shadowTexture(vec2 uv, float w) { return vec4(1.0); }\n";
++    out += "vec4 shadowTextureCube(vec2 uv, float w) { return vec4(1.0); }\n";
++    return;
++#endif
++
+     if (config.framebuffer.shadow_rendering) {
+         out += R"(
+ uint EncodeShadow(uvec2 pixel) {
 diff --git a/src/video_core/shader/generator/glsl_shader_decompiler.cpp b/src/video_core/shader/generator/glsl_shader_decompiler.cpp
 index eca35131b..808ed4305 100644
 --- a/src/video_core/shader/generator/glsl_shader_decompiler.cpp

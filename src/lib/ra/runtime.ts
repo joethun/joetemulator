@@ -9,6 +9,8 @@ import {
 import {
     loadStoredControllerDevices, saveStoredControllerDevice, resolveDeviceForPort, type ControllerPort,
 } from '@/lib/ra/controllers';
+import { getCoreDisplayName } from '@/lib/ra/cores';
+import { CrashWatch, type LoopHooks } from '@/lib/ra/crash-watch';
 import { mountSaveFS, unmountSaveFS } from '@/lib/ra/fs';
 import { GameController, type CoreContext, type CoreSetup } from '@/lib/ra/game';
 import { InputController, filterBindingsToButtons, type InputBindings, type InputHandlers } from '@/lib/ra/input';
@@ -66,6 +68,7 @@ export class Runtime {
     private mod: LibretroModule | null = null;
     private gc: GameController | null = null;
     private input: InputController | null = null;
+    private crashes: CrashWatch | null = null;
     private srmTimer: ReturnType<typeof setInterval> | null = null;
     private ports: ControllerPort[] = [];
     private readonly allowedRetroIds: ReadonlySet<number>;
@@ -117,6 +120,11 @@ export class Runtime {
         opts.onBooting();
         const devices = loadStoredControllerDevices(gameBaseName);
         const setup = this.setup = await (OPENERS[libretroName] ?? openLibretro)({ ...opts, bios, devices, onFrames: this.afterFrames });
+        const hooks: LoopHooks = { preMainLoop: setup.config?.preMainLoop, postMainLoop: this.afterFrames };
+        if (!setup.reportsCrashes) {
+            this.crashes = new CrashWatch(cause =>
+                opts.onCrash(new Error(`${getCoreDisplayName(libretroName)} stopped unexpectedly.`, { cause })));
+        }
         const mod = this.mod = await moduleFactory({
             canvas: setup.canvas ?? canvas,
             // Emscripten registers `specialHTMLTargets["!parent"] = Module.parent` and looks
@@ -128,10 +136,10 @@ export class Runtime {
             locateFile,
             getSavExt: () => info.save ? `.${info.save}` : '.srm',
             noInitialRun: true,
-            // MainLoop.init() registers this once, when the factory runs, so
-            // it must be in the config — assigning it later has no effect.
-            postMainLoop: this.afterFrames,
             ...setup.config,
+            // MainLoop.init() registers these once, when the factory runs, so
+            // they must be in the config — assigning them later has no effect.
+            ...(this.crashes?.wrap(hooks) ?? hooks),
         });
         await mountSaveFS(mod);
 
@@ -232,6 +240,8 @@ export class Runtime {
 
     /** Stop the core. Nothing here works after. */
     destroy(): void {
+        // Before abort(), which looks like a crash.
+        this.crashes?.stop();
         if (this.srmTimer) clearInterval(this.srmTimer);
         try { this.gc?.saveSRAM(); } catch (e) { console.error('writing the save on the way out failed:', e); }
         this.input?.detach();

@@ -24,6 +24,7 @@ export async function openDolphin(context: CoreContext): Promise<CoreSetup> {
     const video = await openDolphinVideo(context.canvas);
     return {
         canvas: video?.placeholder,
+        reportsCrashes: true,
         control: mod => new DolphinController(mod as DolphinModule, context, disc, video),
         dispose: () => video?.dispose(),
     };

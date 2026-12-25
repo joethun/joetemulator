@@ -4,6 +4,7 @@ import type { InstalledBios } from '@/lib/bios';
 import { DEFAULT_COVER_ASPECT, snapshotCover } from '@/lib/snapshot';
 import { fnv1a } from '@/lib/utils';
 import { parseControllerPortInfo, type ControllerPort } from '@/lib/ra/controllers';
+import type { LoopHooks } from '@/lib/ra/crash-watch';
 import { writeCoreOptionsFile, writeFile, writeRetroArchConfig } from '@/lib/ra/fs';
 import type { TextRequest } from '@/lib/ra/n3ds-keyboard';
 import { writeShaderFiles } from '@/lib/ra/shaders';
@@ -72,7 +73,9 @@ export interface CoreSetup {
     /** The canvas for the module, when that isn't the one on the page. */
     canvas?: HTMLCanvasElement;
     /** What else the module has to be made with. */
-    config?: object;
+    config?: Record<string, unknown> & Pick<LoopHooks, 'preMainLoop'>;
+    /** It calls onCrash itself. The runtime does for the others. */
+    reportsCrashes?: boolean;
     /** Make what drives the core. Call once the saves directory is mounted. */
     control(mod: LibretroModule): GameController;
     /** Let go of the above. Call once the core has stopped. */

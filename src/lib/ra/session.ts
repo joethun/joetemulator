@@ -51,7 +51,8 @@ export interface GameSpec {
     cheevos?: { hardcore: boolean };
 }
 
-type EmulatorPhase = 'idle' | 'loading-core' | 'booting' | 'running' | 'error';
+/** 'error' is when the game couldn't start, 'crashed' when it had. */
+type EmulatorPhase = 'idle' | 'loading-core' | 'booting' | 'running' | 'error' | 'crashed';
 
 /** What the page shows of a session. */
 interface SessionStatus {
@@ -138,7 +139,7 @@ export class GameSession {
             onCrash: e => {
                 console.error('emulator crashed:', e);
                 // There's no longer a machine to snapshot.
-                this.patch({ error: e.message, phase: 'error', statesEnabled: false });
+                this.patch({ error: e.message, phase: 'crashed', statesEnabled: false, textRequest: null });
             },
         });
         this.status = {
