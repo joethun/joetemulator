@@ -62,8 +62,10 @@ export function Modal({
         style: { animation: panelAnim },
     };
 
+    // Clip, not hidden: a hidden box can still be scrolled, and focusing the
+    // panel while it's off the right edge would, so it'd jump in instead of sliding.
     return createPortal(
-        <div className="fixed inset-0 flex items-center overflow-hidden" style={{ zIndex: z }}>
+        <div className="fixed inset-0 flex items-center overflow-clip" style={{ zIndex: z }}>
             <div
                 className="absolute inset-0 bg-black/60"
                 style={{ animation: isClosing ? 'fadeOut 0.2s ease-out forwards' : 'fadeIn 0.25s ease-out both' }}
