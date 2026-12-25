@@ -485,14 +485,24 @@ function triggerDownload(blob: Blob, filename: string): void {
     URL.revokeObjectURL(url);
 }
 
-export async function downloadState(gameName: string, { key, kind, savedAt }: SaveState): Promise<void> {
+/** A download's name, less its extension. Says what it is, as a save would otherwise pass for the game itself. */
+function downloadName(gameName: string, { kind, savedAt }: SaveState): string {
+    const date = savedAt
+        ? savedAt.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+            .replace(/[/:,]/g, '').replace(/\s+/g, ' ').trim()
+        : 'Unknown';
+    return `${gameName} - ${kind === 'save' ? 'In-Game Save' : 'Save State'} - ${date}`;
+}
+
+export async function downloadState(gameName: string, slot: SaveState): Promise<void> {
+    const { key, kind } = slot;
+    const name = downloadName(gameName, slot);
     if (kind === 'save') {
-        // Raw, under the name emulators look for next to the ROM. GameCube, Wii
-        // and 3DS saves are zips of a game's files (SaveFiles).
+        // Raw, as other emulators have them. GameCube, Wii and 3DS saves are zips of a game's files (SaveFiles).
         const save = await getStateBytes(key, 'save');
         if (!save) return;
         const ext = looksLikeZip(save.subarray(0, 4)) ? '.zip' : save.length === CARD_BYTES ? '.ps2' : SAVE_EXT;
-        triggerDownload(new Blob([save as Uint8Array<ArrayBuffer>]), `${gameName}${ext}`);
+        triggerDownload(new Blob([save as Uint8Array<ArrayBuffer>]), `${name}${ext}`);
         return;
     }
     const [state, thumb] = await Promise.all([
@@ -500,20 +510,15 @@ export async function downloadState(gameName: string, { key, kind, savedAt }: Sa
         readSlotFile(key, THUMB_EXT),
     ]);
     if (!state) return;
-    const datePart = savedAt
-        ? savedAt.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })
-            .replace(/[/:,]/g, '').replace(/\s+/g, ' ').trim()
-        : 'Unknown';
-    const baseName = `${gameName} - ${datePart}`;
 
     if (thumb) {
         const blob = buildZip([
             { path: BUNDLE_STATE_ENTRY, data: state },
             { path: BUNDLE_THUMB_ENTRY, data: new Uint8Array(await thumb.arrayBuffer()) },
         ]);
-        triggerDownload(blob, `${baseName}.zip`);
+        triggerDownload(blob, `${name}.zip`);
     } else {
-        triggerDownload(new Blob([state as Uint8Array<ArrayBuffer>]), `${baseName}.state`);
+        triggerDownload(new Blob([state as Uint8Array<ArrayBuffer>]), `${name}.state`);
     }
 }
 

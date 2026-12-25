@@ -26,7 +26,7 @@ export function GamepadLayer() {
     );
 }
 
-const HINT_GLYPHS: Record<Exclude<HintButton, 'dpad'>, GlyphButton[]> = {
+const HINT_GLYPHS: Record<HintButton, GlyphButton[]> = {
     a: ['a'], b: ['b'], x: ['x'], y: ['y'], bumpers: ['lb', 'rb'], triggers: ['lt', 'rt'], start: ['start'],
 };
 
@@ -42,11 +42,7 @@ const ButtonHints = memo(function ButtonHints({ hints, glyphs, dim }: { hints: r
             {hints.map(h => (
                 <span key={h.button} className="flex items-center gap-2">
                     <span className="flex gap-1">
-                        {h.button === 'dpad' ? (
-                            <span aria-hidden className="inline-flex items-center h-6 px-1.5 border-2 border-current rounded-[3px] text-[10px] leading-none">◀ ▶</span>
-                        ) : (
-                            HINT_GLYPHS[h.button].map(b => <PadGlyph key={b} button={b} style={glyphs} />)
-                        )}
+                        {HINT_GLYPHS[h.button].map(b => <PadGlyph key={b} button={b} style={glyphs} />)}
                     </span>
                     <span className="lowercase whitespace-nowrap">{h.label}</span>
                 </span>

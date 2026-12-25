@@ -2,7 +2,8 @@
 
 import { memo } from 'react';
 import { ExternalLink } from 'lucide-react';
-import { ChipButton, SettingsCard, SettingItem, SettingRow } from '@/components/SettingsCard';
+import { Select } from '@/components/Select';
+import { SettingsCard, SettingItem, SettingRow } from '@/components/SettingsCard';
 import type { AppSettings } from '@/hooks/useAppSettings';
 import { BiosSettings } from '@/components/BiosSettings';
 import { RetroAchievementsSettings } from '@/components/cheevos/RetroAchievementsSettings';
@@ -12,7 +13,15 @@ import { ThemeGrid } from '@/components/ThemeGrid';
 import { Pivot } from '@/components/Pivot';
 import { SETTINGS_SECTIONS, type SettingsSection } from '@/hooks/useGameRoute';
 
-const SAVE_INTERVALS = [30, 60, 120, 300, 600] as const;
+/** In seconds. */
+const SAVE_INTERVALS = [
+    { value: 'off', label: 'Off' },
+    { value: '30', label: 'Every 30 seconds' },
+    { value: '60', label: 'Every minute' },
+    { value: '120', label: 'Every 2 minutes' },
+    { value: '300', label: 'Every 5 minutes' },
+    { value: '600', label: 'Every 10 minutes' },
+];
 
 const LINKS = [
     { title: 'source code', subtitle: 'Joe T Emulator on GitHub.', href: 'https://github.com/joethun/joetemulator' },
@@ -64,52 +73,45 @@ const SaveSettings = memo(({ settings }: { settings: AppSettings }) => {
         saveFilesEnabled, setSaveFilesEnabled,
     } = settings;
 
+    // Each is only for what happens by itself, so one switch does for both.
+    const showIcons = autoSaveIcon || autoLoadIcon;
+    const toggleIcons = () => {
+        setAutoSaveIcon(!showIcons);
+        setAutoLoadIcon(!showIcons);
+    };
+
+    // One card for each kind of save, with all there is to it inside.
     return (
         <div>
-            <SettingsCard title="what to keep" description="Choose which kinds of save are stored for each game." isExpanded>
-                <SettingItem label="Save states" checked={saveStatesEnabled} onToggle={() => setSaveStatesEnabled(!saveStatesEnabled)} />
-                <SettingItem label="In-game saves" checked={saveFilesEnabled} onToggle={() => setSaveFilesEnabled(!saveFilesEnabled)} />
+            <SettingsCard
+                title="save states"
+                description="Snapshots of a game at any moment, to come back to that exact spot."
+                checked={saveStatesEnabled} onToggle={() => setSaveStatesEnabled(!saveStatesEnabled)}
+                isExpanded={saveStatesEnabled}
+            >
+                <SettingRow label="Auto-save">
+                    <Select
+                        value={autoSaveState ? String(autoSaveInterval) : 'off'}
+                        onChange={v => {
+                            setAutoSaveState(v !== 'off');
+                            if (v !== 'off') setAutoSaveInterval(Number(v));
+                        }}
+                        options={SAVE_INTERVALS}
+                        aria-label="Auto-save"
+                        className="w-44"
+                    />
+                </SettingRow>
+                <SettingItem label="Save on exit" checked={saveOnExit} onToggle={() => setSaveOnExit(!saveOnExit)} />
+                <SettingItem label="Load on start" checked={autoLoadState} onToggle={() => setAutoLoadState(!autoLoadState)} />
+                <SettingItem label="Show save and load icons" checked={showIcons} onToggle={toggleIcons} />
             </SettingsCard>
 
-            {saveStatesEnabled && <>
-                <SettingsCard
-                    title="auto-save" description="Save your place every so often while you play."
-                    animationDelay="0.04s"
-                    checked={autoSaveState} onToggle={() => setAutoSaveState(!autoSaveState)}
-                    isExpanded={autoSaveState}
-                >
-                    <SettingRow label="Every">
-                        <div className="flex flex-wrap gap-1">
-                            {SAVE_INTERVALS.map(v => (
-                                <ChipButton
-                                    key={v}
-                                    onClick={() => setAutoSaveInterval(v)}
-                                    active={autoSaveInterval === v} aria-pressed={autoSaveInterval === v}
-                                    className="min-w-14"
-                                >
-                                    {v >= 60 ? `${v / 60} min` : `${v} s`}
-                                </ChipButton>
-                            ))}
-                        </div>
-                    </SettingRow>
-                    <SettingItem label="Show save icon" checked={autoSaveIcon} onToggle={() => setAutoSaveIcon(!autoSaveIcon)} />
-                </SettingsCard>
-
-                <SettingsCard
-                    title="auto-load" description="Pick up where you left off when you start a game."
-                    animationDelay="0.08s"
-                    checked={autoLoadState} onToggle={() => setAutoLoadState(!autoLoadState)}
-                    isExpanded={autoLoadState}
-                >
-                    <SettingItem label="Show load icon" checked={autoLoadIcon} onToggle={() => setAutoLoadIcon(!autoLoadIcon)} />
-                </SettingsCard>
-
-                <SettingsCard
-                    title="save on exit" description="Save your place when you close a game."
-                    animationDelay="0.12s"
-                    checked={saveOnExit} onToggle={() => setSaveOnExit(!saveOnExit)}
-                />
-            </>}
+            <SettingsCard
+                title="in-game saves"
+                description="Keep a copy each time you save from a game's own menu. Its latest save is always kept."
+                animationDelay="0.04s"
+                checked={saveFilesEnabled} onToggle={() => setSaveFilesEnabled(!saveFilesEnabled)}
+            />
         </div>
     );
 });

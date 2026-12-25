@@ -1,5 +1,5 @@
 import {
-    activeScope, cycleSelect, defaultFocus, focusElement, isNavigable, isTextField,
+    activeScope, defaultFocus, focusElement, isNavigable, isTextField,
     firstAfter, planMove, planPage, pulse, scrollStep, scrollTargetFor, stepGlides, stopGlides, tablistsIn, tabsOf,
     type Dir, type MovePlan,
 } from '@/lib/gamepad/focus';
@@ -66,7 +66,7 @@ type Page = 'page-up' | 'page-down';
 /** Which button labels to show, from the pad's maker. */
 export type GlyphStyle = 'xbox' | 'ps' | 'nintendo';
 
-export type HintButton = 'a' | 'b' | 'x' | 'y' | 'bumpers' | 'triggers' | 'start' | 'dpad';
+export type HintButton = 'a' | 'b' | 'x' | 'y' | 'bumpers' | 'triggers' | 'start';
 export interface Hint { button: HintButton; label: string }
 
 export interface OskView {
@@ -299,7 +299,7 @@ class PadNav {
         if (this.osk) {
             this.oskInput(pressed, fire ? dir : null);
         } else if (fire && dir && focused) {
-            this.move(focused, dir, scope);
+            this.follow(planMove(focused, dir, scope), dir);
         } else if (pressed('a') && focused) {
             this.press(focused);
         } else if (pressed('b')) {
@@ -371,15 +371,6 @@ class PadNav {
         return target;
     }
 
-    private move(focused: HTMLElement, dir: Dir, scope: HTMLElement) {
-        // A drop-down's choice changes with left and right.
-        if (focused instanceof HTMLSelectElement && (dir === 'left' || dir === 'right')) {
-            cycleSelect(focused, dir === 'right' ? 1 : -1, false);
-            return;
-        }
-        this.follow(planMove(focused, dir, scope), dir);
-    }
-
     private page(scope: HTMLElement, focused: HTMLElement | null, dir: 'up' | 'down', now: number) {
         const scroller = this.scroller(scope, focused, true, now);
         if (scroller) this.follow(planPage(focused, dir, scroller, scope), dir);
@@ -393,7 +384,6 @@ class PadNav {
     private press(el: HTMLElement) {
         if (el.hasAttribute('data-pad-stop')) return;
         if (isTextField(el)) { this.openOsk(el); return; }
-        if (el instanceof HTMLSelectElement) { cycleSelect(el, 1, true); return; }
         pulse(el);
         if (el instanceof HTMLButtonElement || el instanceof HTMLAnchorElement || el instanceof HTMLInputElement) {
             el.click();
@@ -568,12 +558,10 @@ class PadNav {
 /** The buttons that do something here, and what. */
 function hintsFor(scope: HTMLElement, focused: HTMLElement | null, scrolls: () => boolean): Hint[] {
     const hints: Hint[] = [];
-    if (focused instanceof HTMLSelectElement) hints.push({ button: 'dpad', label: 'change' });
     if (focused) {
         const a = focused.dataset.padA ?? (
             focused.hasAttribute('data-pad-stop') ? ''
                 : isTextField(focused) ? 'type'
-                : focused instanceof HTMLSelectElement ? 'next'
                     : focused.getAttribute('role') === 'switch' ? 'toggle'
                         : 'select');
         if (a) hints.push({ button: 'a', label: a });

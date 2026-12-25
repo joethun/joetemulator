@@ -9,11 +9,13 @@
  *  - data-autofocus: where focus starts when a layer opens.
  *  - data-pad-default: a region (the main content) where focus starts otherwise.
  *  - data-pad-nodefault: not where focus starts (a back button in a header).
+ *  - data-pad-layer: a layer of its own while it's there, as a modal dialog is (a dropdown's list).
  */
 
 export type Dir = 'up' | 'down' | 'left' | 'right';
 
-const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [data-pad-stop]';
+const FOCUSABLE = 'a[href], button, input, textarea, [tabindex], [data-pad-stop]';
+const LAYER = '[aria-modal="true"], [data-pad-layer]';
 const TEXT_TYPES = new Set(['text', 'search', 'password', 'email', 'url', 'tel']);
 
 /** Room kept between a focused element and the edge it was scrolled to. The
@@ -65,7 +67,7 @@ function isAvailable(el: Element | null, scope: Element): el is HTMLElement {
     if (el.tabIndex < 0 && !el.hasAttribute('data-pad-stop')) return false;
     if (el.closest('[inert], [aria-hidden="true"], [data-pad-skip]')) return false;
     // Inside a dialog over this layer (one on its way out, say), it belongs to that dialog.
-    const layer = el.closest('[aria-modal="true"]');
+    const layer = el.closest(LAYER);
     if (layer && layer !== scope && scope.contains(layer)) return false;
     return isShown(el);
 }
@@ -98,11 +100,11 @@ function compareLayers(a: Element, b: Element): number {
 
 /**
  * The layer the controller moves around in: the topmost open dialog (a panel,
- * the pause menu, a message), or the page when none is open. Dialogs on their
- * way out (data-closing) no longer count.
+ * the pause menu, a message) or dropdown, or the page when none is open. Dialogs
+ * on their way out (data-closing) no longer count.
  */
 export function activeScope(): HTMLElement {
-    const layers = [...document.querySelectorAll<HTMLElement>('[aria-modal="true"]')]
+    const layers = [...document.querySelectorAll<HTMLElement>(LAYER)]
         .filter(el => !el.closest('[data-closing]') && isShown(el));
     if (!layers.length) return document.body;
     return layers.reduce((top, el) => (compareLayers(el, top) > 0 ? el : top));
@@ -534,17 +536,6 @@ export function planPage(current: HTMLElement | null, dir: 'up' | 'down', scroll
 }
 
 // ---------- Acting on elements ----------
-
-/** Step a drop-down's choice, as the page would see a person picking it. */
-export function cycleSelect(select: HTMLSelectElement, step: number, wrap: boolean) {
-    const n = select.options.length;
-    if (n < 2) return;
-    let i = select.selectedIndex + step;
-    if (wrap) i = (i + n) % n;
-    else if (i < 0 || i >= n) return;
-    select.selectedIndex = i;
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-}
 
 /** A quick dip, as a press with the pointer tilts the element. */
 export function pulse(el: HTMLElement) {

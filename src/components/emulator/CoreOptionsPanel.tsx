@@ -1,9 +1,9 @@
 'use client';
 
 import { memo, useCallback, useId, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
 import type { CoreOption } from '@/lib/ra/core-options';
 import { getCoreDisplayName, getCoresForSystem } from '@/lib/ra/cores';
+import { Select } from '@/components/Select';
 import { ChipButton } from '@/components/SettingsCard';
 import { Switch } from '@/components/Switch';
 import { SearchBar } from '@/components/SearchBar';
@@ -157,17 +157,13 @@ function OptionRow({ option, idx, onSet }: { option: CoreOption; idx: number; on
         );
     } else {
         control = (
-            <span className="relative block w-full sm:w-56">
-                <select
-                    value={current}
-                    onChange={e => onSet(key, e.target.value)}
-                    aria-labelledby={labelId}
-                    className="pad-hover appearance-none w-full h-9 pl-3 pr-9 bg-page text-fg border-2 border-line hover:border-fg focus:border-accent pad-focus:border-accent focus:outline-none text-sm font-semibold truncate transition-colors duration-150"
-                >
-                    {items.map(v => <option key={v} value={v}>{prettyValue(v)}</option>)}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4" strokeWidth={2} />
-            </span>
+            <Select
+                value={current}
+                onChange={v => onSet(key, v)}
+                options={items.map(v => ({ value: v, label: prettyValue(v) }))}
+                aria-labelledby={labelId}
+                className="w-full sm:w-56"
+            />
         );
     }
 
