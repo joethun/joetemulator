@@ -6760,7 +6760,7 @@ index 3681c41..38004bb 100644
    message(FATAL_ERROR "Unexpected upstream JIT setup")
  endif()
 diff --git a/engine/dolphin.cpp b/engine/dolphin.cpp
-index 22284b1..86b1652 100644
+index 22284b1..44484b7 100644
 --- a/engine/dolphin.cpp
 +++ b/engine/dolphin.cpp
 @@ -3,17 +3,32 @@
@@ -6804,7 +6804,7 @@ index 22284b1..86b1652 100644
  int SetAudioMuted(int);
  int MountDisc(const char*);
  const char* GetPlatform();
-@@ -61,6 +77,162 @@ int MixAudio(int);
+@@ -61,6 +77,171 @@ int MixAudio(int);
  int SetPadState(int, int, std::uint32_t, int, int, int, int, int, int, int, int, std::uint32_t);
  }
  
@@ -6953,6 +6953,15 @@ index 22284b1..86b1652 100644
 +  }).detach();
 +}
 +
++// Changes one of Dolphin's own settings, named as in Dolphin.ini (graphics 0) or GFX.ini
++// (1). The threads it concerns take it up by themselves, within a frame. What a game's
++// own profile says still goes over it.
++EMSCRIPTEN_KEEPALIVE void DolphinWeb_SetSetting(int graphics, const char* section, const char* key,
++                                                const char* value) {
++  const Config::Location setting{graphics ? Config::System::GFX : Config::System::Main, section, key};
++  if (Config::GetLayer(Config::LayerType::Base)->Set(setting, std::string(value))) Config::OnConfigChanged();
++}
++
 +// Opens the lid, then inserts the disc a second of guest time later. Don't call
 +// again before that: Dolphin holds one waiting disc.
 +EMSCRIPTEN_KEEPALIVE int DolphinWeb_ChangeDisc(const char* path) {
@@ -6967,7 +6976,7 @@ index 22284b1..86b1652 100644
  namespace dolphin_engine::port {
  namespace {
  Common::EventHook field_hook;
-@@ -71,6 +243,7 @@ void end_field(FieldControl& fields) {
+@@ -71,6 +252,7 @@ void end_field(FieldControl& fields) {
  #ifdef DOLPHIN_BROWSER_CLOCK
    guest_clock.publish(Core::System::GetInstance().GetCoreTiming().GetTicks());
  #endif
@@ -6975,7 +6984,7 @@ index 22284b1..86b1652 100644
    [[maybe_unused]] const bool continued = fields.end_field([] {
      Core::System::GetInstance().GetCPU().Break();
  #ifdef DOLPHIN_GUEST_PROFILE
-@@ -118,7 +291,9 @@ bool initialize(bool webgpu) {
+@@ -118,7 +300,9 @@ bool initialize(bool webgpu) {
  }
  
  bool mount(const char* path, dolphin_game& game) {
@@ -6986,7 +6995,7 @@ index 22284b1..86b1652 100644
    game.pal = std::strcmp(GetRegion(), "PAL") == 0;
    std::strncpy(game.id, GetGameId(), sizeof(game.id) - 1);
    game.initial_frame = GetFrame(); // Exclude the pre-boot metadata image.
-@@ -131,7 +306,12 @@ bool boot(const char* path, FieldControl& fields) {
+@@ -131,7 +315,12 @@ bool boot(const char* path, FieldControl& fields) {
    // on the same browser thread that is synchronously stopping the core.
    // Apply this per boot. Never change the user's persistent configuration.
    Config::SetCurrent(Config::MAIN_TIME_TRACKING, false);

@@ -8,13 +8,26 @@
 // joetemulator.patch there adds the DolphinWeb_* exports used here.
 
 import type { GameFile, RomFile } from '@/lib/discs';
+import type { DolphinSystem } from '@/lib/nintendo-disc';
 import { PagedFile, type PartReader } from '@/lib/paged-file';
+import type { EmulatorSetting } from '@/lib/ra/core-options';
 import { writeFile } from '@/lib/ra/fs';
 import { MemoryWatch } from '@/lib/ra/memory-watch';
 import type { DolphinModule } from '@/lib/ra/types';
-import { hasHardwareWebGPU } from '@/lib/ra/webgpu';
+import { hardwareAdapter } from '@/lib/ra/webgpu';
 
 const ASSETS = '/cores/dolphin-webgpu/';
+
+/**
+ * Room for what's on its way to the graphics card. Loading a state sends the whole
+ * picture, and can hang the core when that doesn't fit. The usual 32 is close at 3x.
+ */
+const UPLOAD_MB = 64;
+/**
+ * The highest internal resolutions that leave room for save states, in the 1.5 GB the
+ * core has at most. A Wii has far more memory of its own to fit in there.
+ */
+const MAX_RESOLUTION: Record<DolphinSystem, number> = { gamecube: 3, wii: 2 };
 
 declare global {
     interface Window {
@@ -33,6 +46,9 @@ interface HostModule {
     ): Promise<unknown>;
 }
 interface MaddProbeModule { probeRelaxedMadd(): string }
+interface EnhancementsModule {
+    internalResolutionCeiling(adapter: GPUAdapter, machine: { deviceMemory?: number }): { ceiling: number };
+}
 
 // Served as-is from public/: the module starts workers by paths relative to itself.
 const importAsset = <T>(file: string): Promise<T> =>
@@ -41,6 +57,8 @@ const importAsset = <T>(file: string): Promise<T> =>
 export interface DolphinVideo {
     /** The canvas RetroArch gets; the visible one belongs to the WebGPU worker. */
     placeholder: HTMLCanvasElement;
+    /** The highest internal resolution this machine is up to, 1 to 4. */
+    maxResolution: number;
     /** Start the renderer. Call once the module exists, before it boots. */
     start(mod: DolphinModule, onFailure: (error: Error) => void): Promise<void>;
     dispose(): void;
@@ -53,11 +71,14 @@ export interface DolphinVideo {
  */
 export async function openDolphinVideo(canvas: HTMLCanvasElement): Promise<DolphinVideo | null> {
     window.EJS_pathtodata = '/';
-    if (!await hasHardwareWebGPU()) {
+    const adapter = await hardwareAdapter();
+    if (!adapter) {
         window.EJS_dolphinWebGPU = undefined;
         return null;
     }
     window.EJS_dolphinWebGPU = { worker: true };
+    const { internalResolutionCeiling } = await importAsset<EnhancementsModule>('wgpu-enhancements.js');
+    const { deviceMemory } = navigator as { deviceMemory?: number };
 
     // RetroArch watches its canvas for resizes, so it must be laid out, not display:none.
     const placeholder = document.createElement('canvas');
@@ -66,12 +87,14 @@ export async function openDolphinVideo(canvas: HTMLCanvasElement): Promise<Dolph
 
     return {
         placeholder,
+        maxResolution: internalResolutionCeiling(adapter, { deviceMemory }).ceiling,
         async start(mod, onFailure) {
             const [{ startDolphinGPU }, { probeRelaxedMadd }] = await Promise.all([
                 importAsset<HostModule>('host.js'),
                 importAsset<MaddProbeModule>('relaxed-madd-probe.js'),
             ]);
             mod._DolphinWeb_SetFusedMadd(Number(probeRelaxedMadd() === 'fused'));
+            mod._SetWebGpuUploadArenaMiB(UPLOAD_MB);
             canvas.width = 640;
             canvas.height = 480;
             await startDolphinGPU(mod, onFailure, { display: canvas });
@@ -108,6 +131,51 @@ export function showWide(canvas: HTMLCanvasElement): void {
         width: 'min(100%, calc(100dvh * 16 / 9))', height: 'auto', aspectRatio: '16 / 9', objectFit: 'fill',
     });
 }
+
+/** `section` starts with the file it's in: Dolphin.ini, or GFX.ini for graphics. */
+const setting = (section: string, key: string, initial: string, choices: Record<string, string>): EmulatorSetting =>
+    ({ section, key, initial, choices });
+
+const OFF_ON = { off: 'False', on: 'True' };
+/** For what Dolphin has a setting to turn off. */
+const ON_OFF = { off: 'True', on: 'False' };
+
+/** Dolphin's settings worth changing here, for a game's console and what draws it. */
+export function dolphinSettings(system: DolphinSystem, video: DolphinVideo | null): Record<string, EmulatorSetting> {
+    const cpu = {
+        dolphin_cpu_clock: setting('Dolphin/Core', 'Overclock', '100%', {
+            '50%': '0.5', '75%': '0.75', '100%': '1', '125%': '1.25', '150%': '1.5', '200%': '2',
+        }),
+    };
+    // Drawn in software, a game always looks as it did on the console.
+    if (!video) return cpu;
+    const scales = [1, 2, 3].filter(n => n <= Math.min(video.maxResolution, MAX_RESOLUTION[system]));
+    return {
+        ...(scales.length > 1 && {
+            dolphin_internal_resolution: setting('GFX/Settings', 'InternalResolution', '1x',
+                Object.fromEntries(scales.map(n => [`${n}x`, String(n)]))),
+        }),
+        dolphin_anisotropic_filtering: setting('GFX/Enhancements', 'MaxAnisotropy', 'auto', {
+            auto: '-1', off: '0', '2x': '1', '4x': '2', '8x': '3', '16x': '4',
+        }),
+        dolphin_texture_filtering: setting('GFX/Enhancements', 'ForceTextureFiltering', 'auto', {
+            auto: '0', nearest: '1', linear: '2',
+        }),
+        // Wii games are wide as they are.
+        ...(system === 'gamecube' && { [WIDESCREEN]: setting('GFX/Settings', 'wideScreenHack', 'off', OFF_ON) }),
+        dolphin_fog: setting('GFX/Settings', 'DisableFog', 'on', ON_OFF),
+        ...cpu,
+        dolphin_texture_cache_accuracy: setting('GFX/Settings', 'SafeTextureCacheColorSamples', 'fast', {
+            fast: '128', medium: '512', safe: '0',
+        }),
+        // What some games need to look right, at the cost of speed: the CPU seeing what the graphics chip drew.
+        dolphin_store_copies_in_ram: setting('GFX/Hacks', 'EFBToTextureEnable', 'off', ON_OFF),
+        dolphin_cpu_picture_access: setting('GFX/Hacks', 'EFBAccessEnable', 'off', OFF_ON),
+    };
+}
+
+/** The option that has a GameCube game show more to the sides. */
+export const WIDESCREEN = 'dolphin_widescreen_hack';
 
 const MEM1_SIZE = 0x1800000;
 const MEM2_SIZE = 0x4000000;

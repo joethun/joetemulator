@@ -92,7 +92,7 @@ index 266fc14..f1e4ef7 100644
  	# (docs/web-port/WEBGPU-DESIGN.md §3.2). It only wraps main() and thread entry points; the
  	# pcsx2web_* exports stay synchronous. jspi-fallback.js lets the module start in browsers
 diff --git a/pcsx2-wasm/Main.cpp b/pcsx2-wasm/Main.cpp
-index 3c9ff78..2194fc1 100644
+index 3c9ff78..ff4b17c 100644
 --- a/pcsx2-wasm/Main.cpp
 +++ b/pcsx2-wasm/Main.cpp
 @@ -67,6 +67,7 @@
@@ -159,7 +159,7 @@ index 3c9ff78..2194fc1 100644
  	});
  	return 0;
  }
-@@ -2140,6 +2153,94 @@ EMSCRIPTEN_KEEPALIVE void pcsx2web_stop(void)
+@@ -2140,6 +2153,108 @@ EMSCRIPTEN_KEEPALIVE void pcsx2web_stop(void)
  	}
  }
  
@@ -185,6 +185,20 @@ index 3c9ff78..2194fc1 100644
 +	Host::RunOnCPUThread([enabled]() {
 +		if (VMManager::HasValidVM())
 +			VMManager::SetLimiterMode(enabled ? LimiterModeType::Unlimited : LimiterModeType::Nominal);
++	});
++}
++
++/// Changes one of PCSX2's own settings, named as in its settings file (EmuCore/GS, upscale_multiplier). A
++/// game's entry in PCSX2's database still goes over it.
++EMSCRIPTEN_KEEPALIVE void joetemulator_set_setting(const char* section, const char* key, const char* value)
++{
++	Host::RunOnCPUThread([section = std::string(section), key = std::string(key), value = std::string(value)]() {
++		{
++			auto lock = Host::GetSettingsLock();
++			s_settings_interface.SetStringValue(section.c_str(), key.c_str(), value.c_str());
++		}
++		if (VMManager::HasValidVM())
++			VMManager::ApplySettings();
 +	});
 +}
 +
@@ -254,7 +268,7 @@ index 3c9ff78..2194fc1 100644
  EMSCRIPTEN_KEEPALIVE int pcsx2web_state(void)
  {
  	return s_state.load(std::memory_order_acquire);
-@@ -2436,6 +2537,8 @@ void Host::PumpMessagesOnCPUThread()
+@@ -2436,6 +2551,8 @@ void Host::PumpMessagesOnCPUThread()
  	RecordPerfVsync(vsync);
  	ProcessKeyEvents();
  	RunCPUThreadQueue();

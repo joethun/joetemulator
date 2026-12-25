@@ -64,6 +64,45 @@ export function parseCoreOptions(raw: string, libretroName?: string): CoreOption
     return out;
 }
 
+/** A setting of an emulator that has no option list of its own, offered as one. */
+export interface EmulatorSetting {
+    /** Where it is in the emulator's settings file. */
+    section: string;
+    key: string;
+    /** What the emulator takes for each choice. */
+    choices: Record<string, string>;
+    /** The choice it starts with. */
+    initial: string;
+}
+
+/** Those settings by option name, and what each is set to. */
+export class EmulatorOptions {
+    private readonly current: Record<string, string>;
+
+    constructor(private readonly settings: Record<string, EmulatorSetting>) {
+        this.current = Object.fromEntries(Object.entries(settings).map(([name, { initial }]) => [name, initial]));
+    }
+
+    get(name: string): string | undefined { return this.current[name]; }
+
+    /** Note a choice. Returns the setting it's for, with its new value, or null when there's no such choice. */
+    choose(name: string, choice: string): { section: string; key: string; value: string } | null {
+        const setting = this.settings[name];
+        const value = setting?.choices[choice];
+        if (value === undefined) return null;
+        this.current[name] = choice;
+        return { section: setting.section, key: setting.key, value };
+    }
+
+    /** The list, the way EmulatorJS cores give theirs. */
+    serialize(): string {
+        return Object.entries(this.settings).map(([name, { choices, initial }]) => {
+            const list = Object.keys(choices).map(c => c === initial ? DEFAULT_PREFIX + c : c);
+            return `${name}|${this.current[name]}; ${list.join('|')}`;
+        }).join('\n');
+    }
+}
+
 const storageKey = (libretroName: string) => `${STORAGE_PREFIX}${libretroName}`;
 
 /**

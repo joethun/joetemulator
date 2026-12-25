@@ -49,6 +49,8 @@ export interface DolphinModule extends LibretroModule {
     onDolphinStop?: () => void;
     _retro_set_controller_port_device: (port: number, device: number) => void;
     _DolphinWeb_SetFusedMadd: (fused: number) => void;
+    /** Takes 32 or 64, before the renderer starts. */
+    _SetWebGpuUploadArenaMiB: (size: number) => void;
     /** Writes the memory cards' pending saves to their files. */
     _FlushMemoryCards: () => number;
     /** Pointer to the values of the players' Wii inputs (WiiRemotes). */
@@ -80,8 +82,6 @@ export interface PCSX2Module extends LibretroModule {
     /** Pointer to the last frame drawn in software. */
     _pcsx2web_frame: () => number;
     _pcsx2web_surface_size: (width: number, height: number, scale: number) => void;
-    _pcsx2web_set_upscale: (multiplier: number) => void;
-    _pcsx2web_set_ee_cycle_rate: (rate: number) => void;
     _pcsx2web_pad: (port: number, input: number, value: number) => number;
     /** Pointer to the running game's details. */
     _pcsx2web_game: () => number;

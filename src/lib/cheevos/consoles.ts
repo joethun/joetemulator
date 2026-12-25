@@ -82,9 +82,17 @@ export const libraryNameFor = (libretroName: string): string =>
     LIBRARY_NAMES[libretroName] ?? libretroName;
 
 /**
- * Whether hardcore bans an option rcheevos has no rule for. It only knows
- * libretro cores, which PCSX2 isn't. PCSX2's own hardcore mode doesn't let the
- * console's CPU run slower, as that can slow the game down.
+ * Whether hardcore bans an option rcheevos has no rule for. As in PCSX2's own
+ * hardcore mode, the console's CPU can't run slower, which can slow the game down.
  */
-export const isBannedInHardcore = (key: string, value: string): boolean =>
-    key === 'pcsx2_cpu_underclock' && value !== 'off';
+export function isBannedInHardcore(key: string, value: string): boolean {
+    switch (key) {
+        case 'pcsx2_cpu_underclock':
+        case 'pcsx2_cpu_cycle_skip':
+            return value !== 'off';
+        case 'dolphin_cpu_clock':
+            return parseInt(value, 10) < 100;
+        default:
+            return false;
+    }
+}

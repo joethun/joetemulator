@@ -158,7 +158,8 @@ if [ "${1:-}" = "--inside" ]; then
           cd "$src"
           rm -rf build-emscripten && mkdir build-emscripten && cd build-emscripten
           emcmake cmake .. "${cmake_args[@]}"
-          emmake make -j"$JOBS"
+          # set -e is off in here, as the caller checks the result.
+          emmake make -j"$JOBS" || exit 1
           {
             echo "create ${name}_libretro_emscripten.a"
             find . -name '*.a' -not -path './CMakeFiles/*' | sort | while read -r a; do
@@ -257,9 +258,9 @@ rm -f "$WORK/out/"*.data "$WORK/out/"*.zip
 
 status=0
 "$ENGINE" run --rm \
-  -v "$WORK:/work:Z" \
-  -v "$HERE:/patches:ro,Z" \
-  -v "$ROOT/public/cores:/stock:ro,Z" \
+  -v "$WORK:/work:z" \
+  -v "$HERE:/patches:ro,z" \
+  -v "$ROOT/public/cores:/stock:ro,z" \
   -w /work "$IMAGE" bash /patches/build.sh --inside "$@" || status=$?
 
 echo "==> installing into public/cores"

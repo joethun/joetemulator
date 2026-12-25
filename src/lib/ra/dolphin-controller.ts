@@ -7,8 +7,10 @@ import { discOrder, type BootFiles, type RomFile } from '@/lib/discs';
 import { readNintendoDisc, type NintendoDisc } from '@/lib/nintendo-disc';
 import { CanvasShader } from '@/lib/ra/canvas-shader';
 import type { ControllerPort } from '@/lib/ra/controllers';
+import { EmulatorOptions } from '@/lib/ra/core-options';
 import {
-    DolphinDrive, discReaders, openDolphinVideo, showWide, streamDiscs, watchDolphinMemory, type DolphinVideo,
+    DolphinDrive, WIDESCREEN, discReaders, dolphinSettings, openDolphinVideo, showWide, streamDiscs, watchDolphinMemory,
+    type DolphinVideo,
 } from '@/lib/ra/dolphin';
 import { DiscSaves, linkSaves } from '@/lib/ra/dolphin-saves';
 import { GameController } from '@/lib/ra/game';
@@ -34,6 +36,8 @@ export class DolphinController extends GameController {
     private readonly saves: DiscSaves;
     /** Takes the controls while a Wii game runs. */
     private readonly wii: WiiRemotes | null;
+    private readonly options: EmulatorOptions;
+    private readonly set: (graphics: number, section: string, key: string, value: string) => void;
     private discs: string[] = [];
     private releaseDiscs: (() => void) | null = null;
     /** These two are set once the game has booted. */
@@ -57,6 +61,8 @@ export class DolphinController extends GameController {
         this.saves = new DiscSaves(mod, setup.disc);
         this.wii = setup.disc.system === 'wii' ? new WiiRemotes(mod, canvas, devices) : null;
         if (this.wii) showWide(canvas);
+        this.options = new EmulatorOptions(dolphinSettings(setup.disc.system, this.video));
+        this.set = mod.cwrap<void>('DolphinWeb_SetSetting', 'null', ['number', 'string', 'string', 'string']);
     }
 
     // ── session ─────────────────────────────────────────────────────────
@@ -146,6 +152,23 @@ export class DolphinController extends GameController {
         if (!this.video) return super.setShader(name);
         this.overlay ??= new CanvasShader(this.videoCanvas);
         await this.overlay.set(name);
+    }
+
+    /** The canvas is as wide as the picture then. */
+    override getDisplayAspect(): number {
+        return this.options.get(WIDESCREEN) === 'on' ? 16 / 9 : super.getDisplayAspect();
+    }
+
+    // ── options ─────────────────────────────────────────────────────────
+
+    override getCoreOptionsRaw(): string { return this.options.serialize(); }
+
+    /** Only once the game has booted, as Dolphin has no settings before. */
+    override setVariable(option: string, choice: string): void {
+        const setting = this.options.choose(option, choice);
+        if (!setting) return;
+        const [file, section] = setting.section.split('/');
+        this.set(Number(file === 'GFX'), section, setting.key, setting.value);
     }
 
     // ── discs ───────────────────────────────────────────────────────────

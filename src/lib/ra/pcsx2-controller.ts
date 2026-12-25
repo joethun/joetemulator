@@ -4,6 +4,7 @@
 
 import { discOrder, type BootFiles, type RomFile } from '@/lib/discs';
 import { CanvasShader } from '@/lib/ra/canvas-shader';
+import { EmulatorOptions, type EmulatorSetting } from '@/lib/ra/core-options';
 import { GameController } from '@/lib/ra/game';
 import { ANALOG_BASE, ANALOG_MAX } from '@/lib/ra/input';
 import type { MemoryWatch } from '@/lib/ra/memory-watch';
@@ -24,10 +25,50 @@ const PAD_INPUTS = [
 ];
 const NUM_PORTS = 2;
 
-/** The options it has, each choice with the number the core takes for it. The first is the default. */
-const OPTIONS: Record<string, Record<string, number>> = {
-    pcsx2_internal_resolution: { '1x': 1, '2x': 2 },
-    pcsx2_cpu_underclock: { off: 0, '75%': -1, '60%': -2, '50%': -3 },
+const GRAPHICS = 'EmuCore/GS';
+const SPEED = 'EmuCore/Speedhacks';
+
+/** The settings worth changing here, named and numbered as in PCSX2's Config.h. */
+const SETTINGS: Record<string, EmulatorSetting> = {
+    // Its WebGPU renderer doesn't go beyond 2x yet.
+    pcsx2_internal_resolution: { section: GRAPHICS, key: 'upscale_multiplier', initial: '1x', choices: { '1x': '1', '2x': '2' } },
+    pcsx2_texture_filtering: {
+        section: GRAPHICS, key: 'filter', initial: 'auto',
+        choices: { auto: '2', nearest: '0', bilinear: '1', bilinear_except_sprites: '3' },
+    },
+    pcsx2_anisotropic_filtering: {
+        section: GRAPHICS, key: 'MaxAnisotropy', initial: 'off',
+        choices: { off: '0', '2x': '2', '4x': '4', '8x': '8', '16x': '16' },
+    },
+    pcsx2_mipmapping: { section: GRAPHICS, key: 'hw_mipmap', initial: 'on', choices: { on: 'true', off: 'false' } },
+    pcsx2_blending_accuracy: {
+        section: GRAPHICS, key: 'accurate_blending_unit', initial: 'basic',
+        choices: { minimum: '0', basic: '1', medium: '2', high: '3', full: '4', maximum: '5' },
+    },
+    pcsx2_dithering: {
+        section: GRAPHICS, key: 'dithering_ps2', initial: 'unscaled',
+        choices: { off: '0', scaled: '1', unscaled: '2' },
+    },
+    pcsx2_deinterlacing: {
+        section: GRAPHICS, key: 'deinterlace_mode', initial: 'auto',
+        choices: {
+            auto: '0', off: '1', weave_top_first: '2', weave_bottom_first: '3', bob_top_first: '4', bob_bottom_first: '5',
+            blend_top_first: '6', blend_bottom_first: '7', adaptive_top_first: '8', adaptive_bottom_first: '9',
+        },
+    },
+    // Fetching pictures back from the graphics card is slow, and some games only do it for an effect.
+    pcsx2_gpu_readbacks: {
+        section: GRAPHICS, key: 'HWDownloadMode', initial: 'accurate',
+        choices: { accurate: '0', unsynchronized: '3', off: '4' },
+    },
+    pcsx2_cpu_underclock: {
+        section: SPEED, key: 'EECycleRate', initial: 'off',
+        choices: { off: '0', '75%': '-1', '60%': '-2', '50%': '-3' },
+    },
+    pcsx2_cpu_cycle_skip: {
+        section: SPEED, key: 'EECycleSkip', initial: 'off',
+        choices: { off: '0', mild: '1', moderate: '2', maximum: '3' },
+    },
 };
 
 /** How often to check that it's still running. */
@@ -63,7 +104,8 @@ export class PCSX2Controller extends GameController {
     private readonly pipelines: PCSX2Pipelines;
     /** The core's number for each retropad id. */
     private readonly pad: number[];
-    private readonly options: Record<string, string> = {};
+    private readonly options = new EmulatorOptions(SETTINGS);
+    private readonly set: (section: string, key: string, value: string) => void;
     /** These two are set as the game boots. */
     private drive: PCSX2Drive | null = null;
     private memory: MemoryWatch | null = null;
@@ -86,7 +128,8 @@ export class PCSX2Controller extends GameController {
         this.pipelines = new PCSX2Pipelines(mod, gameName);
         const number = mod.cwrap<number>('pcsx2web_pad_input', 'number', ['string']);
         this.pad = PAD_INPUTS.map(name => number(name));
-        for (const [key, choices] of Object.entries(OPTIONS)) this.setVariable(key, Object.keys(choices)[0]);
+        this.set = mod.cwrap<void>('joetemulator_set_setting', 'null', ['string', 'string', 'string']);
+        this.sizePicture(1);
     }
 
     // ── session ─────────────────────────────────────────────────────────
@@ -177,24 +220,17 @@ export class PCSX2Controller extends GameController {
 
     // ── options ─────────────────────────────────────────────────────────
 
-    override getCoreOptionsRaw(): string {
-        return Object.entries(OPTIONS).map(([key, choices]) => {
-            const [first, ...rest] = Object.keys(choices);
-            return `${key}|${this.options[key]}; ${[`(Default) ${first}`, ...rest].join('|')}`;
-        }).join('\n');
+    override getCoreOptionsRaw(): string { return this.options.serialize(); }
+
+    override setVariable(option: string, choice: string): void {
+        const setting = this.options.choose(option, choice);
+        if (!setting) return;
+        this.set(setting.section, setting.key, setting.value);
+        if (option === 'pcsx2_internal_resolution') this.sizePicture(Number(setting.value));
     }
 
-    override setVariable(option: string, value: string): void {
-        const number = OPTIONS[option]?.[value];
-        if (number === undefined) return;
-        this.options[option] = value;
-        if (option === 'pcsx2_cpu_underclock') this.mod._pcsx2web_set_ee_cycle_rate(number);
-        else {
-            this.mod._pcsx2web_set_upscale(number);
-            // Frames come at this size, so the canvas and the shaders see the console's own pixels.
-            this.mod._pcsx2web_surface_size(640 * number, 480 * number, 1);
-        }
-    }
+    /** Frames come at this size, so the canvas and the shaders see the console's own pixels. */
+    private sizePicture(scale: number): void { this.mod._pcsx2web_surface_size(640 * scale, 480 * scale, 1); }
 
     // ── discs ───────────────────────────────────────────────────────────
 
