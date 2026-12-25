@@ -2,15 +2,16 @@
 
 import { memo, useEffect, useEffectEvent, useRef, useState } from 'react';
 import Image from 'next/image';
-import { EMULATOR_MENU_EVENT, type EmulatorSession } from '@/hooks/useEmulator';
+import type { EmulatorSession } from '@/hooks/useEmulator';
 import { EmulatorMenu } from '@/components/emulator/EmulatorMenu';
 import { PauseButton, PauseMenu, type PauseTab } from '@/components/emulator/PauseMenu';
 import { TextPrompt } from '@/components/emulator/TextPrompt';
 import { useIsTouch } from '@/hooks/useIsTouch';
 import { useUnloadWarning } from '@/hooks/useUnloadWarning';
-import { useDelayedUnmount } from '@/hooks/useDelayedUnmount';
+import { usePresence } from '@/hooks/usePresence';
 import { useTimer } from '@/hooks/useTimer';
-import { EMULATOR_NOTIFICATION_EVENT, parseEmulatorNotificationEvent, type SlotRef } from '@/lib/savestates';
+import { subscribeMenuHotkey } from '@/lib/ra/session';
+import { subscribeSaveEvents, type SlotRef } from '@/lib/savestates';
 import { CheevosOverlay } from '@/components/cheevos/CheevosOverlay';
 import { isHardcoreLocked, useCheevosSelector } from '@/lib/cheevos/store';
 import { useCover } from '@/lib/cover-storage';
@@ -20,12 +21,10 @@ import { FlyingDots } from '@/components/emulator/shared';
 import { useSuspendPadNav } from '@/lib/gamepad/state';
 import { usePadNav } from '@/components/gamepad/GamepadLayer';
 import { PadGlyph } from '@/components/gamepad/PadGlyph';
-import type { TextRequest } from '@/lib/ra/n3ds-keyboard';
 import type { Game } from '@/types';
 
 interface EmulatorViewProps {
     session: EmulatorSession;
-    onDuplicateError: (msg: string) => void;
     /** The running game's library entry, for its title and cover. */
     game?: Game;
 }
@@ -35,30 +34,21 @@ const BUTTON_VISIBLE_MS = 2000;
 // tapped-open button a slightly longer idle window before it auto-hides.
 const TOUCH_BUTTON_VISIBLE_MS = 4000;
 
-export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorViewProps) => {
-    const { actions, phase, error, canvasRef, setCanvas } = session;
+export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
+    const { status, actions, canvasRef } = session;
+    const { phase, error, textRequest, libretroCore } = status;
     const isVisible = phase !== 'idle';
     const isLoading = phase === 'loading-core' || phase === 'booting';
 
     // The pause menu; game settings open as a panel over it.
     const [menuOpen, setMenuOpen] = useState(false);
-    const menu = useDelayedUnmount(menuOpen, 150);
+    const menu = usePresence(menuOpen, 150);
     // The page in the middle of the pause menu; it opens with none showing.
     const [menuTab, setMenuTab] = useState<PauseTab | null>(null);
     const [settingsOpen, setSettingsOpen] = useState(false);
     // Achievement a toast opened the menu to; null for a plain open.
     const [focusAchievementId, setFocusAchievementId] = useState<number | null>(null);
-    // Bumped on each save so the menu's list picks it up.
-    const [savesVersion, setSavesVersion] = useState(0);
-    // What the game wants typed in. Kept through the close animation, after it's been answered.
-    const { textRequest } = session;
-    const [shownRequest, setShownRequest] = useState<TextRequest | null>(null);
-    const [requestKey, setRequestKey] = useState(0);
-    if (textRequest && textRequest !== shownRequest) {
-        setShownRequest(textRequest);
-        setRequestKey(k => k + 1);
-    }
-    const textPrompt = useDelayedUnmount(!!textRequest);
+    const textPrompt = usePresence(textRequest);
     const anyPanelOpen = menuOpen || settingsOpen || !!textRequest;
     const [showButton, setShowButton] = useState(false);
     const [pointerLocked, setPointerLocked] = useState(false);
@@ -70,10 +60,10 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
     const hardcoreLocked = useCheevosSelector(isHardcoreLocked);
     const cover = useCover(game?.coverArt);
     const coverAspect = getSystemAspectRatio(game?.genre);
-    const title = game?.title ?? session.currentTitle;
-    const systemName = session.currentCore ? getSystemNameByCore(session.currentCore) : undefined;
+    const title = game?.title ?? status.title;
+    const systemName = status.system ? getSystemNameByCore(status.system) : undefined;
     const pad = usePadNav();
-    const pointerIsMouse = session.currentCore === 'wii';
+    const pointerIsMouse = status.system === 'wii';
 
     // While the game runs (or loads), the controller plays it; the menus take it back.
     useSuspendPadNav(isVisible && !anyPanelOpen && !error);
@@ -104,17 +94,12 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
         hideTimer.clear();
     }, [isVisible, error, hideTimer]);
 
-    // Any successful load (menu, hotkey, external dialog) resumes gameplay; a
-    // save shows up in the menu's list.
-    useEffect(() => {
-        const onNotify = (e: Event) => {
-            const type = parseEmulatorNotificationEvent(e)?.type;
-            if (type === 'load') { setSettingsOpen(false); setMenuOpen(false); }
-            if (type === 'save') setSavesVersion(v => v + 1);
-        };
-        window.addEventListener(EMULATOR_NOTIFICATION_EVENT, onNotify);
-        return () => window.removeEventListener(EMULATOR_NOTIFICATION_EVENT, onNotify);
-    }, []);
+    // Any successful load (menu, hotkey, external dialog) resumes gameplay.
+    useEffect(() => subscribeSaveEvents(({ type }) => {
+        if (type !== 'load') return;
+        setSettingsOpen(false);
+        setMenuOpen(false);
+    }), []);
 
     // Show the pause button on mouse movement, hide after idle. Suppressed while the
     // cursor is pointer-locked or the core is still loading (otherwise the button
@@ -194,7 +179,7 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
     // Menus pause the game. An event, so that pausing doesn't itself re-run the effect.
     const syncPaused = useEffectEvent(() => {
         if (anyPanelOpen) {
-            if (!session.paused) actions.pause();
+            if (!status.paused) actions.pause();
         } else if (phase === 'running') {
             actions.resume();
         }
@@ -230,10 +215,7 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
         else openMenu();
     });
     useEffect(() => {
-        if (!canOpenMenu) return;
-        const onMenu = () => toggleMenu();
-        window.addEventListener(EMULATOR_MENU_EVENT, onMenu);
-        return () => window.removeEventListener(EMULATOR_MENU_EVENT, onMenu);
+        if (canOpenMenu) return subscribeMenuHotkey(() => toggleMenu());
     }, [canOpenMenu]);
 
     const handleLoadState = (slot?: SlotRef) => {
@@ -244,13 +226,11 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
     const handleExit = async () => {
         // The exit reload is intentional — don't show the close-page prompt.
         exitingRef.current = true;
-        // Flush save-on-exit (if enabled) BEFORE reload — destroy() inside
-        // stop() would otherwise abort the wasm runtime mid-serialize. We
-        // skip stop() itself so the library/idle screen doesn't flash; the
-        // reload tears down listeners, RAF queues, the wasm code cache and
-        // GPU contexts that hardware-rendered cores leak (in-place Emscripten
-        // disposal is unsolved — RomM does the same, EmulatorJS punts).
-        await actions.flushExitSave().catch(e => console.error('exit save failed:', e));
+        // A reload, rather than closing the session, tears down the listeners,
+        // RAF queues, wasm code cache and GPU contexts that hardware-rendered
+        // cores leak (in-place Emscripten disposal is unsolved — RomM does the
+        // same, EmulatorJS punts).
+        await actions.storeBeforeLeaving().catch(e => console.error('exit save failed:', e));
         window.location.reload();
     };
 
@@ -275,7 +255,6 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
                 pointerEvents: isVisible ? 'auto' : 'none',
                 transition: 'opacity 120ms linear',
             }}
-            data-emulator-root="1"
         >
             <div
                 ref={canvasWrapRef}
@@ -283,7 +262,7 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
                 style={{ backgroundColor: '#000000' }}
             >
                 <canvas
-                    ref={setCanvas}
+                    ref={canvasRef}
                     key={session.canvasEpoch}
                     id="ra-canvas"
                     tabIndex={-1}
@@ -329,7 +308,7 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
                         )}
                         <p className="text-3xl sm:text-4xl font-light leading-tight mt-1">{title ?? 'Loading'}</p>
                         <p className="text-sm opacity-80 mt-3 lowercase">
-                            {session.message || (phase === 'booting' ? 'starting…' : 'loading…')}
+                            {phase === 'booting' ? 'starting' : 'loading'} {libretroCore}…
                         </p>
                     </div>
                     <FlyingDots className="on-accent w-[min(28rem,80vw)]" />
@@ -373,32 +352,30 @@ export const EmulatorView = memo(({ session, onDuplicateError, game }: EmulatorV
                 <CheevosOverlay onOpenAchievement={id => openMenu('achievements', id)} />
             )}
 
-            {menu.shouldRender && session.currentGame && (
+            {menu.shown && status.game && (
                 <PauseMenu
                     isClosing={menu.isClosing}
-                    title={title ?? session.currentGame}
+                    title={title ?? status.game}
                     systemName={systemName}
-                    gameName={session.currentGame}
-                    statesEnabled={session.statesEnabled}
+                    gameName={status.game}
+                    statesEnabled={status.statesEnabled}
                     canLoadState={!hardcoreLocked}
                     tab={menuTab}
                     onTab={setMenuTab}
                     focusAchievementId={focusAchievementId}
-                    savesVersion={savesVersion}
                     onResume={closeMenu}
-                    onSaveState={() => actions.saveState('manual')}
+                    onSaveState={actions.saveState}
                     onLoadLatest={() => handleLoadState()}
                     onLoadSlot={handleLoadState}
                     onOpenSettings={() => setSettingsOpen(true)}
                     onExit={handleExit}
-                    onDuplicateError={onDuplicateError}
                 />
             )}
 
-            {textPrompt.shouldRender && shownRequest && (
+            {textPrompt.shown && (
                 <TextPrompt
-                    key={requestKey}
-                    request={shownRequest}
+                    key={textPrompt.shown.id}
+                    request={textPrompt.shown}
                     game={title ?? 'the game'}
                     isClosing={textPrompt.isClosing}
                     onAnswer={actions.answerText}

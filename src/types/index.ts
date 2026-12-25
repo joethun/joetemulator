@@ -11,8 +11,8 @@ export interface Game {
   coverArt?: string;
   autoCoverArt?: string;
   coverArtFit?: 'cover' | 'contain';
+  /** Percent, while it's being added. */
   progress?: number;
-  isComplete?: boolean;
   coverLoading?: boolean;
 }
 
@@ -27,9 +27,13 @@ export interface ZipDiscRef extends ZipDirEntry {
  *  zipped set. Zip entries stay unextracted while the picker is open —
  *  extraction is expensive, so it runs during the upload progress phase after
  *  the user confirms. */
-export type PendingFile =
+export type PendingFile = { title: string } & (
   | { files: File[]; zip?: undefined }
-  | { zip: File; discs: ZipDiscRef[]; files?: undefined };
+  | { zip: File; discs: ZipDiscRef[]; files?: undefined }
+);
+
+/** What the system picker is open for: games being added, or one whose system is to change. */
+export type PickerRequest = { add: PendingFile[]; edit?: undefined } | { edit: Game; add?: undefined };
 
 /** The Windows Phone accent colours, in the order the phone listed them. */
 export const ACCENTS: Record<string, string> = {

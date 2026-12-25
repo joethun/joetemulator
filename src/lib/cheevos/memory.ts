@@ -17,34 +17,25 @@ export type MemoryReadFn = (ptr: number, dst: Uint8Array, dstPtr: number, length
 /** One retro_memory_descriptor, as the 7 words rcw_memory_init expects. */
 type Descriptor = [flags: number, ptr: number, offset: number, start: number, select: number, disconnect: number, len: number];
 
-const desc = (ptr: number, start: number, len: number, select = 0): Descriptor =>
-    [0, ptr, 0, start, select, 0, len];
+const desc = (ptr: number, start: number, len: number): Descriptor => [0, ptr, 0, start, 0, 0, len];
 
 /**
- * Fallback for stock EmulatorJS cores, built without the ejs_get_memory_map
- * export (scripts/cores rebuilds the ones that need it). Without a map
- * rc_libretro lays SYSTEM_RAM/SAVE_RAM over the console's address space,
- * which is wrong for a few cores whose blocks don't match RA's layout. For
- * those we rebuild the descriptors the core itself registers (from its
- * libretro.c), using the pointers we can reach. Returns null to use the
- * generic fallback.
+ * Fallback for cores that register no memory map. rc_libretro then lays
+ * SYSTEM_RAM/SAVE_RAM over the console's address space, which is wrong for a
+ * core whose blocks don't match RA's layout: Nestopia. This makes the map it
+ * should have had, from the pointers we can reach. Null for the other cores,
+ * and empty while the pointers aren't live yet.
  */
 export function syntheticMemoryMap(libretroName: string, bootName: string, info: MemoryInfoFn): Descriptor[] | null {
+    if (libretroName !== 'nestopia') return null;
     const [sys, sysSize] = info(RETRO_MEMORY_SYSTEM_RAM);
     const [save, saveSize] = info(RETRO_MEMORY_SAVE_RAM);
-
-    switch (libretroName) {
-        case 'nestopia': {
-            // A descriptor lets rc_libretro resolve the $0800-$1FFF mirrors.
-            if (!sys || sysSize < 0x800) return [];
-            const d: Descriptor[] = [desc(sys, 0x0000, 0x800)];
-            // FDS images report the disk image as SAVE_RAM — not $6000.
-            if (save && saveSize && fileExt(bootName) !== 'fds') d.push(desc(save, 0x6000, Math.min(saveSize, 0x2000)));
-            return d;
-        }
-        default:
-            return null;
-    }
+    // A descriptor lets rc_libretro resolve the $0800-$1FFF mirrors.
+    if (!sys || sysSize < 0x800) return [];
+    const map = [desc(sys, 0x0000, 0x800)];
+    // FDS images report the disk image as SAVE_RAM — not $6000.
+    if (save && saveSize && fileExt(bootName) !== 'fds') map.push(desc(save, 0x6000, Math.min(saveSize, 0x2000)));
+    return map;
 }
 
 /** Parse ejs_get_memory_map's "flags|ptr|offset|start|select|disconnect|len;…". */

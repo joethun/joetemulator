@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
+import { calculateAutoCoverArt } from '@/lib/files';
 import { opfsDir, removeByPrefix, writeFile } from '@/lib/opfs';
+import { getGameFile } from '@/lib/rom-storage';
+import type { Game } from '@/types';
 
 // Covers the user uploads live in OPFS beside the ROMs. The library record
 // (localStorage, ~5 MB quota) keeps only a `custom-cover:<gameId>:<version>`
@@ -102,6 +105,12 @@ export function useCover(coverArt: string | undefined) {
     const src = useCoverSrc(coverArt);
     const [failed, setFailed] = useState<string | null>();
     return { src: src && src === failed ? null : src, onError: () => setFailed(src) };
+}
+
+/** The box art that goes with a stored game's file. Null when nothing matches. */
+export async function findCover({ id, fileName, core }: Game): Promise<string | null> {
+    const rom = core && await getGameFile(id);
+    return rom ? calculateAutoCoverArt(rom, fileName || rom.name, core) : null;
 }
 
 /** Move a legacy data-URL cover into OPFS. Returns the new reference, or the

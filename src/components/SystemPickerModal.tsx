@@ -1,41 +1,38 @@
 'use client';
 
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { SearchX } from 'lucide-react';
 import { SYSTEM_PICKER } from '@/lib/constants';
-import { pendingFileNames, stripExt } from '@/lib/utils';
+import { prewarmDat } from '@/lib/files';
 import { SearchBar } from '@/components/SearchBar';
 import { Button } from '@/components/Button';
 import { Modal, ModalHeader, ModalBody, ModalFooter } from '@/components/Modal';
 import { EmptyState, OptionButton, SectionHeader, OPTION_GRID_CLASS } from '@/components/emulator/shared';
-import { Game, PendingFile } from '@/types';
+import type { PickerRequest } from '@/types';
 
 interface SystemPickerProps {
     isClosing: boolean;
-    pendingGame: Partial<Game> | null;
-    pendingFiles: PendingFile[];
-    /** Changing an existing game's system rather than adding new files. */
-    isEditing: boolean;
-    searchQuery: string;
-    onSearchChange: (q: string) => void;
+    request: PickerRequest;
     onClose: () => void;
-    onDone: () => void;
-    onSelectSystem: (core: string) => void;
-    pendingBatchCore: string | null;
+    onPick: (request: PickerRequest, core: string) => void;
 }
 
-export const SystemPickerModal = memo(function SystemPickerModal({
-    isClosing, pendingGame, pendingFiles, isEditing,
-    searchQuery, onSearchChange, onClose, onDone, onSelectSystem,
-    pendingBatchCore,
-}: SystemPickerProps) {
-    const currentCore = pendingFiles.length > 1 ? pendingBatchCore : pendingGame?.core;
+export const SystemPickerModal = memo(function SystemPickerModal({ isClosing, request, onClose, onPick }: SystemPickerProps) {
+    const { add, edit } = request;
+    const [core, setCore] = useState(edit?.core);
+    const [searchQuery, setSearchQuery] = useState('');
     const query = searchQuery.toLowerCase();
-    const systemSelected = !!currentCore;
-    const firstFileName = pendingFiles[0] ? pendingFileNames(pendingFiles[0])[0] : null;
-    const eyebrow = pendingFiles.length > 1
-        ? `${pendingFiles.length} games`
-        : pendingGame?.title || stripExt(firstFileName ?? 'your game');
+    const eyebrow = edit ? edit.title : add.length > 1 ? `${add.length} games` : add[0].title;
+
+    const select = (picked: string) => {
+        setCore(picked);
+        prewarmDat(picked);
+    };
+    const done = () => {
+        if (!core) return;
+        onPick(request, core);
+        onClose();
+    };
 
     const categories = useMemo(() =>
         Object.entries(SYSTEM_PICKER)
@@ -47,13 +44,13 @@ export const SystemPickerModal = memo(function SystemPickerModal({
         <Modal isClosing={isClosing} onClose={onClose} labelledBy="system-picker-title" backLabel="cancel">
             <ModalHeader
                 eyebrow={eyebrow}
-                title={isEditing ? 'change system' : 'choose system'}
-                subtitle={isEditing ? undefined : "We couldn't tell which system this is for from the file."}
+                title={edit ? 'change system' : 'choose system'}
+                subtitle={edit ? undefined : "We couldn't tell which system this is for from the file."}
                 id="system-picker-title"
             />
 
             <div className="px-6 sm:px-8 pb-5 shrink-0">
-                <SearchBar value={searchQuery} onChange={onSearchChange} placeholder="Search systems" />
+                <SearchBar value={searchQuery} onChange={setSearchQuery} placeholder="Search systems" />
             </div>
 
             <ModalBody>
@@ -65,14 +62,14 @@ export const SystemPickerModal = memo(function SystemPickerModal({
                             <div key={cat}>
                                 <SectionHeader title={cat} />
                                 <div className={OPTION_GRID_CLASS}>
-                                    {systems.map(([name, core], idx) => (
+                                    {systems.map(([name, system], idx) => (
                                         <OptionButton
-                                            key={core}
+                                            key={system}
                                             label={name}
-                                            active={currentCore === core}
-                                            autoFocus={currentCore === core}
+                                            active={core === system}
+                                            autoFocus={core === system}
                                             idx={idx}
-                                            onClick={() => onSelectSystem(core)}
+                                            onClick={() => select(system)}
                                         />
                                     ))}
                                 </div>
@@ -84,8 +81,8 @@ export const SystemPickerModal = memo(function SystemPickerModal({
 
             <ModalFooter align="end">
                 <Button onClick={onClose} disabled={isClosing}>cancel</Button>
-                <Button variant="primary" onClick={onDone} disabled={isClosing || !systemSelected} data-pad-start={isEditing ? 'save' : 'add'}>
-                    {isEditing ? 'save' : 'add'}
+                <Button variant="primary" onClick={done} disabled={isClosing || !core} data-pad-start={edit ? 'save' : 'add'}>
+                    {edit ? 'save' : 'add'}
                 </Button>
             </ModalFooter>
         </Modal>

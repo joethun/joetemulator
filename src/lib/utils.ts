@@ -1,4 +1,4 @@
-import type { Game, PendingFile } from '@/types';
+import type { Game } from '@/types';
 
 /** 32-bit FNV-1a over every byte. Pass a subarray to hash a region in place. */
 export function fnv1a(bytes: Uint8Array): number {
@@ -16,20 +16,13 @@ export function once<T>(load: () => Promise<T>): () => Promise<T> {
     };
 }
 
-/** Change signal for a module-level store. `subscribe` fits useSyncExternalStore as is. */
-export function createListeners() {
-    const listeners = new Set<() => void>();
+/** A signal: `emit` tells everyone subscribed. With nothing to pass on, `subscribe` fits useSyncExternalStore as is. */
+export function createListeners<T = void>() {
+    const listeners = new Set<(value: T) => void>();
     return {
-        subscribe: (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; },
-        emit: () => listeners.forEach(cb => cb()),
+        subscribe: (cb: (value: T) => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; },
+        emit: (value: T) => listeners.forEach(cb => cb(value)),
     };
-}
-
-/** Run `fn` once the current changes are on screen: rAF fires before a paint,
- *  so it takes a second one to be past it. Returns a cancel function. */
-export function afterPaint(fn: () => void): () => void {
-    let id = requestAnimationFrame(() => { id = requestAnimationFrame(fn); });
-    return () => cancelAnimationFrame(id);
 }
 
 export const stripExt = (name: string) => name.replace(/\.[^/.]+$/, '');
@@ -57,10 +50,6 @@ export const gameSaveName = (game: { fileName?: string; title?: string }): strin
  * this, so derive it here rather than inlining the fallback chain. */
 export const gameFileNames = (game: { fileName?: string; discNames?: string[] }): string[] =>
     game.discNames ?? (game.fileName ? [game.fileName] : []);
-
-/** Disc/file names of a pending game in playlist order (index 0 becomes `fileName`). */
-export const pendingFileNames = (pending: PendingFile): string[] =>
-    pending.zip ? pending.discs.map(d => d.name) : pending.files.map(f => f.name);
 
 /** The user picked this cover themselves, so an automatic one must not replace it. */
 export const hasCustomCover = (game: Game): boolean =>

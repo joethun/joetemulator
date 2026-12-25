@@ -1,14 +1,14 @@
 'use client';
 
-import { memo, useState, useEffect, useCallback, useRef } from 'react';
+import { memo, useState, useRef } from 'react';
 import { Trash2, Download, Play, Save, HardDrive, type LucideIcon } from 'lucide-react';
 import {
-    fetchStates, removeState, importState, downloadState,
-    fmtTime, groupByDay, stampCoverAspect, DEFAULT_COVER_ASPECT,
-    SAVE_STATE_THUMBNAIL_EVENT, parseSaveStateThumbnailEvent,
-    type SaveState, type SaveKind, type SlotRef,
+    removeState, importState, downloadState, fmtTime, groupByDay, type SaveState, type SaveKind, type SlotRef,
 } from '@/lib/savestates';
+import { DEFAULT_COVER_ASPECT } from '@/lib/snapshot';
+import { useSaveStates } from '@/hooks/useSaveStates';
 import { EmptyState, SectionHeader, stagger } from '@/components/emulator/shared';
+import { showAlert } from '@/components/Alert';
 import { Button } from '@/components/Button';
 import { Pivot } from '@/components/Pivot';
 import { SaveStateCover } from '@/components/emulator/SaveStateCover';
@@ -18,74 +18,26 @@ import { tilt } from '@/lib/tilt';
 interface SaveStatesPanelProps {
     gameName: string;
     gameTitle: string;
-    onDuplicateError: (msg: string) => void;
     /** Load a slot: into the running game, or (on a game's page) start the game from it. */
     onLoad: (slot: SlotRef) => void;
     /** Label on the load action. */
     loadLabel?: string;
     /** Tab shown on open. */
     initialTab: SaveKind;
-    /** Change it to read the list again (after a save is made elsewhere). */
-    refreshKey?: number;
 }
 
 export const SaveStatesPanel = memo(({
-    gameName, gameTitle, onDuplicateError, onLoad, loadLabel = 'Load', initialTab, refreshKey = 0,
+    gameName, gameTitle, onLoad, loadLabel = 'Load', initialTab,
 }: SaveStatesPanelProps) => {
     const importRef = useRef<HTMLInputElement>(null);
-    const [states, setStates] = useState<SaveState[]>([]);
-    const [loadedGame, setLoadedGame] = useState<string | null>(null);
-    const [pendingCovers, setPendingCovers] = useState<Set<string>>(() => new Set());
-    const [reloadKey, setReloadKey] = useState(0);
+    const saves = useSaveStates(gameName);
     // Always opens on the same tab, never one picked earlier or the newest save's.
     const [tab, setTab] = useState<SaveKind>(initialTab);
-    const loading = loadedGame !== gameName;
-    const shown = states.filter(s => s.kind === tab);
+    const shown = saves?.filter(s => s.kind === tab);
+    // A save without a picture of its own most likely has the shape of the others.
+    const usualAspect = saves?.find(s => s.coverAspect)?.coverAspect ?? DEFAULT_COVER_ASPECT;
 
-    // Load the game's save states. setState runs only after the await (never a synchronous
-    // cascade), guarded against a stale gameName. Bump reloadKey to force a re-fetch.
-    useEffect(() => {
-        let active = true;
-        (async () => {
-            let next: SaveState[] = [];
-            try { next = await fetchStates(gameName); } catch { next = []; }
-            if (active) { setStates(next); setLoadedGame(gameName); }
-        })();
-        return () => { active = false; };
-    }, [gameName, reloadKey, refreshKey]);
-
-    useEffect(() => {
-        const onThumbnail = (e: Event) => {
-            const detail = parseSaveStateThumbnailEvent(e, gameName);
-            if (!detail) return;
-            const { key, phase } = detail;
-            const isPending = phase === 'pending';
-            setPendingCovers(prev => {
-                if (prev.has(key) === isPending) return prev;
-                const next = new Set(prev);
-                if (isPending) next.add(key); else next.delete(key);
-                return next;
-            });
-            if (isPending) return;
-            if (detail.thumbnail !== undefined) {
-                setStates(prev => prev.map(s => s.key === key
-                    ? {
-                        ...s,
-                        thumbnail: detail.thumbnail ?? null,
-                        coverAspect: detail.coverAspect ?? s.coverAspect,
-                    }
-                    : s,
-                ));
-            }
-        };
-        window.addEventListener(SAVE_STATE_THUMBNAIL_EVENT, onThumbnail);
-        return () => window.removeEventListener(SAVE_STATE_THUMBNAIL_EVENT, onThumbnail);
-    }, [gameName]);
-
-    const gameCoverAspect = states.find(s => s.coverAspect && s.coverAspect > 0)?.coverAspect
-        ?? DEFAULT_COVER_ASPECT;
-
-    const handleDelete = useCallback(async (s: SaveState) => {
+    const handleDelete = async (s: SaveState) => {
         const ok = await confirmAction({
             eyebrow: gameTitle,
             title: `delete ${KIND_UI[s.kind].noun}?`,
@@ -93,24 +45,23 @@ export const SaveStatesPanel = memo(({
             confirmLabel: 'delete',
             danger: true,
         });
-        if (!ok) return;
-        await removeState(s.key, gameName, s.kind);
-        setStates(prev => prev.filter(x => x.key !== s.key));
-    }, [gameName, gameTitle]);
+        if (ok) await removeState(gameName, s);
+    };
 
-    const handleImport = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file) return;
         e.target.value = '';
         try {
+            const kind = await importState(gameName, file);
             // Show the tab the import landed in.
-            setTab(await importState(gameName, file));
-            setReloadKey(k => k + 1);
+            if (kind) setTab(kind);
+            else showAlert('Already imported');
         } catch (err) {
-            if (err instanceof Error && err.message === 'duplicate') onDuplicateError('Already imported');
-            else console.error('import failed:', err);
+            console.error('import failed:', err);
+            showAlert("This file couldn't be imported");
         }
-    }, [gameName, onDuplicateError]);
+    };
 
     // Tabs stay put above the scrolling list.
     return (
@@ -131,7 +82,7 @@ export const SaveStatesPanel = memo(({
 
             <div className="flex-1 overflow-y-auto min-h-0">
                 <div className="flex flex-col min-w-0 h-full" style={{ minHeight: '240px' }}>
-                    {loading ? null : shown.length === 0 ? (
+                    {!shown ? null : shown.length === 0 ? (
                         <EmptyState icon={KIND_UI[tab].icon} title={KIND_UI[tab].emptyTitle} text={KIND_UI[tab].emptyText} />
                     ) : (
                         <div key={tab} className="flex flex-col gap-8 pb-2">
@@ -145,8 +96,7 @@ export const SaveStatesPanel = memo(({
                                                 s={s}
                                                 idx={idx}
                                                 gameName={gameName}
-                                                fallbackAspect={s.coverAspect ?? gameCoverAspect}
-                                                coverPending={pendingCovers.has(s.key)}
+                                                fallbackAspect={s.coverAspect ?? usualAspect}
                                                 onDelete={handleDelete}
                                                 onLoad={onLoad}
                                                 loadLabel={loadLabel}
@@ -170,7 +120,6 @@ interface StateCardProps {
     idx: number;
     gameName: string;
     fallbackAspect: number;
-    coverPending: boolean;
     onDelete: (s: SaveState) => void;
     onLoad: (s: SaveState) => void;
     loadLabel: string;
@@ -192,15 +141,14 @@ const KIND_UI: Record<SaveKind, { label: string; noun: string; icon: LucideIcon;
 
 /** A save as a tile: its screenshot (click to load), the time, and download / delete along the bottom. */
 const StateCard = memo(({
-    s, idx, gameName, fallbackAspect, coverPending, onDelete, onLoad, loadLabel,
+    s, idx, gameName, fallbackAspect, onDelete, onLoad, loadLabel,
 }: StateCardProps) => (
     <article className="group relative flex flex-col w-full min-w-0 bg-surface metro-enter" style={{ animationDelay: stagger(idx) }}>
         <button type="button" onClick={() => onLoad(s)} aria-label={`${loadLabel} save from ${fmtTime(s.savedAt)}`} data-pad-a={loadLabel.toLowerCase()} {...tilt} className="pad-hover relative block">
             <SaveStateCover
                 src={s.thumbnail}
                 fallbackAspect={fallbackAspect}
-                showNoImage={!s.thumbnail && !coverPending}
-                onAspectKnown={aspect => { if (!s.coverAspect) stampCoverAspect(s.key, aspect); }}
+                showNoImage={!s.coverPending}
             />
             <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 group-hover:opacity-100 in-pad-focus:opacity-100 transition-opacity">
                 <span className="w-11 h-11 rounded-full border-2 border-current flex items-center justify-center">
@@ -210,7 +158,7 @@ const StateCard = memo(({
         </button>
         <div className="min-h-11 pl-3 flex items-center gap-0.5 shrink-0">
             <span className="text-sm sm:text-[15px] leading-tight whitespace-nowrap flex-1 min-w-0">{fmtTime(s.savedAt)}</span>
-            <IconButton icon={Download} label="Download" onClick={() => void downloadState(gameName, s.key, s.savedAt, s.kind)} />
+            <IconButton icon={Download} label="Download" onClick={() => void downloadState(gameName, s)} />
             <IconButton icon={Trash2} label="Delete" danger onClick={() => onDelete(s)} />
         </div>
     </article>

@@ -30,15 +30,12 @@ interface PauseMenuProps {
     onTab: (tab: PauseTab | null) => void;
     /** Achievement to highlight (a toast was clicked). */
     focusAchievementId: number | null;
-    /** Bumped when a state is saved, to show it in the list. */
-    savesVersion: number;
     onResume: () => void;
     onSaveState: () => void;
     onLoadLatest: () => void;
     onLoadSlot: (slot: SlotRef) => void;
     onOpenSettings: () => void;
     onExit: () => void;
-    onDuplicateError: (msg: string) => void;
 }
 
 interface Command {
@@ -59,8 +56,8 @@ interface Command {
  */
 export const PauseMenu = memo(({
     isClosing, title, systemName, gameName, statesEnabled, canLoadState,
-    tab, onTab, focusAchievementId, savesVersion,
-    onResume, onSaveState, onLoadLatest, onLoadSlot, onOpenSettings, onExit, onDuplicateError,
+    tab, onTab, focusAchievementId,
+    onResume, onSaveState, onLoadLatest, onLoadSlot, onOpenSettings, onExit,
 }: PauseMenuProps) => {
     const resumeRef = useRef<HTMLButtonElement>(null);
     const listRef = useRef<HTMLUListElement>(null);
@@ -181,10 +178,8 @@ export const PauseMenu = memo(({
                                 <SaveStatesPanel
                                     gameName={gameName}
                                     gameTitle={title}
-                                    onDuplicateError={onDuplicateError}
                                     onLoad={onLoadSlot}
                                     initialTab={statesEnabled ? 'state' : 'save'}
-                                    refreshKey={savesVersion}
                                 />
                             ) : (
                                 <div className="flex-1 min-h-0 overflow-y-auto -mx-2 px-2">

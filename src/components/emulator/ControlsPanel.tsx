@@ -284,13 +284,7 @@ export const ControlsPanel = memo(({
     const assignListening = listening?.kind === 'assign' && listening.player === selectedPlayer;
 
     const portForPlayer = controllerPorts?.find(p => p.port === selectedPlayer);
-    // Mirror the runtime's current device locally so the chip label updates
-    // immediately on click — the runtime stores the choice but doesn't push
-    // back into React state.
-    const [deviceOverride, setDeviceOverride] = useState<Record<number, number>>({});
-    const currentDeviceId = portForPlayer
-        ? deviceOverride[portForPlayer.port] ?? portForPlayer.currentDevice
-        : null;
+    const currentDeviceId = portForPlayer?.currentDevice ?? null;
     const currentDevice = portForPlayer?.devices.find(d => d.id === currentDeviceId);
     const availableButtons = useMemo(() => getButtonsForCore(core, currentDeviceId), [core, currentDeviceId]);
     const cycleDevice = (step: 1 | -1) => {
@@ -299,9 +293,7 @@ export const ControlsPanel = memo(({
         if (devices.length < 2) return;
         const idx = devices.findIndex(d => d.id === currentDeviceId);
         const nextIdx = ((idx < 0 ? 0 : idx) + step + devices.length) % devices.length;
-        const nextId = devices[nextIdx].id;
-        onControllerDeviceChange(port, nextId);
-        setDeviceOverride(prev => ({ ...prev, [port]: nextId }));
+        onControllerDeviceChange(port, devices[nextIdx].id);
     };
 
     const changeMode = (m: Mode) => {

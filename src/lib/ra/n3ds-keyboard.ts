@@ -1,5 +1,7 @@
 /** What a game wants typed in. The 3DS shows its own keyboard for this; here it's for the page to ask. */
 export interface TextRequest {
+    /** Tells it from the one before. */
+    id: number;
     /** What the game says it's for. Often empty. */
     hint: string;
     /** What's there to begin with. */
@@ -17,10 +19,10 @@ export interface TextRequest {
 }
 
 /** What the core says of it. */
-type CoreRequest = Omit<TextRequest, 'before' | 'error'>;
+type CoreRequest = Omit<TextRequest, 'id' | 'before' | 'error'>;
 
 /** For the core's module, which the patched keyboard applet calls (scripts/cores/azahar/joetemulator.patch). */
-export interface KeyboardConfig {
+interface KeyboardConfig {
     onTextRequest: (request: CoreRequest) => void;
     onTextError: (message: string) => void;
 }
@@ -28,11 +30,12 @@ export interface KeyboardConfig {
 export function keyboardConfig(ask: (request: TextRequest) => void, notify: (message: string) => void): KeyboardConfig {
     let error: string | null = null;
     let before = '';
+    let id = 0;
     return {
         onTextRequest: request => {
             // Asked again, it starts out with what was turned down.
             if (error === null) before = request.text;
-            ask({ ...request, before, error: error ?? undefined });
+            ask({ ...request, id: ++id, before, error: error ?? undefined });
             error = null;
         },
         // Mostly the game asks again right after. When it doesn't, there's nowhere else to see this.

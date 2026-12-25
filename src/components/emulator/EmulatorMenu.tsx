@@ -5,7 +5,7 @@ import { Code2, Disc3, GamepadDirectional, Monitor, Settings2 } from 'lucide-rea
 import type { LucideIcon } from 'lucide-react';
 import type { EmulatorSession } from '@/hooks/useEmulator';
 import type { DiscInfo } from '@/lib/ra/runtime';
-import { useDelayedUnmount } from '@/hooks/useDelayedUnmount';
+import { usePresence } from '@/hooks/usePresence';
 import { Modal, ModalHeader, ModalBody, ModalFooter } from '@/components/Modal';
 import { Button } from '@/components/Button';
 import { NavCard } from '@/components/emulator/shared';
@@ -34,19 +34,16 @@ const TAB_META: Record<SettingsTab, { title: string; subtitle: string; icon: Luc
 export const EmulatorMenu = memo(function EmulatorMenu({
     open, onClose, session,
 }: EmulatorMenuProps) {
-    const { shouldRender, isClosing } = useDelayedUnmount(open);
+    const { shown, isClosing } = usePresence(open);
+    return shown && <SettingsPanel isClosing={isClosing} onClose={onClose} session={session} />;
+});
+
+/** The panel itself. Apart, so that it starts over on the list of sections each time it opens. */
+function SettingsPanel({ isClosing, onClose, session: { status, bindings, actions } }: {
+    isClosing: boolean; onClose: () => void; session: EmulatorSession;
+}) {
     const [tab, setTab] = useState<SettingsTab | null>(null);
     const [optionsVersion, setOptionsVersion] = useState(0);
-    // why: useDelayedUnmount keeps the panel mounted across the close animation, so
-    // local state survives a round-trip — we reset `tab` on every open transition so
-    // the user lands on the hub instead of restoring the last sub-tab they navigated to.
-    const [prevOpen, setPrevOpen] = useState(open);
-    if (open !== prevOpen) {
-        setPrevOpen(open);
-        if (open) setTab(null);
-    }
-
-    if (!shouldRender) return null;
 
     const handleBack = () => {
         if (tab) { setTab(null); return; }
@@ -55,8 +52,8 @@ export const EmulatorMenu = memo(function EmulatorMenu({
 
     // Per-tab reset action for the footer; null when the hub is showing.
     const resetActions: Partial<Record<SettingsTab, () => void>> = {
-        controls: session.actions.resetBindings,
-        options: () => { session.actions.resetCoreOptions(); setOptionsVersion(v => v + 1); },
+        controls: actions.resetBindings,
+        options: () => { actions.resetCoreOptions(); setOptionsVersion(v => v + 1); },
     };
     const onReset = tab ? resetActions[tab] : undefined;
 
@@ -66,7 +63,7 @@ export const EmulatorMenu = memo(function EmulatorMenu({
         // Esc (a controller's B) steps back out of a section before closing.
         <Modal isClosing={isClosing} onClose={onClose} onEscape={handleBack} backLabel={tab ? 'back' : 'close'} z={60} ariaLabel="Game settings" wide={!!tab}>
             <ModalHeader
-                eyebrow={session.currentTitle ?? undefined}
+                eyebrow={status.title ?? undefined}
                 title={!tab ? 'game settings' : TAB_META[tab].title}
                 // Controls explains itself on the page, where the hint changes while it listens.
                 subtitle={tab && tab !== 'controls' ? TAB_META[tab].subtitle : undefined}
@@ -75,43 +72,40 @@ export const EmulatorMenu = memo(function EmulatorMenu({
 
             <ModalBody>
                 {!tab && (
-                    <SettingsHub onPick={setTab} getDiscInfo={session.actions.getDiscInfo} />
+                    <SettingsHub onPick={setTab} getDiscInfo={actions.getDiscInfo} />
                 )}
                 {tab === 'discs' && (
                     <DiscsPanel
-                        getDiscInfo={session.actions.getDiscInfo}
-                        onSetDisc={session.actions.setDisc}
+                        getDiscInfo={actions.getDiscInfo}
+                        onSetDisc={actions.setDisc}
                     />
                 )}
                 {tab === 'controls' && (
                     <ControlsPanel
-                        key={session.currentCore ?? 'none'}
-                        bindings={session.bindings}
-                        onChange={session.actions.setBindings}
-                        core={session.currentCore ?? ''}
-                        controllerPorts={session.actions.getControllerPorts()}
-                        onControllerDeviceChange={session.actions.setControllerDevice}
+                        bindings={bindings}
+                        onChange={actions.setBindings}
+                        core={status.system ?? ''}
+                        controllerPorts={status.controllerPorts}
+                        onControllerDeviceChange={actions.setControllerDevice}
                     />
                 )}
                 {tab === 'options' && (
                     <CoreOptionsPanel
-                        key={session.currentLibretroCore ?? 'none'}
-                        getOptions={session.actions.getCoreOptions}
-                        onChange={session.actions.setCoreOption}
-                        system={session.currentCore}
-                        libretroCore={session.currentLibretroCore}
-                        onSwitchCore={session.actions.switchCore}
+                        getOptions={actions.getCoreOptions}
+                        onChange={actions.setCoreOption}
+                        system={status.system}
+                        libretroCore={status.libretroCore}
+                        onSwitchCore={actions.switchCore}
                         refreshKey={optionsVersion}
                     />
                 )}
                 {tab === 'shader' && (
                     <ShaderPanel
-                        key={session.currentLibretroCore ?? 'none'}
-                        libretroCore={session.currentLibretroCore}
-                        onShaderChange={session.actions.setShader}
+                        libretroCore={status.libretroCore}
+                        onShaderChange={actions.setShader}
                     />
                 )}
-                {tab === 'license' && <LicensePanel libretroCore={session.currentLibretroCore} />}
+                {tab === 'license' && <LicensePanel libretroCore={status.libretroCore} coreRepo={status.coreRepo} />}
             </ModalBody>
 
             <ModalFooter>
@@ -122,7 +116,7 @@ export const EmulatorMenu = memo(function EmulatorMenu({
             </ModalFooter>
         </Modal>
     );
-});
+}
 
 const SETTINGS_TABS: SettingsTab[] = ['controls', 'options', 'shader', 'license'];
 

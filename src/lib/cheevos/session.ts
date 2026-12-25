@@ -18,8 +18,8 @@ interface CheevosHost {
     /** See MemorySource.read. */
     readMemory?: MemoryReadFn;
     memoryInfo: MemoryInfoFn;
-    /** Raw ejs_get_memory_map string; null when the core lacks the export. */
-    memoryMap: () => string | null;
+    /** See MemorySource.memoryMap. */
+    memoryMap: () => string;
     frameCount: () => number;
     /** Hard-reset the emulated system (hardcore enable requires a clean boot). */
     restart: () => void;
@@ -267,7 +267,7 @@ export class CheevosSession {
         const info = this.opts.host.memoryInfo;
         // Includes the core's memory map: RetroArch refreshes achievement memory
         // whenever a core re-registers it, and so do we.
-        return RAM_BLOCK_IDS.map(id => info(id).join(':')).join('|') + '#' + (this.opts.host.memoryMap() ?? '');
+        return RAM_BLOCK_IDS.map(id => info(id).join(':')).join('|') + '#' + this.opts.host.memoryMap();
     }
 
     // ── events ──────────────────────────────────────────────────────────

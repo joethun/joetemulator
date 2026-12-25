@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Game } from '@/types';
 import { deleteGameFile, getGameFile, migrateLegacyRoms } from '@/lib/rom-storage';
-import { calculateAutoCoverArt, COVER_BASE_URL } from '@/lib/files';
+import { COVER_BASE_URL } from '@/lib/files';
 import { isN3DS, readTitleId } from '@/lib/n3ds-rom';
 import { isDolphinSystem, readNintendoDisc } from '@/lib/nintendo-disc';
 import { deletePipelines } from '@/lib/ra/pcsx2-pipelines';
@@ -9,9 +9,9 @@ import { deleteAllStates } from '@/lib/savestates';
 import { deleteDiscSaves } from '@/lib/ra/dolphin-saves';
 import { deleteSaveFiles } from '@/lib/ra/fs';
 import { deleteTitleSaves } from '@/lib/ra/n3ds-saves';
-import { deleteCustomCover, isCustomCoverRef, migrateDataUrlCover } from '@/lib/cover-storage';
+import { deleteCustomCover, findCover, isCustomCoverRef, migrateDataUrlCover } from '@/lib/cover-storage';
 import { getSystemNameByCore } from '@/lib/constants';
-import { autoCoverPatch, gameSaveName } from '@/lib/utils';
+import { autoCoverPatch, gameSaveName, hasCustomCover } from '@/lib/utils';
 import { loadJSON, saveJSON } from '@/lib/local-storage';
 
 const GAMES_KEY = 'games';
@@ -39,9 +39,8 @@ const COVER_RECOVERY_VERSION = 1;
 async function refreshAutoCovers(games: Game[], update: (id: number, updates: Partial<Game>) => void) {
     if (loadJSON(COVER_RECOVERY_KEY, 0) >= COVER_RECOVERY_VERSION || !navigator.onLine) return;
     for (const g of games) {
-        if (!g.core || g.autoCoverArt?.startsWith(COVER_BASE_URL)) continue;
-        const rom = await getGameFile(g.id).catch(() => null);
-        const cover = rom && await calculateAutoCoverArt(rom, g.fileName || rom.name, g.core);
+        if (g.autoCoverArt?.startsWith(COVER_BASE_URL)) continue;
+        const cover = await findCover(g).catch(() => null);
         if (cover) update(g.id, autoCoverPatch(g, cover));
     }
     saveJSON(COVER_RECOVERY_KEY, COVER_RECOVERY_VERSION);
@@ -111,6 +110,15 @@ export function useGameLibrary() {
                 void logFailure('cover', deleteCustomCover(id));
             }
             patch(id, updates);
+        },
+        /** Run a game on another system from now on. Covers are matched per system, so the
+         *  automatic one is looked up again. One the user uploaded stays in front of it. */
+        changeSystem: async (game: Game, core: string) => {
+            const system = { core, genre: getSystemNameByCore(core) };
+            const clearedCover = hasCustomCover(game) ? {} : { coverArt: undefined, coverArtFit: undefined, coverLoading: true };
+            patch(game.id, { ...system, autoCoverArt: undefined, ...clearedCover });
+            const cover = await findCover({ ...game, ...system }).catch(() => null);
+            patch(game.id, { coverLoading: false, ...(cover && autoCoverPatch(game, cover)) });
         },
         /** Remove a game with everything stored for it: ROM, custom cover,
          *  save states and in-game saves. */

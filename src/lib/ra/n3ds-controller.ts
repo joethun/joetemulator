@@ -1,11 +1,11 @@
 // Drives the Azahar core. What a 3DS game does its own way is an override here:
 // it's read from disk as it plays, and saves to an SD card rather than save RAM.
 
-import type { BootFiles, RomFile } from '@/lib/discs';
+import type { BootFiles } from '@/lib/discs';
 import { openN3DSRom, type N3DSRom } from '@/lib/n3ds-rom';
 import { parseCoreOptions } from '@/lib/ra/core-options';
-import { GameController } from '@/lib/ra/game';
-import { keyboardConfig, refusal, type KeyboardConfig, type TextRequest } from '@/lib/ra/n3ds-keyboard';
+import { GameController, type CoreContext, type CoreSetup } from '@/lib/ra/game';
+import { keyboardConfig, refusal } from '@/lib/ra/n3ds-keyboard';
 import { TitleSaves } from '@/lib/ra/n3ds-saves';
 import { guardTouchScreen } from '@/lib/ra/n3ds-touch';
 import { streamFile } from '@/lib/ra/stream-file';
@@ -43,40 +43,28 @@ class FrameLimit {
     };
 }
 
-/** What has to be settled before the core's module is made. */
-export interface N3DSSetup {
-    rom: N3DSRom;
-    limit: FrameLimit;
-    /** For the module: Emscripten asks preMainLoop before each turn of the main loop. */
-    config: { preMainLoop: () => boolean } & KeyboardConfig;
-}
-
-/** `ask` is called when the game wants something typed in, and `notify` with a message from it. */
-export async function openN3DS(
-    roms: RomFile[], ask: (request: TextRequest) => void, notify: (message: string) => void,
-): Promise<N3DSSetup> {
+export async function openN3DS(context: CoreContext): Promise<CoreSetup> {
+    const { roms, onTextRequest, onTextMessage } = context;
+    const rom = await openN3DSRom(roms[0].file!, roms[0].name);
     const limit = new FrameLimit();
     return {
-        rom: await openN3DSRom(roms[0].file!, roms[0].name),
-        limit,
-        config: { preMainLoop: limit.ready, ...keyboardConfig(ask, notify) },
+        // Emscripten asks preMainLoop before each turn of the main loop.
+        config: { preMainLoop: limit.ready, ...keyboardConfig(onTextRequest, onTextMessage) },
+        control: mod => new N3DSController(mod, context, rom, limit),
     };
 }
 
-export class N3DSController extends GameController {
-    private readonly rom: N3DSRom;
-    private readonly limit: FrameLimit;
+class N3DSController extends GameController {
     private readonly saves: TitleSaves | null;
     private readonly options = new Map<string, string>();
     private readonly answer: (text: string, button: number) => number;
     private releaseTouch: (() => void) | null = null;
 
-    /** Create once the saves directory is mounted. */
-    constructor(mod: LibretroModule, canvas: HTMLCanvasElement, setup: N3DSSetup) {
-        super(mod, canvas, 'azahar');
-        this.rom = setup.rom;
-        this.limit = setup.limit;
-        this.saves = this.rom.titleId ? new TitleSaves(mod, this.rom.titleId) : null;
+    constructor(
+        mod: LibretroModule, context: CoreContext, private readonly rom: N3DSRom, private readonly limit: FrameLimit,
+    ) {
+        super(mod, context.canvas, context.libretroName);
+        this.saves = rom.titleId ? new TitleSaves(mod, rom.titleId) : null;
         this.answer = mod.cwrap<number>('joetemulator_answer_text', 'number', ['string', 'number']);
     }
 

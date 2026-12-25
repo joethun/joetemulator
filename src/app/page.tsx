@@ -5,32 +5,34 @@ import { useGameLibrary } from '@/hooks/useGameLibrary';
 import { gameSaveName } from '@/lib/utils';
 import { accentCss } from '@/lib/theme';
 import { useLastPlayed } from '@/lib/recent';
-import { useApp } from '@/hooks/useApp';
+import { usePresence } from '@/hooks/usePresence';
 import { useFileHandler } from '@/hooks/useFileHandler';
 import { useAppSettings } from '@/hooks/useAppSettings';
 import { useGameList } from '@/hooks/useGameList';
 import { useEmulator } from '@/hooks/useEmulator';
 import { usePageHandlers } from '@/hooks/usePageHandlers';
 import { useGameRoute, useHubRoute, type GameTab } from '@/hooks/useGameRoute';
-import { HubHeader, AppBar } from '@/components/HubHeader';
+import { HubHeader, AppBar, LIBRARY_SEARCH_ID } from '@/components/HubHeader';
 import { LibraryHub, type RecentGame } from '@/components/LibraryHub';
 import { GamePage } from '@/components/GamePage';
 import { SettingsPage } from '@/components/SettingsView';
-import { Alert } from '@/components/Alert';
+import { AlertHost } from '@/components/Alert';
 import { DropOverlay } from '@/components/DropOverlay';
 import { EmulatorNotification } from '@/components/EmulatorNotification';
 import { SystemPickerModal } from '@/components/SystemPickerModal';
 import { EmulatorView } from '@/components/emulator/EmulatorView';
-import type { Game } from '@/types';
+import type { Game, PickerRequest } from '@/types';
 
 export default function Home() {
     const lib = useGameLibrary();
-    const app = useApp();
     const settings = useAppSettings();
-    const files = useFileHandler(lib.games, lib.addGame, app);
-    const view = useGameList(lib.games, files.uploads, app.gameSearchQuery);
+    const [search, setSearch] = useState('');
+    const [pickerRequest, setPickerRequest] = useState<PickerRequest | null>(null);
+    const picker = usePresence(pickerRequest);
+    const files = useFileHandler(lib.games, lib.addGame, add => setPickerRequest({ add }));
+    const view = useGameList(lib.games, files.uploads, search);
     const session = useEmulator();
-    const { handlePlay, handleAddGame, ...h } = usePageHandlers({ lib, app, files, settings, session });
+    const { handlePlay, handleAddGame, ...h } = usePageHandlers({ lib, files, settings, session });
     const route = useGameRoute();
     const hub = useHubRoute();
     const lastPlayed = useLastPlayed();
@@ -63,10 +65,8 @@ export default function Home() {
         if (shown.screen !== 'library') return;
         const onKeyDown = (e: KeyboardEvent) => {
             if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
-                const input = ['library-search', 'library-search-mobile']
-                    .map(id => document.getElementById(id) as HTMLInputElement | null)
-                    .find(el => el?.offsetParent);
-                if (!input) return;
+                const input = document.getElementById(LIBRARY_SEARCH_ID);
+                if (!(input instanceof HTMLInputElement)) return;
                 e.preventDefault();
                 input.focus();
                 input.select();
@@ -80,7 +80,7 @@ export default function Home() {
     // from a game's page, or from settings. Panels and menus answer it first;
     // while a game runs it's the emulator's.
     const stepBack = useEffectEvent((e: KeyboardEvent) => {
-        if (e.key !== 'Escape' || e.defaultPrevented || session.phase !== 'idle') return;
+        if (e.key !== 'Escape' || e.defaultPrevented || session.status.phase !== 'idle') return;
         if (openGame) { e.preventDefault(); route.closeGame(); }
         else if (hub.view === 'settings') { e.preventDefault(); hub.showLibrary(); }
     });
@@ -93,9 +93,8 @@ export default function Home() {
     if (!settings.isHydrated)
         return <div className="min-h-screen bg-page" />;
 
-    const runningGame = session.currentGame
-        ? lib.games.find(g => gameSaveName(g) === session.currentGame)
-        : undefined;
+    const { game: running } = session.status;
+    const runningGame = running ? lib.games.find(g => gameSaveName(g) === running) : undefined;
 
     const recent: RecentGame[] = lib.games
         .filter(g => lastPlayed[g.id])
@@ -156,11 +155,10 @@ export default function Home() {
                             onTab={t => route.setTab(openGame.id, t)}
                             onBack={route.closeGame}
                             onPlay={handlePlay}
-                            onEdit={h.handleEditGame}
+                            onEdit={edit => setPickerRequest({ edit })}
                             onDelete={deleteFromPage}
                             onUploadCover={h.handleUploadCover}
                             onResetCover={h.handleResetCover}
-                            onDuplicateError={app.showDuplicateError}
                             lastPlayedAt={lastPlayed[openGame.id]}
                             raEnabled={settings.raEnabled}
                             raHardcore={settings.raHardcore}
@@ -173,8 +171,8 @@ export default function Home() {
                             view={hub.view}
                             onView={v => (v === 'settings' ? hub.showSettings() : hub.showLibrary())}
                             total={view.total}
-                            search={app.gameSearchQuery}
-                            onSearch={app.setGameSearchQuery}
+                            search={search}
+                            onSearch={setSearch}
                             onAddGame={handleAddGame}
                         />
                         <main
@@ -189,7 +187,7 @@ export default function Home() {
                                     total={view.total}
                                     count={view.count}
                                     groups={view.groups}
-                                    searchQuery={app.gameSearchQuery}
+                                    searchQuery={search}
                                     recent={recent}
                                     onOpen={openTile}
                                     onPlay={handlePlay}
@@ -206,27 +204,17 @@ export default function Home() {
 
             <DropOverlay visible={dragging} />
 
-            <EmulatorView
-                session={session}
-                onDuplicateError={app.showDuplicateError}
-                game={runningGame}
-            />
+            <EmulatorView session={session} game={runningGame} />
 
-            {app.duplicateMessage && <Alert message={app.duplicateMessage} isVisible={app.showDuplicateMessage} />}
+            <AlertHost />
             <EmulatorNotification autoSaveIcon={settings.autoSaveIcon} autoLoadIcon={settings.autoLoadIcon} />
 
-            {app.systemPickerOpen && (
+            {picker.shown && (
                 <SystemPickerModal
-                    isClosing={app.systemPickerClosing}
-                    pendingGame={app.pendingGame}
-                    pendingFiles={app.pendingFiles}
-                    isEditing={!!app.editingGame}
-                    searchQuery={app.systemSearchQuery}
-                    onSearchChange={app.setSystemSearchQuery}
-                    onClose={app.closeSystemPicker}
-                    onDone={h.handlePickerDone}
-                    pendingBatchCore={app.pendingBatchCore}
-                    onSelectSystem={h.handleSelectSystem}
+                    isClosing={picker.isClosing}
+                    request={picker.shown}
+                    onClose={() => setPickerRequest(null)}
+                    onPick={h.handlePickSystem}
                 />
             )}
         </>

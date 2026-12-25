@@ -6,7 +6,7 @@ import type { Game } from '@/types';
 import type { GameTab } from '@/hooks/useGameRoute';
 import { useTilePress } from '@/hooks/useTilePress';
 import { useCover } from '@/lib/cover-storage';
-import { fetchStates } from '@/lib/savestates';
+import { useSaveStates } from '@/hooks/useSaveStates';
 import { gameSaveName } from '@/lib/utils';
 import { playedAgo } from '@/lib/recent';
 import { tilt } from '@/lib/tilt';
@@ -34,7 +34,8 @@ interface RecentTileProps {
  */
 export const RecentTile = memo(({ game, at, idx, onPlay, onOpen, className = '' }: RecentTileProps) => {
     const { src: coverSrc, onError } = useCover(game.coverArt);
-    const shot = useLatestSaveShot(gameSaveName(game));
+    // A screenshot of its newest save (state or in-game save), if it has one.
+    const shot = useSaveStates(gameSaveName(game))?.find(s => s.thumbnail)?.thumbnail;
     const press = useTilePress(() => onPlay(game), () => onOpen(game, 'saves'));
 
     const faces: ReactNode[] = [];
@@ -151,17 +152,4 @@ function useLiveStep(enabled: boolean, delayMs: number) {
         };
     }, [enabled, delayMs]);
     return step;
-}
-
-/** Screenshot of the game's newest save (state or in-game save), if it has one. */
-function useLatestSaveShot(gameName: string) {
-    const [shot, setShot] = useState<{ game: string; url: string | null } | null>(null);
-    useEffect(() => {
-        let active = true;
-        fetchStates(gameName)
-            .then(list => { if (active) setShot({ game: gameName, url: list.find(s => s.thumbnail)?.thumbnail ?? null }); })
-            .catch(() => {});
-        return () => { active = false; };
-    }, [gameName]);
-    return shot?.game === gameName ? shot.url : null;
 }

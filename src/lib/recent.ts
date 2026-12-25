@@ -26,8 +26,8 @@ export function markPlayed(gameId: number): void {
 }
 
 export function forgetPlayed(gameId: number): void {
-    const { [gameId]: _, ...rest } = read();
-    void _;
+    const rest: Record<number, number> = { ...read() };
+    delete rest[gameId];
     write(rest);
 }
 

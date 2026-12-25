@@ -37,8 +37,7 @@ const SECTIONS = GROUPS.map((group, i) => ({
     ...group, tiles: TILES[i], start: 1 + TILES.slice(0, i).flat().length,
 }));
 
-/** Shaders as tiles, grouped by kind. Picking one applies it straight away.
- *  Keyed by core where it's used, so switching cores re-reads the stored pick. */
+/** Shaders as tiles, grouped by kind. Picking one applies it straight away. */
 export const ShaderPanel = memo(({ libretroCore, onShaderChange }: ShaderPanelProps) => {
     const [selected, setSelected] = useState<string>(
         () => libretroCore ? getStoredShader(libretroCore) : SHADER_DISABLED,

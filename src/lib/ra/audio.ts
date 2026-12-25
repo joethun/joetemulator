@@ -2,75 +2,60 @@ import { loadJSON, saveJSON } from '@/lib/local-storage';
 import { createListeners } from '@/lib/utils';
 
 const STORAGE_KEY = 'ra_volume_v1';
-const PATCH_FLAG = '__joetVolumePatched';
-
-interface Persisted { volume?: number; muted?: boolean }
-type AudioCtor = typeof AudioContext;
-type Win = Window & { webkitAudioContext?: AudioCtor; AudioContext?: AudioCtor };
 
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 
-let currentVolume = 0.5;
-let muted = false;
-let hydrated = false;
+/** The player's volume. Read from storage when it's first needed, as there's none on the server. */
+let sound: { volume: number; muted: boolean } | null = null;
+
+function getSound() {
+    if (sound) return sound;
+    const { volume, muted } = loadJSON<{ volume?: number; muted?: boolean }>(STORAGE_KEY, {});
+    return sound = { volume: typeof volume === 'number' ? clamp01(volume) : 0.5, muted: muted === true };
+}
+
+const gainOf = ({ volume, muted }: { volume: number; muted: boolean }) => muted ? 0 : volume;
+
 const gainNodes = new Set<GainNode>();
 const listeners = createListeners();
 export const { subscribe } = listeners;
 
-function hydrate(): void {
-    if (hydrated || typeof window === 'undefined') return;
-    hydrated = true;
-    const { volume, muted: m } = loadJSON<Persisted>(STORAGE_KEY, {});
-    if (typeof volume === 'number') currentVolume = clamp01(volume);
-    if (typeof m === 'boolean') muted = m;
+let patched = false;
+
+/**
+ * Have the volume apply to every core, though none knows of it: each makes an
+ * AudioContext of its own, whose sound then goes through a gain node of ours.
+ */
+export function ensureAudioPatch(): void {
+    if (patched) return;
+    patched = true;
+    window.AudioContext = class extends AudioContext {
+        constructor(options?: AudioContextOptions) {
+            super(options);
+            const gain = this.createGain();
+            gain.gain.value = gainOf(getSound());
+            gain.connect(this.destination);
+            gainNodes.add(gain);
+            // From here on, what's connected to the speakers goes through it.
+            Object.defineProperty(this, 'destination', { value: gain });
+        }
+    };
 }
 
-function apply(): void {
-    const target = muted ? 0 : currentVolume;
-    for (const g of gainNodes) g.gain.value = target;
-    saveJSON(STORAGE_KEY, { volume: currentVolume, muted });
+export const getVolume = (): number => getSound().volume;
+export const isMuted = (): boolean => getSound().muted;
+
+function setSound(next: { volume: number; muted: boolean }): void {
+    sound = next;
+    for (const node of gainNodes) node.gain.value = gainOf(next);
+    saveJSON(STORAGE_KEY, next);
     listeners.emit();
 }
 
-function patchConstructor(w: Win, key: 'AudioContext' | 'webkitAudioContext'): void {
-    const Original = w[key] as (AudioCtor & Record<string, unknown>) | undefined;
-    if (!Original || Original[PATCH_FLAG]) return;
-
-    const Patched = function (this: AudioContext, ...args: unknown[]) {
-        const ctx = new (Original as new (...a: unknown[]) => AudioContext)(...args);
-        try {
-            const gain = ctx.createGain();
-            gain.gain.value = muted ? 0 : currentVolume;
-            gain.connect(ctx.destination);
-            gainNodes.add(gain);
-            Object.defineProperty(ctx, 'destination', { value: gain, configurable: true });
-        } catch { /* fallback to unpatched ctx */ }
-        return ctx;
-    } as unknown as AudioCtor & Record<string, unknown>;
-
-    Patched.prototype = Original.prototype;
-    Patched[PATCH_FLAG] = true;
-    w[key] = Patched;
-}
-
-export function ensureAudioPatch(): void {
-    if (typeof window === 'undefined') return;
-    hydrate();
-    const w = window as Win;
-    patchConstructor(w, 'AudioContext');
-    patchConstructor(w, 'webkitAudioContext');
-}
-
-export function getVolume(): number { hydrate(); return currentVolume; }
-export function isMuted():  boolean { hydrate(); return muted; }
-
+/** Turning it up also unmutes. */
 export function setVolume(v: number): void {
-    currentVolume = clamp01(v);
-    if (currentVolume > 0) muted = false;
-    apply();
+    const volume = clamp01(v);
+    setSound({ volume, muted: volume > 0 ? false : isMuted() });
 }
 
-export function setMuted(m: boolean): void {
-    muted = m;
-    apply();
-}
+export const setMuted = (muted: boolean): void => setSound({ volume: getVolume(), muted });

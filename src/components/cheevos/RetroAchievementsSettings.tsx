@@ -3,7 +3,7 @@
 import { memo, useEffect, useState } from 'react';
 import { ChipButton, SettingsCard, SettingItem, SettingRow } from '@/components/SettingsCard';
 import { RetroAchievementsLoginModal } from '@/components/cheevos/RetroAchievementsLoginModal';
-import { useDelayedUnmount } from '@/hooks/useDelayedUnmount';
+import { usePresence } from '@/hooks/usePresence';
 import { logoutOfRetroAchievements, resumeLogin } from '@/lib/cheevos/session';
 import { loadCredentials, useCheevosSelector } from '@/lib/cheevos/store';
 
@@ -23,7 +23,7 @@ export const RetroAchievementsSettings = memo(({
     const [storedUsername, setStoredUsername] = useState(() => loadCredentials()?.username ?? null);
     const [error, setError] = useState<string | null>(null);
     const [loginOpen, setLoginOpen] = useState(false);
-    const login = useDelayedUnmount(loginOpen);
+    const login = usePresence(loginOpen);
 
     // Refresh the stored login (display name) once the setting is shown.
     useEffect(() => {
@@ -75,7 +75,7 @@ export const RetroAchievementsSettings = memo(({
                 </p>
             </SettingsCard>
 
-            {login.shouldRender && (
+            {login.shown && (
                 <RetroAchievementsLoginModal
                     isClosing={login.isClosing}
                     onClose={() => setLoginOpen(false)}

@@ -13,26 +13,23 @@ import {
     type DolphinVideo,
 } from '@/lib/ra/dolphin';
 import { DiscSaves, linkSaves } from '@/lib/ra/dolphin-saves';
-import { GameController } from '@/lib/ra/game';
+import { GameController, type CoreContext, type CoreSetup } from '@/lib/ra/game';
 import type { MemoryWatch } from '@/lib/ra/memory-watch';
 import type { DolphinModule } from '@/lib/ra/types';
 import { WiiRemotes, plugGameCubePad } from '@/lib/ra/wii-remote';
 
-/** What has to be settled before the core's module is made. */
-export interface DolphinSetup {
-    disc: NintendoDisc;
-    /** Null when the core draws in software, which is slow, for lack of WebGPU. */
-    video: DolphinVideo | null;
-}
-
-export async function openDolphin(canvas: HTMLCanvasElement, roms: RomFile[]): Promise<DolphinSetup> {
-    const disc = await readNintendoDisc(roms[0].file!);
+export async function openDolphin(context: CoreContext): Promise<CoreSetup> {
+    const disc = await readNintendoDisc(context.roms[0].file!);
     if (!disc) throw new Error("This isn't a GameCube or Wii disc image. Use an .iso, .rvz or .wbfs file.");
-    return { disc, video: await openDolphinVideo(canvas) };
+    const video = await openDolphinVideo(context.canvas);
+    return {
+        canvas: video?.placeholder,
+        control: mod => new DolphinController(mod as DolphinModule, context, disc, video),
+        dispose: () => video?.dispose(),
+    };
 }
 
-export class DolphinController extends GameController {
-    private readonly video: DolphinVideo | null;
+class DolphinController extends GameController {
     private readonly saves: DiscSaves;
     /** Takes the controls while a Wii game runs. */
     private readonly wii: WiiRemotes | null;
@@ -47,21 +44,19 @@ export class DolphinController extends GameController {
     private overlay: CanvasShader | null = null;
     private crashed = false;
 
-    /** Create once the saves directory is mounted. `devices` is each player's stored choice of controller. */
     constructor(
         protected override readonly mod: DolphinModule,
-        canvas: HTMLCanvasElement,
-        setup: DolphinSetup,
-        devices: Record<number, number>,
-        private readonly onCrash?: (error: Error) => void,
+        private readonly context: CoreContext,
+        disc: NintendoDisc,
+        /** Null when the core draws in software, which is slow, for lack of WebGPU. */
+        private readonly video: DolphinVideo | null,
     ) {
-        super(mod, canvas, 'dolphin');
-        this.video = setup.video;
+        super(mod, context.canvas, context.libretroName);
         linkSaves(mod);
-        this.saves = new DiscSaves(mod, setup.disc);
-        this.wii = setup.disc.system === 'wii' ? new WiiRemotes(mod, canvas, devices) : null;
-        if (this.wii) showWide(canvas);
-        this.options = new EmulatorOptions(dolphinSettings(setup.disc.system, this.video));
+        this.saves = new DiscSaves(mod, disc);
+        this.wii = disc.system === 'wii' ? new WiiRemotes(mod, context.canvas, context.devices) : null;
+        if (this.wii) showWide(context.canvas);
+        this.options = new EmulatorOptions(dolphinSettings(disc.system, video));
         this.set = mod.cwrap<void>('DolphinWeb_SetSetting', 'null', ['number', 'string', 'string', 'string']);
     }
 
@@ -95,7 +90,7 @@ export class DolphinController extends GameController {
         if (this.disposed) return;
         this.crashed = true;
         this.mod.retireDolphin();
-        this.onCrash?.(error);
+        this.context.onCrash(error);
     }
 
     override dispose(): void {
@@ -134,14 +129,9 @@ export class DolphinController extends GameController {
         else plugGameCubePad(this.mod, player, connected);
     }
 
-    override getControllerPorts(): ControllerPort[] {
-        return this.wii?.ports ?? super.getControllerPorts();
-    }
-
-    override setControllerPortDevice(port: number, device: number): void {
-        if (this.wii) this.wii.setDevice(port, device);
-        else super.setControllerPortDevice(port, device);
-    }
+    /** A GameCube only takes its own controller. */
+    override getControllerPorts(): ControllerPort[] { return this.wii?.ports ?? []; }
+    override setControllerPortDevice(port: number, device: number): void { this.wii?.setDevice(port, device); }
 
     // ── picture ─────────────────────────────────────────────────────────
 
@@ -183,5 +173,5 @@ export class DolphinController extends GameController {
     override frameCount(): number { return this.memory?.currentFrame ?? 0; }
     /** The map has it all. */
     override getMemoryInfo(): [number, number] { return [0, 0]; }
-    override getMemoryMapRaw(): string | null { return this.memory?.map ?? null; }
+    override getMemoryMapRaw(): string { return this.memory?.map ?? ''; }
 }

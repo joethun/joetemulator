@@ -1,12 +1,20 @@
 import { useSyncExternalStore } from 'react';
+import { createListeners } from '@/lib/utils';
 
 /** Pivots on a game's page, in order. */
 export const GAME_TABS = ['saves', 'achievements', 'details'] as const;
 export type GameTab = typeof GAME_TABS[number];
 
+/** Our own changes to the URL, which the browser sends no event for. */
+const navigations = createListeners();
+
 const subscribe = (cb: () => void) => {
     window.addEventListener('hashchange', cb);
-    return () => window.removeEventListener('hashchange', cb);
+    const unsubscribe = navigations.subscribe(cb);
+    return () => {
+        window.removeEventListener('hashchange', cb);
+        unsubscribe();
+    };
 };
 
 const useHash = () => useSyncExternalStore(subscribe, () => window.location.hash, () => '');
@@ -16,7 +24,7 @@ function navigate(hash: string, { push = false, state = history.state as unknown
     const url = hash || window.location.pathname + window.location.search;
     if (push) history.pushState(state, '', url);
     else history.replaceState(state, '', url);
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    navigations.emit();
 }
 
 /** `value` if it's one of `names`. */
@@ -48,9 +56,8 @@ export function useGameRoute() {
 
     const closeGame = () => {
         // Opened from the library this visit: step back so Forward still works.
-        if (history.length > 1 && (history.state as { fromLibrary?: boolean } | null)?.fromLibrary) {
-            history.back();
-        } else navigate('', { state: null });
+        if ((history.state as { fromLibrary?: boolean } | null)?.fromLibrary) history.back();
+        else navigate('', { state: null });
     };
 
     return { gameId, tab, openGame, setTab, closeGame };

@@ -5,7 +5,7 @@ import { openExistingDB } from '@/lib/utils';
 export const SAVES_DIR = '/data/saves';
 /** Where cores look for BIOSes. */
 export const SYSTEM_DIR = '/home/web_user/retroarch/system';
-export const RA_CFG_PATH = '/home/web_user/.config/retroarch/retroarch.cfg';
+const RA_CFG_PATH = '/home/web_user/.config/retroarch/retroarch.cfg';
 const CORE_OPTS_DIR = '/home/web_user/retroarch/userdata/config';
 
 const RETROARCH_CFG = [
@@ -30,10 +30,6 @@ const RETROARCH_CFG = [
     'microphone_driver = "rwebmic"',
 ].join('\n') + '\n';
 
-/** The RetroArch config: our settings plus any the core's archive asks for. */
-export const retroarchCfg = (info: CoreInfo): string =>
-    RETROARCH_CFG + (info.retroarchOpts ?? []).map(o => `${o.name} = "${o.default}"\n`).join('');
-
 export function mkdirP(mod: LibretroModule, path: string): void {
     let current = '';
     for (const part of path.split('/').filter(Boolean)) {
@@ -48,20 +44,20 @@ export function writeFile(mod: LibretroModule, path: string, data: Uint8Array | 
     mod.FS.writeFile(path, data);
 }
 
-export function mountSaveFS(mod: LibretroModule): Promise<void> {
-    return new Promise((resolve, reject) => {
-        try {
-            mkdirP(mod, SAVES_DIR);
-            mod.FS.mount(mod.FS.filesystems.IDBFS, { autoPersist: true }, SAVES_DIR);
-            mod.FS.syncfs(true, err => err ? reject(err) : resolve());
-        } catch (e) {
-            reject(e instanceof Error ? e : new Error(String(e)));
-        }
-    });
+export async function mountSaveFS(mod: LibretroModule): Promise<void> {
+    mkdirP(mod, SAVES_DIR);
+    mod.FS.mount(mod.FS.filesystems.IDBFS, { autoPersist: true }, SAVES_DIR);
+    await new Promise<void>((resolve, reject) => mod.FS.syncfs(true, err => err ? reject(err) : resolve()));
 }
 
 export function unmountSaveFS(mod: LibretroModule): void {
     try { mod.FS.unmount(SAVES_DIR); } catch { /* not mounted */ }
+}
+
+/** Write the RetroArch config: our settings plus any the core's archive asks for. */
+export function writeRetroArchConfig(mod: LibretroModule, info: CoreInfo): void {
+    const own = (info.retroarchOpts ?? []).map(o => `${o.name} = "${o.default}"\n`).join('');
+    writeFile(mod, RA_CFG_PATH, RETROARCH_CFG + own);
 }
 
 export function writeCoreOptionsFile(mod: LibretroModule, info: CoreInfo): void {

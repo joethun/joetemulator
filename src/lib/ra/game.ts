@@ -1,11 +1,13 @@
 import type { MemoryReadFn } from '@/lib/cheevos/memory';
 import { bootFiles, type BootFiles, type RomFile } from '@/lib/discs';
-import { DEFAULT_COVER_ASPECT, snapshotCover } from '@/lib/savestates';
+import type { InstalledBios } from '@/lib/bios';
+import { DEFAULT_COVER_ASPECT, snapshotCover } from '@/lib/snapshot';
 import { fnv1a } from '@/lib/utils';
 import { parseControllerPortInfo, type ControllerPort } from '@/lib/ra/controllers';
-import { writeFile } from '@/lib/ra/fs';
+import { writeCoreOptionsFile, writeFile, writeRetroArchConfig } from '@/lib/ra/fs';
+import type { TextRequest } from '@/lib/ra/n3ds-keyboard';
 import { writeShaderFiles } from '@/lib/ra/shaders';
-import type { LibretroModule } from '@/lib/ra/types';
+import type { CoreInfo, LibretroModule } from '@/lib/ra/types';
 
 const STATE_FILE = '/game.state';
 
@@ -45,7 +47,39 @@ const bindCore = (mod: LibretroModule) => ({
     restart:            mod.cwrap<void>  ('system_restart',     'null',   []),
 });
 
-/** Runs a game on a core, the way RetroArch runs most of them. DolphinController overrides what it does its own way. */
+/** What a core is started with. */
+export interface CoreContext {
+    /** The canvas on the page, for the game's picture. */
+    canvas: HTMLCanvasElement;
+    libretroName: string;
+    roms: RomFile[];
+    bios: InstalledBios[];
+    gameBaseName: string;
+    /** Each player's stored choice of controller. */
+    devices: Record<number, number>;
+    /** To be called as frames are done. The module's postMainLoop calls it by itself, for a core with a main loop. */
+    onFrames: () => void;
+    /** The game wants something typed in, and waits for answerText. */
+    onTextRequest: (request: TextRequest) => void;
+    /** The game has something to say about what was typed in. */
+    onTextMessage: (message: string) => void;
+    /** The core died after it started; the session can't continue. */
+    onCrash: (error: Error) => void;
+}
+
+/** What has to be settled before a core's module is made. */
+export interface CoreSetup {
+    /** The canvas for the module, when that isn't the one on the page. */
+    canvas?: HTMLCanvasElement;
+    /** What else the module has to be made with. */
+    config?: object;
+    /** Make what drives the core. Call once the saves directory is mounted. */
+    control(mod: LibretroModule): GameController;
+    /** Let go of the above. Call once the core has stopped. */
+    dispose?(): void;
+}
+
+/** Runs a game on a core, the way RetroArch runs most of them. The controllers of cores that do things their own way override that. */
 export class GameController {
     private readonly fn: ReturnType<typeof bindCore>;
     private readonly saveRamCapacity: number | undefined;
@@ -63,6 +97,13 @@ export class GameController {
         this.fn = bindCore(mod);
     }
 
+    /** Write what the core reads as it starts: its settings, and BIOSes. */
+    async configure(info: CoreInfo, bios: InstalledBios[]): Promise<void> {
+        writeRetroArchConfig(this.mod, info);
+        writeCoreOptionsFile(this.mod, info);
+        for (const { path, file } of bios) writeFile(this.mod, path, new Uint8Array(await file.arrayBuffer()));
+    }
+
     /** Put the game where the core can read it. Returns what there is to boot. */
     install(roms: RomFile[]): BootFiles {
         const boot = bootFiles(roms);
@@ -72,6 +113,9 @@ export class GameController {
 
     /** Start the game. */
     boot(path: string): void | Promise<void> { this.mod.callMain([path]); }
+
+    /** Let the booted game run. */
+    run(): void { this.mod.resumeMainLoop!(); }
 
     /** Let go of what's held outside the core. Call once the core has stopped. */
     dispose(): void { this.disposed = true; }
@@ -170,27 +214,15 @@ export class GameController {
     getCoreOptionsRaw(): string { return this.fn.getCoreOpts() ?? ''; }
 
     /** Tell the core which libretro device type is connected to a port. */
-    setControllerPortDevice(port: number, device: number): void {
-        try { this.fn.setPortDevice(port, device); } catch { /* core may not export */ }
-    }
+    setControllerPortDevice(port: number, device: number): void { this.fn.setPortDevice(port, device); }
 
     /** The controller ports and what can be plugged into each. */
-    getControllerPorts(): ControllerPort[] {
-        try { return parseControllerPortInfo(this.fn.getPortInfo() ?? ''); } catch { return []; }
-    }
+    getControllerPorts(): ControllerPort[] { return parseControllerPortInfo(this.fn.getPortInfo() ?? ''); }
 
-    /** Discs in the core's disk-control playlist (m3u/pbp). 0 or 1 when not multi-disc. */
-    getDiscCount(): number {
-        try { return this.fn.getDiskCount() || 0; } catch { return 0; }
-    }
-
-    getCurrentDisc(): number {
-        try { return this.fn.getCurrentDisk() || 0; } catch { return 0; }
-    }
-
-    setCurrentDisc(index: number): void {
-        try { this.fn.setCurrentDisk(index); } catch { /* core may not export */ }
-    }
+    /** Discs in the core's disk-control playlist (m3u/pbp). 1 or less when not multi-disc. */
+    getDiscCount(): number { return this.fn.getDiskCount(); }
+    getCurrentDisc(): number { return this.fn.getCurrentDisk(); }
+    setCurrentDisc(index: number): void { this.fn.setCurrentDisk(index); }
 
     /**
      * [core-heap pointer, size] of a libretro memory block (RETRO_MEMORY_* id),
@@ -220,17 +252,11 @@ export class GameController {
      * The memory map the core registered (RETRO_ENVIRONMENT_SET_MEMORY_MAPS),
      * as the raw "flags|ptr|offset|start|select|disconnect|len;…" string from
      * the ejs_get_memory_map export (scripts/cores/retroarch-memory-map.patch).
-     * null when the core predates the export; "" when it registered no map.
+     * "" when it registered no map.
      */
-    getMemoryMapRaw(): string | null {
-        if (!this.mod._ejs_get_memory_map) return null;
-        try {
-            const ptr = this.mod._ejs_get_memory_map();
-            // Static buffer owned by RetroArch: read, never free.
-            return ptr ? this.mod.UTF8ToString(ptr) : '';
-        } catch {
-            return null;
-        }
+    getMemoryMapRaw(): string {
+        // Static buffer owned by RetroArch: read, never free.
+        return this.mod.UTF8ToString(this.mod._ejs_get_memory_map!());
     }
 
     /** [pointer, size] of the save RAM buffer, or [0, 0] without one. */
@@ -271,26 +297,19 @@ export class GameController {
     }
 
     /** RetroArch main-loop iterations so far (advances once per emulated frame). */
-    frameCount(): number {
-        try { return this.fn.frameCount() || 0; } catch { return 0; }
-    }
+    frameCount(): number { return this.fn.frameCount(); }
 
     /** Hard-reset the emulated system. */
-    restart(): void {
-        try { this.fn.restart(); } catch { /* core may not export */ }
-    }
+    restart(): void { this.fn.restart(); }
 
     get heap(): Uint8Array { return this.mod.HEAPU8; }
 
     /**
      * Core-reported DAR for the running game (e.g. ~4/3 for SNES, despite the 256×224
-     * framebuffer). Returns 4/3 if the core doesn't export the function.
+     * framebuffer). 4/3 for the cores that leave it at 0.
      */
     getDisplayAspect(): number {
-        try {
-            const v = this.fn.getVideoDimensions('aspect');
-            if (Number.isFinite(v) && v > 0) return v;
-        } catch { /* core may not export this */ }
-        return DEFAULT_COVER_ASPECT;
+        const aspect = this.fn.getVideoDimensions('aspect');
+        return aspect > 0 ? aspect : DEFAULT_COVER_ASPECT;
     }
 }

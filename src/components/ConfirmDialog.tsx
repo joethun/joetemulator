@@ -1,9 +1,9 @@
 'use client';
 
-import { useState, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import { Modal, ModalFooter, ModalHeader } from '@/components/Modal';
 import { Button } from '@/components/Button';
-import { useDelayedUnmount } from '@/hooks/useDelayedUnmount';
+import { usePresence } from '@/hooks/usePresence';
 import { createListeners } from '@/lib/utils';
 
 interface ConfirmOptions {
@@ -46,21 +46,17 @@ export function confirmAction(options: ConfirmOptions): Promise<boolean> {
 
 /** Shows the question confirmAction() asks: a Metro message band over everything else. */
 export function ConfirmHost() {
-    const current = useSyncExternalStore(subscribe, () => request, () => null);
-    // Kept through the close animation, after the request has settled.
-    const [shown, setShown] = useState<ConfirmOptions | null>(null);
-    if (current && current.options !== shown) setShown(current.options);
-    const { shouldRender, isClosing } = useDelayedUnmount(!!current);
-
-    if (!shouldRender || !shown) return null;
+    const { shown, isClosing } = usePresence(useSyncExternalStore(subscribe, () => request, () => null));
+    if (!shown) return null;
+    const { eyebrow, title, message, danger, confirmLabel } = shown.options;
     return (
         <Modal isClosing={isClosing} onClose={() => settle(false)} labelledBy="confirm-title" variant="band" z={70} backLabel="cancel">
-            <ModalHeader eyebrow={shown.eyebrow} title={shown.title} subtitle={shown.message} id="confirm-title" />
+            <ModalHeader eyebrow={eyebrow} title={title} subtitle={message} id="confirm-title" />
             <ModalFooter align="end">
                 {/* Focus starts on the safe choice. */}
                 <Button onClick={() => settle(false)} disabled={isClosing} data-autofocus>cancel</Button>
-                <Button variant={shown.danger ? 'danger' : 'primary'} onClick={() => settle(true)} disabled={isClosing}>
-                    {shown.confirmLabel}
+                <Button variant={danger ? 'danger' : 'primary'} onClick={() => settle(true)} disabled={isClosing}>
+                    {confirmLabel}
                 </Button>
             </ModalFooter>
         </Modal>

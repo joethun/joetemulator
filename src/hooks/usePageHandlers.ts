@@ -1,31 +1,26 @@
-import { useRef } from 'react';
-import type { Game } from '@/types';
+import type { Game, PickerRequest } from '@/types';
 import type { useGameLibrary } from '@/hooks/useGameLibrary';
-import type { useApp } from '@/hooks/useApp';
 import type { useFileHandler } from '@/hooks/useFileHandler';
 import type { useAppSettings } from '@/hooks/useAppSettings';
 import type { useEmulator } from '@/hooks/useEmulator';
-import { selectFiles, prewarmDat, calculateAutoCoverArt, hasBigDiscs } from '@/lib/files';
-import { getSystemNameByCore } from '@/lib/constants';
+import { selectFiles, hasBigDiscs } from '@/lib/files';
 import { getCorePref } from '@/lib/ra/cores';
-import { getGameFile, getGameDiscs } from '@/lib/rom-storage';
+import { getGameDiscs } from '@/lib/rom-storage';
 import { saveCustomCover } from '@/lib/cover-storage';
-import { autoCoverPatch, gameFileNames, gameSaveName, hasCustomCover, pendingFileNames } from '@/lib/utils';
+import { gameSaveName } from '@/lib/utils';
 import { forgetPlayed, markPlayed } from '@/lib/recent';
 import type { SlotRef } from '@/lib/savestates';
+import { showAlert } from '@/components/Alert';
 import { confirmAction } from '@/components/ConfirmDialog';
 
 interface Deps {
     lib: ReturnType<typeof useGameLibrary>;
-    app: ReturnType<typeof useApp>;
     files: ReturnType<typeof useFileHandler>;
     settings: ReturnType<typeof useAppSettings>;
     session: ReturnType<typeof useEmulator>;
 }
 
-export function usePageHandlers({ lib, app, files, settings, session }: Deps) {
-    const launchingRef = useRef(false);
-
+export function usePageHandlers({ lib, files, settings, session }: Deps) {
     const handleAddGame = async () => {
         try { await files.handleIncomingFiles(await selectFiles()); }
         catch (err) {
@@ -49,41 +44,27 @@ export function usePageHandlers({ lib, app, files, settings, session }: Deps) {
         if (fs.length) files.handleIncomingFiles(fs);
     };
 
-    const launch = async (game: Game, slot?: SlotRef) => {
-        const roms = await getGameDiscs(game.id, game.discNames ?? [game.fileName ?? ''], hasBigDiscs(game.core));
-        if (!roms.length || !game.core) { console.error('missing file or core:', game); return; }
+    const handlePlay = (game: Game, slot?: SlotRef) => session.start(async () => {
+        const { core } = game;
+        const roms = core ? await getGameDiscs(game.id, game.discNames ?? [game.fileName ?? ''], hasBigDiscs(core)) : [];
+        if (!core || !roms.length) throw new Error("This game's file is missing from this browser. Add it again to play it.");
         markPlayed(game.id);
-
-        await session.start({
-            system: game.core,
-            coreOverride: getCorePref(game.core),
+        return {
+            system: core,
+            coreOverride: getCorePref(core),
             roms,
             gameBaseName: gameSaveName(game),
             gameTitle: game.title,
-            opts: {
-                autoLoad: settings.autoLoadState,
-                loadSlot: slot,
-                autoSave: settings.autoSaveState,
-                autoSaveInterval: settings.autoSaveInterval * 1000,
-                saveOnExit: settings.saveOnExit,
-                saveStates: settings.saveStatesEnabled,
-                saveFiles: settings.saveFilesEnabled,
-                cheevos: settings.raEnabled ? { hardcore: settings.raHardcore } : undefined,
-            },
-        });
-    };
-
-    // why: launch() reads the ROM before session.start()'s own re-entry guard,
-    // while the emulator overlay is still hidden and the library stays clickable.
-    // A second click during a slow read (large disc images) would otherwise
-    // launch once the first game booted, stopping it in-place and swapping in
-    // another instance.
-    const handlePlay = async (game: Game, slot?: SlotRef) => {
-        if (launchingRef.current) return;
-        launchingRef.current = true;
-        await launch(game, slot).catch(err => console.error('launch failed:', err));
-        launchingRef.current = false;
-    };
+            autoLoad: settings.autoLoadState,
+            loadSlot: slot,
+            autoSave: settings.autoSaveState,
+            autoSaveInterval: settings.autoSaveInterval * 1000,
+            saveOnExit: settings.saveOnExit,
+            saveStates: settings.saveStatesEnabled,
+            saveFiles: settings.saveFilesEnabled,
+            cheevos: settings.raEnabled ? { hardcore: settings.raHardcore } : undefined,
+        };
+    });
 
     /** Resolves true when the game was deleted (the user can cancel). */
     const handleDeleteGame = async (game: Game): Promise<boolean> => {
@@ -105,74 +86,17 @@ export function usePageHandlers({ lib, app, files, settings, session }: Deps) {
         if (g?.autoCoverArt) lib.updateGame(id, { coverArt: g.autoCoverArt });
     };
 
-    const handleEditGame = (game: Game) => {
-        app.setEditingGame(game);
-        app.setPendingGame({ ...game });
-        app.openSystemPicker();
-    };
-
-    const handleSelectSystem = (core: string) => {
-        const update = { core, genre: getSystemNameByCore(core) };
-        prewarmDat(core);
-        if (app.pendingFiles.length > 1) app.setPendingBatchCore(core);
-        else {
-            if (app.editingGame) app.setEditingGame({ ...app.editingGame, ...update });
-            if (app.pendingGame) app.setPendingGame({ ...app.pendingGame, ...update });
-        }
-    };
-
-    /**
-     * Re-derive the auto cover after a game's system changed — the DAT lookup is
-     * per-system, so the old match is no longer valid. A cover the user uploaded
-     * themselves is kept; only `autoCoverArt` is refreshed behind it.
-     */
-    const refreshCoverForNewCore = async (game: Game) => {
-        if (!game.core) return;
-        const isCustom = hasCustomCover(game);
-        if (!isCustom) {
-            lib.updateGame(game.id, { coverArt: undefined, autoCoverArt: undefined, coverArtFit: undefined, coverLoading: true });
-        }
-
-        const rom = await getGameFile(game.id).catch(() => null);
-        const cover = rom && await calculateAutoCoverArt(rom, game.fileName || rom.name, game.core);
-        if (cover) lib.updateGame(game.id, { ...autoCoverPatch(game, cover), coverLoading: false });
-        else if (rom || !isCustom) lib.updateGame(game.id, { autoCoverArt: undefined, coverLoading: false });
-    };
-
-    const handlePickerDone = async () => {
-        if (app.editingGame) {
-            const edited = app.editingGame;
-            const original = lib.games.find(g => g.id === edited.id);
-            const coreChanged = !!edited.core && original?.core !== edited.core;
-            lib.updateGame(edited.id, edited);
-            app.closeSystemPicker();
-            if (coreChanged) await refreshCoverForNewCore({ ...original, ...edited });
-            return;
-        }
-        const core = app.pendingFiles.length > 1 ? app.pendingBatchCore : app.pendingGame?.core;
-        if (!core) { app.showDuplicateError('Please select a system'); return; }
-
-        const firstName = app.pendingFiles.length === 1 ? pendingFileNames(app.pendingFiles[0])[0] : null;
-        if (firstName && lib.games.some(g => gameFileNames(g).includes(firstName))) {
-            app.showDuplicateError(`"${firstName}" is duplicate`);
-            app.closeSystemPicker();
-            return;
-        }
-
-        const meta = app.pendingGame ? { ...app.pendingGame } : undefined;
-        app.closeSystemPicker();
-        try {
-            await Promise.all(app.pendingFiles.map((item, i) =>
-                files.processGameFile(item, core, i === 0 ? meta : undefined)
-            ));
-        } catch (err) { console.error('batch processing error:', err); }
+    /** The system picker's answer. */
+    const handlePickSystem = ({ add, edit }: PickerRequest, core: string) => {
+        if (!edit) for (const item of add) void files.processGameFile(item, core);
+        else if (edit.core !== core) void lib.changeSystem(edit, core);
     };
 
     const handleUploadCover = async (id: number, image: File) => {
         try { lib.updateGame(id, { coverArt: await saveCustomCover(id, image) }); }
         catch (e) {
             console.error('Failed to save cover:', e);
-            app.showDuplicateError('Could not save cover image');
+            showAlert('Could not save cover image');
         }
     };
 
@@ -183,9 +107,7 @@ export function usePageHandlers({ lib, app, files, settings, session }: Deps) {
         handlePlay,
         handleDeleteGame,
         handleResetCover,
-        handleEditGame,
-        handleSelectSystem,
-        handlePickerDone,
+        handlePickSystem,
         handleUploadCover,
     };
 }

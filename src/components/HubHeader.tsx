@@ -13,6 +13,8 @@ const VIEWS: { key: HubView; label: string }[] = [
     { key: 'settings', label: 'settings' },
 ];
 
+export const LIBRARY_SEARCH_ID = 'library-search';
+
 interface HubHeaderProps {
     view: HubView;
     onView: (view: HubView) => void;
@@ -34,9 +36,9 @@ export const HubHeader = memo(({ view, onView, total, search, onSearch, onAddGam
     const onLibrary = view === 'library';
     return (
         <header className="px-5 md:px-12 pt-6 md:pt-10 pb-5 md:pb-6 select-none">
-            <div className="flex items-center justify-between gap-6">
-                {/* Short of room the search narrows, rather than the title wrapping and pushing the page down. */}
-                <div className="min-w-0 md:shrink-0 flex items-center gap-3 md:gap-5">
+            {/* Short of room on wide screens the search narrows, rather than the title wrapping and pushing the page down. */}
+            <div className="flex flex-wrap lg:flex-nowrap items-center gap-x-5">
+                <div className="min-w-0 md:shrink-0 mr-auto flex items-center gap-3 md:gap-5">
                     <a
                         href="https://github.com/joethun/joetemulator"
                         target="_blank"
@@ -52,22 +54,15 @@ export const HubHeader = memo(({ view, onView, total, search, onSearch, onAddGam
                     </a>
                     <Pivot size="hub" items={VIEWS} active={view} onSelect={onView} ariaLabel="Joe T Emulator" className="metro-enter" />
                 </div>
-                {onLibrary && (
-                    <div className="hidden md:flex min-w-0 items-end gap-5">
-                        {total > 0 && (
-                            <div className="hidden lg:block w-72 min-w-0 mb-5">
-                                <SearchBar id="library-search" placeholder="Search games" value={search} onChange={onSearch} />
-                            </div>
-                        )}
-                        <RoundButton icon={Plus} label="add" onClick={onAddGame} />
+                {onLibrary && total > 0 && (
+                    <div className="order-last basis-full mt-5 lg:order-none lg:basis-72 min-w-0 lg:mt-0 lg:mb-5">
+                        <div className="md:max-w-md">
+                            <SearchBar id={LIBRARY_SEARCH_ID} placeholder="Search games" value={search} onChange={onSearch} />
+                        </div>
                     </div>
                 )}
+                {onLibrary && <div className="hidden md:block"><RoundButton icon={Plus} label="add" onClick={onAddGame} /></div>}
             </div>
-            {onLibrary && total > 0 && (
-                <div className="lg:hidden mt-5 md:max-w-md">
-                    <SearchBar id="library-search-mobile" placeholder="Search games" value={search} onChange={onSearch} />
-                </div>
-            )}
         </header>
     );
 });

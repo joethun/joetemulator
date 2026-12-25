@@ -34,7 +34,7 @@ export interface LibretroModule {
     UTF8ToString(ptr: number): string;
     abort?: () => void;
     _free?: (ptr: number) => void;
-    /** Only in cores built with scripts/cores/retroarch-memory-map.patch. */
+    /** From scripts/cores/retroarch-memory-map.patch. Absent in Dolphin and PCSX2, whose memory MemoryWatch reads. */
     _ejs_get_memory_map?: () => number;
     /** Dolphin only: stops the core and its workers, which don't survive abort(). */
     retireDolphin?: () => void;
@@ -119,12 +119,12 @@ export interface CoreInfo {
     retroarchOpts?: Array<{ name: string; default: string }>;
 }
 
-export interface ResolvedCore {
-    libretroName: string;
-    coreInfo: CoreInfo;
+/** A core's files, ready to make its module with. */
+export interface LoadedCore {
+    info: CoreInfo;
     moduleFactory: ModuleFactory;
     /** URL of a file the module asks for by name. */
     locateFile: (fileName: string) => string;
+    /** Let go of the files. Its threads start from them, so not while it runs. */
+    dispose: () => void;
 }
-
-export type EmulatorPhase = 'idle' | 'loading-core' | 'booting' | 'running' | 'error';

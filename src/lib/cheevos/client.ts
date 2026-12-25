@@ -7,6 +7,7 @@ import {
     isWarningAchievement, type RAAchievementBucket, type RAEvent, type RAGame, type RAUser,
 } from '@/lib/cheevos/types';
 import type { FileContents, GameFile } from '@/lib/discs';
+import { once } from '@/lib/utils';
 
 /** Same-origin pass-through to retroachievements.org/dorequest.php (see
  *  src/app/api/retroachievements/route.ts) — the Connect API sends no CORS
@@ -25,9 +26,8 @@ export interface MemorySource {
     /** Tried before `heap`, where the core keeps a steadier copy of its memory. */
     read?: MemoryReadFn;
     info: MemoryInfoFn;
-    /** The core's registered memory map (raw export string), or null when
-     *  the core wasn't built with the export. */
-    memoryMap: () => string | null;
+    /** The memory map the core registered (raw export string), or "" when it didn't. */
+    memoryMap: () => string;
     libretroName: string;
     consoleId: number;
     bootName: string;
@@ -42,7 +42,6 @@ type ReadMode = 'uninitialized' | 'dummy' | 'real' | 'unavailable';
  */
 class CheevosClient {
     private mod: RcModule | null = null;
-    private initPromise: Promise<RcModule> | null = null;
     private completions = new Map<number, (r: CompletionResult) => void>();
     private nextReqId = 1;
 
@@ -61,16 +60,14 @@ class CheevosClient {
     private userAgentClause = '';
 
     /** Load and initialise the wasm module (idempotent). */
-    init(): Promise<RcModule> {
-        this.initPromise ??= loadRcheevos().then(mod => {
-            this.installHooks(mod);
-            if (!mod._rcw_init(LOG_LEVEL_INFO)) throw new Error('rc_client_create failed');
-            this.userAgentClause = takeString(mod, mod._rcw_user_agent_clause()) ?? '';
-            this.mod = mod;
-            return mod;
-        }).catch(e => { this.initPromise = null; throw e; });
-        return this.initPromise;
-    }
+    readonly init = once(async (): Promise<RcModule> => {
+        const mod = await loadRcheevos();
+        this.installHooks(mod);
+        if (!mod._rcw_init(LOG_LEVEL_INFO)) throw new Error('rc_client_create failed');
+        this.userAgentClause = takeString(mod, mod._rcw_user_agent_clause()) ?? '';
+        this.mod = mod;
+        return mod;
+    });
 
     get ready(): boolean { return this.mod !== null; }
 
@@ -313,9 +310,9 @@ class CheevosClient {
         if (!mod || !src || !this.memory) return false;
 
         // Prefer the map the core itself registered — exactly what RetroArch's
-        // own achievements code uses. Cores built before the export (or that
-        // register no map) fall back to per-core maps / plain RAM blocks.
-        const coreMap = parseCoreMemoryMap(src.memoryMap() ?? '');
+        // own achievements code uses. Cores that register none fall back to
+        // per-core maps / plain RAM blocks.
+        const coreMap = parseCoreMemoryMap(src.memoryMap());
         const descriptors = coreMap.length
             ? coreMap
             : syntheticMemoryMap(src.libretroName, src.bootName, src.info);

@@ -1,13 +1,14 @@
 'use client';
 
-import { memo, useMemo } from 'react';
+import { memo } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { getCoreDisplayName } from '@/lib/ra/cores';
-import { getCachedCoreInfo } from '@/lib/ra/loader';
 import { stagger } from '@/components/emulator/shared';
 
 interface LicensePanelProps {
     libretroCore: string | null;
+    /** Where that core's source is. */
+    coreRepo: string | null;
 }
 
 const EMULATORJS_SOURCE = 'https://github.com/EmulatorJS/EmulatorJS';
@@ -15,23 +16,14 @@ const RETROARCH_SOURCE  = 'https://github.com/EmulatorJS/RetroArch';
 const RCHEEVOS_SOURCE   = 'https://github.com/RetroAchievements/rcheevos';
 const LIBCHDR_SOURCE    = 'https://github.com/rtissera/libchdr';
 
-export const LicensePanel = memo(({ libretroCore }: LicensePanelProps) => {
-    // CoreInfo is populated by the loader at boot, so by the time this panel is
-    // visible the cache has the repo URL for the running core.
-    const coreSourceUrl = useMemo(() => {
-        if (!libretroCore) return null;
-        const info = getCachedCoreInfo(libretroCore);
-        if (!info?.repo) return null;
-        return info.repo.replace(/\/+$/, '');
-    }, [libretroCore]);
-
+export const LicensePanel = memo(({ libretroCore, coreRepo }: LicensePanelProps) => {
     const entries: { label: string; description: string; href: string | null }[] = [
         {
             label: libretroCore ? getCoreDisplayName(libretroCore) : 'Emulation core',
             description: libretroCore
                 ? `Source for the ${getCoreDisplayName(libretroCore)} core.`
                 : 'No core is currently loaded.',
-            href: coreSourceUrl,
+            href: coreRepo,
         },
         {
             label: 'RetroArch',

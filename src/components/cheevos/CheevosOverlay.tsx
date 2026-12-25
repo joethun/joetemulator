@@ -1,18 +1,21 @@
 'use client';
 
-import { memo, useEffect, useState } from 'react';
+import { memo } from 'react';
 import { Crown, Info, Medal, Trophy, TriangleAlert } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { RAAchievement } from '@/lib/cheevos/types';
 import { dismissCheevosToast, useCheevos, type CheevosToast, type ToastKind } from '@/lib/cheevos/store';
-import { afterPaint } from '@/lib/utils';
+import { usePresence } from '@/hooks/usePresence';
 import { Badge } from '@/components/cheevos/Badge';
 import { Chip } from '@/components/cheevos/AchievementsView';
 
 const VISIBLE_MS: Record<ToastKind, number> = {
     achievement: 5000, mastery: 6000, leaderboard: 3500, info: 4000, error: 5000,
 };
-const FADE_MS = 300;
+const TOAST_IN = 'toast-in 0.45s var(--ease-metro) both';
+const TOAST_OUT_MS = 300;
+/** The way out, after `delayMs`. */
+const toastOut = (delayMs = 0) => `toast-out ${TOAST_OUT_MS}ms var(--ease-metro) ${delayMs}ms forwards`;
 
 const KIND_ICON: Record<ToastKind, LucideIcon> = {
     achievement: Trophy, mastery: Crown, leaderboard: Medal, info: Info, error: TriangleAlert,
@@ -90,23 +93,10 @@ const Toast = memo(function Toast({ toast, onOpenAchievement }: {
     toast: CheevosToast;
     onOpenAchievement: (id: number) => void;
 }) {
-    const [visible, setVisible] = useState(false);
-
-    useEffect(() => {
-        // The opacity:0 frame has to be painted for the fade-in to run.
-        const cancelShow = afterPaint(() => setVisible(true));
-        const hide = setTimeout(() => setVisible(false), VISIBLE_MS[toast.kind]);
-        const remove = setTimeout(() => dismissCheevosToast(toast.id), VISIBLE_MS[toast.kind] + FADE_MS);
-        return () => {
-            cancelShow();
-            clearTimeout(hide);
-            clearTimeout(remove);
-        };
-    }, [toast.id, toast.kind]);
-
     return (
         <ToastCard
-            visible={visible}
+            animation={`${TOAST_IN}, ${toastOut(VISIBLE_MS[toast.kind])}`}
+            onAnimationEnd={e => { if (e.animationName === 'toast-out') dismissCheevosToast(toast.id); }}
             kind={toast.kind}
             label={toast.label}
             title={toast.title}
@@ -118,29 +108,18 @@ const Toast = memo(function Toast({ toast, onOpenAchievement }: {
     );
 });
 
-/** The achievement's progress ("3/10") as a toast; lingers through its fade-out
- *  after the session clears it. */
+/** The achievement's progress ("3/10") as a toast. */
 function ProgressToast({ progress, onOpenAchievement }: {
     progress: RAAchievement | null;
     onOpenAchievement: (id: number) => void;
 }) {
-    const [shown, setShown] = useState(progress);
-    const [entered, setEntered] = useState(false);
-    if (progress && progress !== shown) setShown(progress);
-    const active = progress !== null;
-
-    useEffect(() => {
-        if (active) return afterPaint(() => setEntered(true));
-        const remove = setTimeout(() => { setEntered(false); setShown(null); }, FADE_MS);
-        return () => clearTimeout(remove);
-    }, [active]);
-
+    const { shown, isClosing } = usePresence(progress, TOAST_OUT_MS);
     if (!shown) return null;
     return (
         <div className="w-[min(18rem,calc(100vw-2rem))]">
             <ToastCard
                 compact
-                visible={active && entered}
+                animation={isClosing ? toastOut() : TOAST_IN}
                 kind="achievement"
                 title={shown.title}
                 description={shown.description}
@@ -152,10 +131,11 @@ function ProgressToast({ progress, onOpenAchievement }: {
     );
 }
 
-function ToastCard({ compact = false, visible, kind, label, title, description, badgeUrl, chip, onClick }: {
+function ToastCard({ compact = false, animation, onAnimationEnd, kind, label, title, description, badgeUrl, chip, onClick }: {
     /** Smaller card for the progress indicator. */
     compact?: boolean;
-    visible: boolean;
+    animation: string;
+    onAnimationEnd?: (e: React.AnimationEvent) => void;
     kind: ToastKind;
     label?: string;
     title: string;
@@ -167,7 +147,7 @@ function ToastCard({ compact = false, visible, kind, label, title, description, 
     const Icon = KIND_ICON[kind];
     const isError = kind === 'error';
 
-    // The overlay ignores the pointer; clickable cards opt back in while shown.
+    // The overlay ignores the pointer; clickable cards opt back in.
     const Root = onClick ? 'button' : 'div';
     return (
         <Root
@@ -175,12 +155,9 @@ function ToastCard({ compact = false, visible, kind, label, title, description, 
             aria-live="polite"
             type={onClick ? 'button' : undefined}
             onClick={onClick}
-            className={`w-full flex items-center text-left ${isError ? 'bg-danger text-white' : compact ? 'bg-surface text-fg' : 'bg-accent text-on-accent'} ${compact ? 'p-2 gap-3' : 'p-3 gap-4'} ${onClick && visible ? 'pointer-events-auto' : ''}`}
-            style={{
-                transform: visible ? 'none' : 'translateX(calc(100% + 1rem))',
-                opacity: visible ? 1 : 0,
-                transition: 'transform 0.45s cubic-bezier(0.1, 0.9, 0.2, 1), opacity 0.3s',
-            }}
+            className={`w-full flex items-center text-left ${isError ? 'bg-danger text-white' : compact ? 'bg-surface text-fg' : 'bg-accent text-on-accent'} ${compact ? 'p-2 gap-3' : 'p-3 gap-4'} ${onClick ? 'pointer-events-auto' : ''}`}
+            style={{ animation }}
+            onAnimationEnd={onAnimationEnd}
         >
             {badgeUrl ? (
                 <Badge url={badgeUrl} size={compact ? 36 : 56} />

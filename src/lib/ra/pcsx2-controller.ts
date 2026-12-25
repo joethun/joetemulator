@@ -5,7 +5,7 @@
 import { discOrder, type BootFiles, type RomFile } from '@/lib/discs';
 import { CanvasShader } from '@/lib/ra/canvas-shader';
 import { EmulatorOptions, type EmulatorSetting } from '@/lib/ra/core-options';
-import { GameController } from '@/lib/ra/game';
+import { GameController, type CoreContext, type CoreSetup } from '@/lib/ra/game';
 import { ANALOG_BASE, ANALOG_MAX } from '@/lib/ra/input';
 import type { MemoryWatch } from '@/lib/ra/memory-watch';
 import {
@@ -73,22 +73,15 @@ const SETTINGS: Record<string, EmulatorSetting> = {
 
 /** How often to check that it's still running. */
 const WATCH_MS = 1000;
+/** How often to look for new frames, as there's no main loop to hook into. */
+const FRAME_POLL_MS = 10;
 
-/** What has to be settled before the core's module is made. */
-export interface PCSX2Setup {
-    bios: File;
-    screen: PCSX2Screen;
-    /** Draws on the GPU. Without, it draws in software, which is slow. */
-    hardware: boolean;
-    /** What the module needs to be made with. */
-    config: object;
-}
-
-export async function openPCSX2(canvas: HTMLCanvasElement, bios: File): Promise<PCSX2Setup> {
+export async function openPCSX2(context: CoreContext): Promise<CoreSetup> {
     const hardware = await hasHardwareWebGPU();
-    const screen = new PCSX2Screen(canvas);
+    const screen = new PCSX2Screen(context.canvas);
     return {
-        bios, hardware, screen,
+        control: mod => new PCSX2Controller(mod as PCSX2Module, context, screen, hardware),
+        dispose: () => screen.dispose(),
         config: {
             tstFramePort: screen.connect,
             // Called as the core settles on how to draw. The screen shows either kind of frame.
@@ -98,7 +91,7 @@ export async function openPCSX2(canvas: HTMLCanvasElement, bios: File): Promise<
     };
 }
 
-export class PCSX2Controller extends GameController {
+class PCSX2Controller extends GameController {
     private readonly card: PCSX2Card;
     private readonly states: PCSX2States;
     private readonly pipelines: PCSX2Pipelines;
@@ -112,20 +105,20 @@ export class PCSX2Controller extends GameController {
     private discs: RomFile[] = [];
     private stopAudio: (() => void) | null = null;
     private watch: ReturnType<typeof setInterval> | null = null;
+    private frames: ReturnType<typeof setInterval> | null = null;
     private overlay: CanvasShader | null = null;
 
-    /** Create once the saves directory is mounted. */
     constructor(
         protected override readonly mod: PCSX2Module,
-        canvas: HTMLCanvasElement,
-        private readonly setup: PCSX2Setup,
-        gameName: string,
-        private readonly onCrash?: (error: Error) => void,
+        private readonly context: CoreContext,
+        private readonly screen: PCSX2Screen,
+        /** Draws on the GPU. Without, it draws in software, which is slow. */
+        private readonly hardware: boolean,
     ) {
-        super(mod, canvas, 'pcsx2');
-        this.card = new PCSX2Card(mod, gameName);
+        super(mod, context.canvas, context.libretroName);
+        this.card = new PCSX2Card(mod, context.gameBaseName);
         this.states = new PCSX2States(mod);
-        this.pipelines = new PCSX2Pipelines(mod, gameName);
+        this.pipelines = new PCSX2Pipelines(mod, context.gameBaseName);
         const number = mod.cwrap<number>('pcsx2web_pad_input', 'number', ['string']);
         this.pad = PAD_INPUTS.map(name => number(name));
         this.set = mod.cwrap<void>('joetemulator_set_setting', 'null', ['string', 'string', 'string']);
@@ -133,6 +126,9 @@ export class PCSX2Controller extends GameController {
     }
 
     // ── session ─────────────────────────────────────────────────────────
+
+    /** It has no config files, and gets its BIOS as it boots. */
+    override async configure(): Promise<void> { /* nothing to write */ }
 
     override install(roms: RomFile[]): BootFiles {
         const order = discOrder(roms);
@@ -145,11 +141,11 @@ export class PCSX2Controller extends GameController {
     }
 
     override async boot(): Promise<void> {
-        const { mod, setup } = this;
+        const { mod } = this;
         this.drive = new PCSX2Drive(mod, this.discs);
-        const [disc, bios] = await Promise.all([this.drive.open(), setup.bios.arrayBuffer(), this.pipelines.start()]);
-        setup.screen.watch(mod);
-        mod.callMain(['-gpu', setup.hardware ? '1' : '0']);
+        const [disc, bios] = await Promise.all([this.drive.open(), this.context.bios[0].file.arrayBuffer(), this.pipelines.start()]);
+        this.screen.watch(mod);
+        mod.callMain(['-gpu', this.hardware ? '1' : '0']);
         this.stopAudio = startAudio(mod);
         await bootDisc(mod, new Uint8Array(bios), disc);
         this.memory = watchPCSX2Memory(mod);
@@ -157,9 +153,12 @@ export class PCSX2Controller extends GameController {
         this.watch = setInterval(() => {
             if (isRunning(mod)) return;
             this.stopWatching();
-            this.onCrash?.(new Error('PCSX2 stopped unexpectedly.'));
+            this.context.onCrash(new Error('PCSX2 stopped unexpectedly.'));
         }, WATCH_MS);
     }
+
+    /** It runs already. */
+    override run(): void { this.frames = setInterval(this.context.onFrames, FRAME_POLL_MS); }
 
     private stopWatching(): void {
         if (this.watch) clearInterval(this.watch);
@@ -169,8 +168,8 @@ export class PCSX2Controller extends GameController {
     override dispose(): void {
         super.dispose();
         this.stopWatching();
+        if (this.frames) clearInterval(this.frames);
         this.overlay?.dispose();
-        this.setup.screen.dispose();
         this.drive?.dispose();
         this.stopAudio?.();
         this.pipelines.dispose();
@@ -210,7 +209,7 @@ export class PCSX2Controller extends GameController {
 
     // ── picture ─────────────────────────────────────────────────────────
 
-    override get slowVideo(): boolean { return !this.setup.hardware; }
+    override get slowVideo(): boolean { return !this.hardware; }
 
     override async setShader(name: string): Promise<void> {
         if (name === SHADER_DISABLED && !this.overlay) return;
@@ -245,5 +244,5 @@ export class PCSX2Controller extends GameController {
     override frameCount(): number { return this.memory?.currentFrame ?? 0; }
     /** The map has it all. */
     override getMemoryInfo(): [number, number] { return [0, 0]; }
-    override getMemoryMapRaw(): string | null { return this.memory?.map ?? null; }
+    override getMemoryMapRaw(): string { return this.memory?.map ?? ''; }
 }

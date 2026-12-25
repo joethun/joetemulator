@@ -133,5 +133,14 @@ const STORAGE_KEY = 'ra_system_core_pref_v1';
 export const getCorePref = (system: string): string | undefined =>
     getStringRecordEntry(STORAGE_KEY, system);
 
-export const setCorePref = (system: string, libretroName: string): void =>
+export function setCorePref(system: string, libretroName: string): void {
+    // Until its first switch, a system only ever ran on its default core.
+    if (!getCorePref(system)) setStringRecordEntry(OLD_STATES_KEY, system, resolveLibretroCore(system));
     setStringRecordEntry(STORAGE_KEY, system, libretroName);
+}
+
+const OLD_STATES_KEY = 'ra_old_states_core_v1';
+
+/** The core that made a system's states from before each noted its own. Undefined when there's no telling. */
+export const getOldStatesCore = (system: string): string | undefined =>
+    getStringRecordEntry(OLD_STATES_KEY, system);

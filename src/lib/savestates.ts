@@ -1,7 +1,8 @@
 import { loadJSON, saveJSON, loadString, saveString, removeKey } from '@/lib/local-storage';
-import { afterPaint, dataUrlToBytes, fnv1a, groupBy, once, openExistingDB } from '@/lib/utils';
+import { createListeners, dataUrlToBytes, fnv1a, groupBy, once, openExistingDB } from '@/lib/utils';
 import { opfsDir, readFile, removeFiles, writeFile } from '@/lib/opfs';
 import { fileExt, looksLikeZip } from '@/lib/files';
+import { canvasToPng, DEFAULT_COVER_ASPECT } from '@/lib/snapshot';
 import { buildZip, openZipEntry, readZipDirectory } from '@/lib/zip';
 import { gciToSaves, isSavesZip } from '@/lib/ra/dolphin-saves';
 import { isTitleSavesZip } from '@/lib/ra/n3ds-saves';
@@ -10,48 +11,28 @@ import { CARD_BYTES } from '@/lib/ra/pcsx2';
 const STATE_TS_PREFIX = 'ejs_state_ts_';
 const STATE_COVER_ASPECT_PREFIX = 'ejs_state_cover_aspect_';
 const STATE_HASH_PREFIX = 'ejs_state_hash_';
+const STATE_CORE_PREFIX = 'ejs_state_core_';
+const META_PREFIXES = [STATE_TS_PREFIX, STATE_COVER_ASPECT_PREFIX, STATE_HASH_PREFIX, STATE_CORE_PREFIX];
 const SLOT_PREFIX = 'ejs_slots_';
 const SAVE_SLOT_PREFIX = 'ejs_savs_';
-
-export const SAVE_STATE_THUMBNAIL_EVENT = 'savestate_thumbnail';
-export const EMULATOR_NOTIFICATION_EVENT = 'emulator_notification';
 
 /** A save/load that happened, for the transient on-screen icon. `source`
  *  distinguishes user-triggered actions from the autosave/autoload timers, which
  *  the user can silence independently in settings. */
-export interface EmulatorNotificationDetail {
+export interface SaveEvent {
     type: 'save' | 'load';
     source: 'manual' | 'auto';
 }
 
-export function notifyEmulator(detail: EmulatorNotificationDetail): void {
-    window.dispatchEvent(new CustomEvent(EMULATOR_NOTIFICATION_EVENT, { detail }));
-}
+const saveEvents = createListeners<SaveEvent>();
+export const subscribeSaveEvents = saveEvents.subscribe;
+export const announceSaveEvent = saveEvents.emit;
 
-export const parseEmulatorNotificationEvent = (e: Event): EmulatorNotificationDetail | null =>
-    (e as CustomEvent<EmulatorNotificationDetail>).detail ?? null;
-
-interface SaveStateThumbnailDetail {
-    gameName: string;
-    key: string;
-    phase: 'pending' | 'ready';
-    thumbnail?: string | null;
-    coverAspect?: number | null;
-}
-
-export function parseSaveStateThumbnailEvent(
-    e: Event,
-    gameName: string,
-): SaveStateThumbnailDetail | null {
-    const detail = (e as CustomEvent<SaveStateThumbnailDetail>).detail;
-    if (detail?.gameName !== gameName || !detail.key) return null;
-    return detail;
-}
+/** Tells which game's list of saves has changed. */
+const listChanges = createListeners<string>();
+export const subscribeSaves = listChanges.subscribe;
 
 const MAX_SLOTS = 10;
-/** Stored covers are normalized to this width; height scales with the canvas aspect. */
-const COVER_TARGET_WIDTH = 512;
-const COVER_MAX_WIDTH = 768;
 
 // State bytes, thumbnails and achievement progress are files in OPFS, one set
 // per slot key. The per-slot metadata (slot manifest, timestamp, hash, cover
@@ -89,65 +70,37 @@ const LEGACY_STORE_NAME = 'states';
 const LEGACY_THUMB_SUFFIX = ':thumb';
 const LEGACY_CHEEVOS_SUFFIX = ':rc';
 
-export interface SaveState {
-    key: string;
-    kind: SaveKind;
+export interface SaveState extends SlotRef {
     savedAt: Date | null;
     /** Object URL of the cover thumbnail. */
     thumbnail: string | null;
-    /** Width / height of the cover image, for placeholders before a thumb exists. */
+    /** The thumbnail is still being made. */
+    coverPending: boolean;
+    /** Width / height of the cover image, for a placeholder until it's there. */
     coverAspect: number | null;
 }
 
-interface SlotManifest { slots: string[]; nextIndex: number; }
-
-const EMPTY_MANIFEST: SlotManifest = { slots: [], nextIndex: 0 };
-
-const getManifest = (name: string, kind: SaveKind): SlotManifest =>
-    loadJSON(manifestKey(name, kind), EMPTY_MANIFEST);
-
-const saveManifest = (name: string, m: SlotManifest, kind: SaveKind): void =>
-    saveJSON(manifestKey(name, kind), m);
+/** Keys of a game's slots, oldest first. */
+export const getSlotKeys = (name: string, kind: SaveKind = 'state'): string[] =>
+    loadJSON<{ slots: string[] }>(manifestKey(name, kind), { slots: [] }).slots;
 
 /**
- * Persist a new manifest and delete the data (state files, localStorage meta) of
- * every slot that fell out of it — otherwise evicted slots would orphan their
- * files forever. All slot-list mutations must go through here.
+ * Store a new slot list and delete the data (files, localStorage metadata) of
+ * every slot that fell out of it, which nothing would find again otherwise.
+ * All slot-list changes must go through here.
  */
-async function commitManifest(name: string, next: SlotManifest, kind: SaveKind): Promise<void> {
-    const prev = getManifest(name, kind);
-    saveManifest(name, next, kind);
-    const kept = new Set(next.slots);
-    const evicted = prev.slots.filter(k => !kept.has(k));
-    if (!evicted.length) return;
+async function commitSlots(name: string, kind: SaveKind, slots: string[]): Promise<void> {
+    const evicted = getSlotKeys(name, kind).filter(key => !slots.includes(key));
+    if (slots.length) saveJSON(manifestKey(name, kind), { slots });
+    else removeKey(manifestKey(name, kind));
     for (const key of evicted) {
-        clearSlotMeta(key);
+        for (const prefix of META_PREFIXES) removeKey(prefix + key);
         forgetThumbnail(key);
     }
+    listChanges.emit(name);
+    if (!evicted.length) return;
     try { await removeFiles(await getDir(), evicted.flatMap(key => SLOT_EXTS.map(ext => slotFile(key, ext)))); }
-    catch (e) { console.error('failed to delete evicted states:', e); }
-}
-
-export const getSlotKeys = (name: string, kind: SaveKind = 'state') => getManifest(name, kind).slots;
-
-/** Slot list with `key` moved/added to the newest position, capped at MAX_SLOTS. */
-const withSlot = (m: SlotManifest, key: string): string[] =>
-    [...m.slots.filter(s => s !== key), key].slice(-MAX_SLOTS);
-
-/** Claim the slot for a new save, evicting the oldest when full, and date it now. */
-export function claimSlot(name: string, kind: SaveKind = 'state'): string {
-    const m = getManifest(name, kind);
-    const key = `${name}${dataExt(kind)}${m.nextIndex}`;
-    void commitManifest(name, {
-        slots: withSlot(m, key),
-        nextIndex: (m.nextIndex + 1) % MAX_SLOTS,
-    }, kind);
-    stampSlot(key);
-    return key;
-}
-
-function stampSlot(key: string, at = new Date()): void {
-    saveString(STATE_TS_PREFIX + key, at.toISOString());
+    catch (e) { console.error('failed to delete evicted saves:', e); }
 }
 
 // ─── OPFS files ──────────────────────────────────────────────────────────────
@@ -263,42 +216,67 @@ export async function getStateBytes(key: string, kind: SaveKind = 'state'): Prom
     catch (e) { console.error('read state failed:', e); return null; }
 }
 
-/** Store a slot's bytes. Resolves false if the write didn't land. */
-export async function putStateBytes(key: string, bytes: Uint8Array, kind: SaveKind = 'state'): Promise<boolean> {
-    try {
-        const stored = kind === 'state' && bytes.length >= COMPRESS_FROM_BYTES
-            // PCSX2's are zips already.
-            && !looksLikeZip(bytes) ? await pipeBytes(bytes, new CompressionStream('gzip')) : bytes;
-        await writeFile(await getDir(), slotFile(key, dataExt(kind)), stored);
-    }
-    catch (e) { console.error('write state failed:', e); return false; }
-    // Fingerprint only a state that actually landed: a hash left behind by a
-    // failed write would make the next identical autosave look like a
-    // duplicate and get silently skipped.
-    stampHash(key, bytes, kind);
-    return true;
-}
+/** The core a state was made with: '' when it was imported, and null when it's from before this was noted. */
+export const getStateCore = (key: string): string | null => loadString(STATE_CORE_PREFIX + key);
 
 export async function getStateCheevosProgress(key: string): Promise<Uint8Array | null> {
     try { return await readSlotBytes(key, CHEEVOS_EXT); }
     catch (e) { console.error('read achievement progress failed:', e); return null; }
 }
 
-/** Store (or, with null, clear) the achievement progress for a slot. Always
- *  written alongside the state so a reused slot never keeps stale progress. */
-export async function putStateCheevosProgress(key: string, progress: Uint8Array | null): Promise<void> {
-    try {
-        if (progress) await writeFile(await getDir(), slotFile(key, CHEEVOS_EXT), progress);
-        else await removeFiles(await getDir(), [slotFile(key, CHEEVOS_EXT)]);
-    } catch (e) {
-        console.error('write achievement progress failed:', e);
+interface NewSave {
+    kind: SaveKind;
+    bytes: Uint8Array;
+    /** The core a state was made with. An imported one doesn't say. */
+    core?: string;
+    /** Achievement progress as of a state. */
+    progress?: Uint8Array | null;
+    /** Now, unless it was made elsewhere. */
+    savedAt?: Date;
+    /** The game's picture, for its cover. */
+    snapshot?: HTMLCanvasElement | null;
+    /** Store it even if it's the same as one already there. */
+    allowDuplicate?: boolean;
+    /** The page is about to go away, so everything has to be done by the time this resolves. */
+    leaving?: boolean;
+}
+
+/**
+ * Store a save in a slot of its own; when there are too many, the oldest makes
+ * way for it. The list only changes once the files are there, so a write that
+ * fails (which throws) costs nothing. Null when it's a duplicate.
+ */
+export async function storeSave(
+    name: string, { kind, bytes, core = '', progress, savedAt = new Date(), snapshot, allowDuplicate = false, leaving = false }: NewSave,
+): Promise<SlotRef | null> {
+    const hash = hashBytes(bytes, kind);
+    if (!allowDuplicate && (await slotHashes(name, kind)).has(hash)) return null;
+
+    const key = `${name}${dataExt(kind)}${Date.now()}`;
+    const dir = await getDir();
+    if (progress) await writeFile(dir, slotFile(key, CHEEVOS_EXT), progress);
+    // PCSX2's states are zips already.
+    const shrinks = kind === 'state' && bytes.length >= COMPRESS_FROM_BYTES && !looksLikeZip(bytes);
+    await writeFile(dir, slotFile(key, dataExt(kind)), shrinks ? await pipeBytes(bytes, new CompressionStream('gzip')) : bytes);
+
+    saveString(STATE_TS_PREFIX + key, savedAt.toISOString());
+    saveString(STATE_HASH_PREFIX + key, hash);
+    if (kind === 'state') saveString(STATE_CORE_PREFIX + key, core);
+    if (snapshot) {
+        pendingCovers.add(key);
+        setCoverAspect(key, snapshot.width / snapshot.height);
     }
+    await commitSlots(name, kind, [...getSlotKeys(name, kind), key].slice(-MAX_SLOTS));
+
+    const slot = { key, kind };
+    if (snapshot && leaving) await storeCover(name, slot, snapshot);
+    else if (snapshot) void idle().then(() => storeCover(name, slot, snapshot));
+    return slot;
 }
 
 // ─── Thumbnails ──────────────────────────────────────────────────────────────
 
-// Object URLs by slot key. A thumbnail written this session points at its
-// in-memory blob, so overwriting the file never invalidates a URL still shown.
+// Object URLs by slot key.
 const thumbUrls = new Map<string, string>();
 
 function forgetThumbnail(key: string): void {
@@ -317,193 +295,38 @@ async function getThumbnailUrl(key: string): Promise<string | null> {
     return url;
 }
 
-/** Store a slot's thumbnail and return its object URL. */
-async function putStateThumbnail(key: string, png: Blob, aspect: number): Promise<string> {
-    stampCoverAspect(key, aspect);
+async function putThumbnail(key: string, png: Blob): Promise<void> {
     await writeFile(await getDir(), slotFile(key, THUMB_EXT), png);
-    forgetThumbnail(key);
-    const url = URL.createObjectURL(png);
-    thumbUrls.set(key, url);
-    return url;
+    thumbUrls.set(key, URL.createObjectURL(png));
 }
 
-/** Placeholder aspect when no cover exists yet for a slot. */
-export const DEFAULT_COVER_ASPECT = 4 / 3;
-
-export function stampCoverAspect(key: string, aspect: number): void {
-    if (!(aspect > 0)) return;
-    saveString(STATE_COVER_ASPECT_PREFIX + key, String(aspect));
-}
+const setCoverAspect = (key: string, aspect: number): void => saveString(STATE_COVER_ASPECT_PREFIX + key, String(aspect));
 
 function getCoverAspect(key: string): number | null {
     const n = parseFloat(loadString(STATE_COVER_ASPECT_PREFIX + key) ?? '');
     return n > 0 ? n : null;
 }
 
-/** Drop the per-slot localStorage metadata (timestamp, cover aspect, content hash). */
-function clearSlotMeta(key: string): void {
-    removeKey(STATE_TS_PREFIX + key);
-    removeKey(STATE_COVER_ASPECT_PREFIX + key);
-    removeKey(STATE_HASH_PREFIX + key);
-}
+/** Slots whose cover is being made. */
+const pendingCovers = new Set<string>();
 
-function dispatchThumbnail(detail: SaveStateThumbnailDetail): void {
-    window.dispatchEvent(new CustomEvent(SAVE_STATE_THUMBNAIL_EVENT, { detail }));
-}
+/** Until the game leaves the page a quiet moment, as encoding a cover could make it stutter; 3 seconds at most. */
+const idle = (): Promise<void> => new Promise(resolve => {
+    // Not in every Safari.
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), { timeout: 3000 });
+    else setTimeout(resolve, 0);
+});
 
-/**
- * Whether drawImage works on a WebGL canvas. With Vulkan turned on by itself,
- * some Chromium browsers copy nothing, and lose the canvas's frame in trying,
- * so this finds out, once, on a canvas of its own.
- */
-let webGLCopies: boolean | null = null;
-const canCopyWebGL = (): boolean => webGLCopies ??= testWebGLCopy();
-
-function testWebGLCopy(): boolean {
-    const probe = document.createElement('canvas');
-    const copy = document.createElement('canvas');
-    probe.width = probe.height = copy.width = copy.height = 1;
-    const gl = probe.getContext('webgl');
-    const ctx = copy.getContext('2d', { willReadFrequently: true });
-    if (!gl || !ctx) return true;
-    gl.clearColor(1, 1, 1, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    ctx.drawImage(probe, 0, 0);
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return ctx.getImageData(0, 0, 1, 1).data[3] !== 0;
-}
-
-/** Part of a WebGL canvas, read back through its own context. Null if it has none. */
-function readWebGL(source: HTMLCanvasElement, x: number, y: number, w: number, h: number): HTMLCanvasElement | null {
-    // Returns the context the core already made, or null when it made the other kind.
-    const gl = (source.getContext('webgl2') ?? source.getContext('webgl')) as WebGL2RenderingContext | null;
-    const out = document.createElement('canvas');
-    out.width = w;
-    out.height = h;
-    const ctx = out.getContext('2d', { willReadFrequently: true });
-    if (!gl || !ctx) return null;
-
-    const framebuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING);
-    const isWebGL2 = gl instanceof WebGL2RenderingContext;
-    const packBuffer = isWebGL2 ? gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING) : null;
-    const image = ctx.createImageData(w, h);
-    const rows = new Uint8Array(w * h * 4);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    if (packBuffer) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-    // WebGL counts rows from the bottom.
-    gl.readPixels(x, source.height - y - h, w, h, gl.RGBA, gl.UNSIGNED_BYTE, rows);
-    // The core carries on drawing with this context.
-    if (packBuffer) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, packBuffer);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
-
-    const stride = w * 4;
-    for (let row = 0; row < h; row++) {
-        image.data.set(rows.subarray((h - 1 - row) * stride, (h - row) * stride), row * stride);
-    }
-    for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255;
-    ctx.putImageData(image, 0, 0);
-    return out;
-}
-
-/**
- * Snapshot the GL canvas synchronously. Must run while the canvas is still
- * alive; the returned offscreen canvas survives the core being destroyed.
- * `filled` means the whole source is picture; otherwise bars that don't fit
- * `aspect` are cropped off.
- */
-export function snapshotCover(
-    source: HTMLCanvasElement,
-    aspect: number,
-    filled = false,
-): HTMLCanvasElement | null {
-    const srcW = source.width;
-    const srcH = source.height;
-    if (!(srcW > 0 && srcH > 0 && aspect > 0)) return null;
-
-    // A filled canvas is drawn whole: stretching it to `aspect` undoes how it was squeezed in.
-    const srcAspect = filled ? aspect : srcW / srcH;
-    let sx = 0;
-    let sy = 0;
-    let sw = srcW;
-    let sh = srcH;
-    if (srcAspect > aspect) {
-        sw = srcH * aspect;
-        sx = (srcW - sw) / 2;
-    } else if (srcAspect < aspect) {
-        sh = srcW / aspect;
-        sy = (srcH - sh) / 2;
-    }
-
-    const w = Math.min(COVER_MAX_WIDTH, Math.max(COVER_TARGET_WIDTH, Math.round(sw)));
-    const h = Math.max(1, Math.round(w / aspect));
-
+async function storeCover(name: string, { key, kind }: SlotRef, snapshot: HTMLCanvasElement): Promise<void> {
     try {
-        const out = document.createElement('canvas');
-        out.width = w;
-        out.height = h;
-        // In memory: some browsers can't copy Dolphin's canvas to one on the GPU, and
-        // leave it empty.
-        const ctx = out.getContext('2d', { willReadFrequently: true });
-        if (!ctx) return null;
-        ctx.imageSmoothingEnabled = false;
-        const pixels = filled || canCopyWebGL() ? null
-            : readWebGL(source, Math.round(sx), Math.round(sy), Math.round(sw), Math.round(sh));
-        if (pixels) ctx.drawImage(pixels, 0, 0, w, h);
-        else ctx.drawImage(source, sx, sy, sw, sh, 0, 0, w, h);
-        return out;
-    } catch {
-        return null;
+        const png = await canvasToPng(snapshot);
+        // The save may have been deleted meanwhile.
+        if (png && getSlotKeys(name, kind).includes(key)) await putThumbnail(key, png);
+    } catch (e) {
+        console.error("storing a save's cover failed:", e);
     }
-}
-
-function canvasToPng(canvas: HTMLCanvasElement): Promise<Blob | null> {
-    return new Promise(resolve => {
-        try { canvas.toBlob(resolve, 'image/png'); }
-        catch { resolve(null); }
-    });
-}
-
-/** Run after save I/O finishes and a couple of frames have rendered (avoids hitching). */
-function deferThumbnailEncode(task: () => void): void {
-    const run = () => { afterPaint(task); };
-    if (typeof requestIdleCallback !== 'undefined') requestIdleCallback(run, { timeout: 3000 });
-    else setTimeout(run, 0);
-}
-
-async function encodeAndPersistThumbnail(
-    key: string,
-    gameName: string,
-    snapshot: HTMLCanvasElement,
-): Promise<void> {
-    const aspect = snapshot.width / snapshot.height;
-    const png = await canvasToPng(snapshot);
-    let url: string | null = null;
-    if (png) {
-        try { url = await putStateThumbnail(key, png, aspect); }
-        catch { /* still notify so UI leaves pending state */ }
-    }
-    dispatchThumbnail({
-        gameName, key, phase: 'ready',
-        thumbnail: url,
-        coverAspect: url ? aspect : getCoverAspect(key),
-    });
-}
-
-/**
- * Give a slot its cover. The encode waits for a quiet moment in the game;
- * `onExit` it runs straight away and is awaited, since the page is about to
- * reload and a deferred callback wouldn't fire in time.
- */
-export async function saveStateThumbnail(
-    key: string,
-    gameName: string,
-    snapshot: HTMLCanvasElement | null,
-    onExit: boolean,
-): Promise<void> {
-    if (!snapshot) return;
-    dispatchThumbnail({ gameName, key, phase: 'pending' });
-    if (onExit) await encodeAndPersistThumbnail(key, gameName, snapshot);
-    else deferThumbnailEncode(() => { void encodeAndPersistThumbnail(key, gameName, snapshot); });
+    pendingCovers.delete(key);
+    listChanges.emit(name);
 }
 
 function getTimestamp(key: string): Date | null {
@@ -529,13 +352,6 @@ function hashBytes(bytes: Uint8Array, kind: SaveKind): string {
     return `${bytes.length}:w:${h >>> 0}`;
 }
 
-/** Record a slot's fingerprint, and return it. */
-function stampHash(key: string, bytes: Uint8Array, kind: SaveKind): string {
-    const hash = hashBytes(bytes, kind);
-    saveString(STATE_HASH_PREFIX + key, hash);
-    return hash;
-}
-
 /**
  * Fingerprints of every stored slot. Hashes are recorded in localStorage when a
  * state is written, so the common case reads no state files at all — important
@@ -554,13 +370,12 @@ async function slotHashes(gameName: string, kind: SaveKind): Promise<Set<string>
     for (const key of missing) {
         const bytes = await getStateBytes(key, kind);
         if (!bytes) continue;
-        hashes.add(stampHash(key, bytes, kind));
+        const hash = hashBytes(bytes, kind);
+        saveString(STATE_HASH_PREFIX + key, hash);
+        hashes.add(hash);
     }
     return hashes;
 }
-
-export const isStateDuplicate = async (gameName: string, incoming: Uint8Array, kind: SaveKind = 'state'): Promise<boolean> =>
-    (await slotHashes(gameName, kind)).has(hashBytes(incoming, kind));
 
 /** True when every byte is the same — a battery save the game never wrote to
  *  (cores fill fresh save RAM with 0x00 or 0xFF). Not worth keeping. */
@@ -571,10 +386,7 @@ export function isBlankSave(bytes: Uint8Array): boolean {
 }
 
 export async function deleteAllStates(gameName: string): Promise<void> {
-    await Promise.all((Object.keys(KINDS) as SaveKind[]).map(async kind => {
-        await commitManifest(gameName, EMPTY_MANIFEST, kind);
-        removeKey(manifestKey(gameName, kind));
-    }));
+    await Promise.all((Object.keys(KINDS) as SaveKind[]).map(kind => commitSlots(gameName, kind, [])));
 }
 
 async function fetchKind(gameName: string, kind: SaveKind): Promise<SaveState[]> {
@@ -585,10 +397,11 @@ async function fetchKind(gameName: string, kind: SaveKind): Promise<SaveState[]>
             kind,
             savedAt: getTimestamp(key),
             thumbnail: await getThumbnailUrl(key),
+            coverPending: pendingCovers.has(key),
             coverAspect: getCoverAspect(key),
         };
     }));
-    return rows.filter((r): r is SaveState => r !== null).reverse();
+    return rows.filter(r => r !== null).reverse();
 }
 
 /** List a game's states and save files, newest first. Only checks that each
@@ -601,10 +414,8 @@ export async function fetchStates(gameName: string): Promise<SaveState[]> {
     return [...states, ...saves].sort((a, b) => time(b) - time(a));
 }
 
-export async function removeState(key: string, gameName: string, kind: SaveKind): Promise<void> {
-    const m = getManifest(gameName, kind);
-    await commitManifest(gameName, { ...m, slots: m.slots.filter(s => s !== key) }, kind);
-}
+export const removeState = (gameName: string, { key, kind }: SlotRef): Promise<void> =>
+    commitSlots(gameName, kind, getSlotKeys(gameName, kind).filter(k => k !== key));
 
 const BUNDLE_STATE_ENTRY = 'state.bin';
 const BUNDLE_THUMB_ENTRY = 'thumb.png';
@@ -644,20 +455,15 @@ async function unpackImportFile(file: File): Promise<{ kind: SaveKind; data: Uin
 }
 
 /** Import a save state (raw or bundle) or a save file (by extension, e.g.
- *  .sav/.srm/.gci). Resolves to the kind it was stored as. */
-export async function importState(gameName: string, file: File): Promise<SaveKind> {
-    const { kind, data: incoming, thumbnail } = await unpackImportFile(file);
-    if (await isStateDuplicate(gameName, incoming, kind)) throw new Error('duplicate');
-
-    const key = `${gameName}${dataExt(kind)}_imported_${Date.now()}`;
-    if (!await putStateBytes(key, incoming, kind)) throw new Error('state storage unavailable');
-
-    const m = getManifest(gameName, kind);
-    await commitManifest(gameName, { ...m, slots: withSlot(m, key) }, kind);
-    stampSlot(key, new Date(file.lastModified || Date.now()));
+ *  .sav/.srm/.gci). Resolves to the kind it was stored as, or null for a duplicate. */
+export async function importState(gameName: string, file: File): Promise<SaveKind | null> {
+    const { kind, data, thumbnail } = await unpackImportFile(file);
+    const slot = await storeSave(gameName, { kind, bytes: data, savedAt: new Date(file.lastModified || Date.now()) });
+    if (!slot) return null;
     if (thumbnail) {
-        const aspect = await measureImageAspect(thumbnail);
-        await putStateThumbnail(key, thumbnail, aspect ?? DEFAULT_COVER_ASPECT);
+        setCoverAspect(slot.key, await measureImageAspect(thumbnail) ?? DEFAULT_COVER_ASPECT);
+        await putThumbnail(slot.key, thumbnail);
+        listChanges.emit(gameName);
     }
     return kind;
 }
@@ -679,7 +485,7 @@ function triggerDownload(blob: Blob, filename: string): void {
     URL.revokeObjectURL(url);
 }
 
-export async function downloadState(gameName: string, key: string, savedAt: Date | null, kind: SaveKind): Promise<void> {
+export async function downloadState(gameName: string, { key, kind, savedAt }: SaveState): Promise<void> {
     if (kind === 'save') {
         // Raw, under the name emulators look for next to the ROM. GameCube, Wii
         // and 3DS saves are zips of a game's files (SaveFiles).

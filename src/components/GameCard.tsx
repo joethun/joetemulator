@@ -6,6 +6,7 @@ import { Game } from '@/types';
 import { getSystemAspectRatio } from '@/lib/constants';
 import { tilt } from '@/lib/tilt';
 import type { GameTab } from '@/hooks/useGameRoute';
+import { usePresence } from '@/hooks/usePresence';
 import { useTilePress } from '@/hooks/useTilePress';
 import { useCover } from '@/lib/cover-storage';
 import { FlyingDots, ProgressBar } from '@/components/emulator/shared';
@@ -20,10 +21,13 @@ interface GameCardProps extends GameTileHandlers {
     game: Game;
 }
 
-const UploadOverlay = memo(({ progress, isComplete }: { progress?: number; isComplete?: boolean }) => {
+/** As long as the overlay's transition below. */
+const UPLOAD_FADE_MS = 300;
+
+const UploadOverlay = memo(({ progress, isClosing }: { progress?: number; isClosing: boolean }) => {
     const pct = Math.round(progress ?? 0);
     return (
-        <div className={`absolute inset-x-0 bottom-0 z-10 px-3 pt-2.5 pb-3 bg-page/90 transition-opacity duration-300 ${isComplete ? 'opacity-0' : 'opacity-100'}`}>
+        <div className={`absolute inset-x-0 bottom-0 z-10 px-3 pt-2.5 pb-3 bg-page/90 transition-opacity duration-300 ${isClosing ? 'opacity-0' : 'opacity-100'}`}>
             <div className="flex items-baseline justify-between gap-2 mb-2 text-sm">
                 <span className="lowercase">uploading</span>
                 <span className="tabular-nums text-subtle">{pct}%</span>
@@ -40,7 +44,8 @@ UploadOverlay.displayName = 'UploadOverlay';
  * right-click (or a long press) opens the game's page.
  */
 export const GameCard = memo(({ game, onOpen, onPlay }: GameCardProps) => {
-    const isUploading = typeof game.progress === 'number';
+    const isUploading = game.progress !== undefined;
+    const upload = usePresence(isUploading && game, UPLOAD_FADE_MS);
     const { src: coverSrc, onError } = useCover(game.coverArt);
     // A custom cover's object URL resolves asynchronously; render nothing until
     // it does, as while an auto cover is loading.
@@ -64,7 +69,7 @@ export const GameCard = memo(({ game, onOpen, onPlay }: GameCardProps) => {
             className={`pad-hover tile-frame relative overflow-hidden w-full select-none [-webkit-touch-callout:none] ${isUploading ? 'pointer-events-none' : ''} ${hasArt || coverPending ? 'bg-surface' : 'bg-accent text-on-accent'}`}
             style={{ aspectRatio: getSystemAspectRatio(game.genre) }}
         >
-            {isUploading && <UploadOverlay progress={game.progress} isComplete={game.isComplete} />}
+            {upload.shown && <UploadOverlay progress={upload.shown.progress} isClosing={upload.isClosing} />}
 
             {coverPending ? (
                 !isUploading && <FlyingDots className="absolute inset-x-0 bottom-4" />

@@ -1,6 +1,6 @@
 import { CORES_REQUIRING_JSPI } from '@/lib/ra/cores';
 import { PCSX2_ASSETS } from '@/lib/ra/pcsx2';
-import type { CoreInfo, ModuleFactory, ResolvedCore } from '@/lib/ra/types';
+import type { CoreInfo, LoadedCore, ModuleFactory } from '@/lib/ra/types';
 import { once } from '@/lib/utils';
 
 interface SevenZipFS {
@@ -20,20 +20,6 @@ declare global {
         SevenZip?: SevenZipFactory;
     }
 }
-
-const SCRIPT_MARK = 'data-ra-core-script';
-
-// Blob URLs handed out for the core's JS + wasm. Revoked together on dispose so
-// pthread workers (which capture `_scriptName` = the JS blob URL) keep working
-// for the lifetime of the session.
-const liveBlobUrls = new Set<string>();
-
-// CoreInfo by libretroName, populated as cores are extracted. Read by the
-// LicensePanel so it doesn't need to refetch and re-decompress the archive
-// just to surface a repo URL.
-const coreInfoByName = new Map<string, CoreInfo>();
-export const getCachedCoreInfo = (libretroName: string): CoreInfo | undefined =>
-    coreInfoByName.get(libretroName);
 
 const hasWebGL2 = (): boolean => {
     try { return !!document.createElement('canvas').getContext('webgl2'); }
@@ -73,18 +59,23 @@ async function fetchBytes(url: string): Promise<ArrayBuffer> {
     return res.arrayBuffer();
 }
 
-/** Side-load a classic script (once per page) and resolve with the global it defines. */
-export function loadGlobalScript<K extends keyof Window>(src: string, name: K): Promise<NonNullable<Window[K]>> {
+/** Run a classic script. */
+function runScript(src: string): Promise<void> {
     return new Promise((resolve, reject) => {
-        if (window[name]) { resolve(window[name]); return; }
         const script = document.createElement('script');
         script.src = src;
-        script.onload = () => window[name]
-            ? resolve(window[name])
-            : reject(new Error(`${src} loaded but did not expose ${String(name)}`));
+        script.onload = () => resolve();
         script.onerror = () => reject(new Error(`Failed to load ${src}`));
-        document.head.appendChild(script);
+        document.head.append(script);
     });
+}
+
+/** Side-load a classic script (once per page) and resolve with the global it defines. */
+export async function loadGlobalScript<K extends keyof Window>(src: string, name: K): Promise<NonNullable<Window[K]>> {
+    if (!window[name]) await runScript(src);
+    const value = window[name];
+    if (!value) throw new Error(`${src} loaded but did not expose ${String(name)}`);
+    return value;
 }
 
 /** Extract a 7z (or any format 7zz reads) archive's top-level files in memory. */
@@ -102,51 +93,11 @@ export async function extractArchive(archive: Uint8Array): Promise<Map<string, U
 
     const out = new Map<string, Uint8Array>();
     for (const name of sevenZip.FS.readdir('/')) {
-        if (name === '.' || name === '..' || name === archiveName) continue;
-        try {
-            const stat = sevenZip.FS.stat(name);
-            if (!sevenZip.FS.isFile(stat.mode)) continue;
+        if (name !== archiveName && sevenZip.FS.isFile(sevenZip.FS.stat(name).mode)) {
             out.set(name, sevenZip.FS.readFile(name, { encoding: 'binary' }));
-        } catch { /* directory entries that aren't readable as files */ }
+        }
     }
     return out;
-}
-
-function makeBlobUrl(bytes: Uint8Array, type: string): string {
-    // Copy into a fresh ArrayBuffer — Emscripten's HEAPU8 view is backed by a
-    // SharedArrayBuffer, which Blob refuses.
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    const url = URL.createObjectURL(new Blob([copy.buffer], { type }));
-    liveBlobUrls.add(url);
-    return url;
-}
-
-// Load the core script via a blob URL (matching EmulatorJS). Cores capture
-// `document.currentScript.src` as `_scriptName` and reuse it to spawn pthread
-// workers — pointing the tag at a same-origin /cores/… URL works on
-// most browsers, but on ChromeOS the subsequent Worker fetch can hang under
-// COEP/service-worker mediation. A blob URL sidesteps both.
-function injectScript(blobUrl: string, sourceUrl: string): Promise<ModuleFactory> {
-    return new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = blobUrl;
-        script.setAttribute(SCRIPT_MARK, '1');
-        script.onload = () => {
-            const factory = window.EJS_Runtime;
-            window.EJS_Runtime = undefined;
-            if (typeof factory !== 'function') reject(new Error('Core script did not expose EJS_Runtime'));
-            else resolve(factory);
-        };
-        script.onerror = () => reject(new Error(`Failed to load ${sourceUrl}`));
-        document.head.appendChild(script);
-    });
-}
-
-export function disposeCoreScripts(): void {
-    document.querySelectorAll(`script[${SCRIPT_MARK}]`).forEach(s => s.remove());
-    for (const url of liveBlobUrls) URL.revokeObjectURL(url);
-    liveBlobUrls.clear();
 }
 
 const PCSX2_INFO: CoreInfo = {
@@ -157,18 +108,16 @@ const PCSX2_INFO: CoreInfo = {
 };
 
 /** PCSX2 comes as plain files, which its workers load by URL, rather than as an archive. */
-async function loadPCSX2(): Promise<ResolvedCore> {
-    const moduleFactory = await loadGlobalScript(`${PCSX2_ASSETS}pcsx2-wasm.js`, 'PCSX2');
-    coreInfoByName.set('pcsx2', PCSX2_INFO);
-    return { libretroName: 'pcsx2', coreInfo: PCSX2_INFO, moduleFactory, locateFile: file => PCSX2_ASSETS + file };
-}
+const loadPCSX2 = async (): Promise<LoadedCore> => ({
+    info: PCSX2_INFO,
+    moduleFactory: await loadGlobalScript(`${PCSX2_ASSETS}pcsx2-wasm.js`, 'PCSX2'),
+    locateFile: file => PCSX2_ASSETS + file,
+    dispose: () => { /* it stays for the next game */ },
+});
 
-export async function loadCore(
-    libretroName: string,
-    onProgress?: (msg: string) => void,
-): Promise<ResolvedCore> {
+/** Get a core's files. Throws when this browser can't run it. */
+export async function loadCore(libretroName: string): Promise<LoadedCore> {
     assertCanRun(libretroName);
-    onProgress?.(`Loading ${libretroName}…`);
     if (libretroName === 'pcsx2') return loadPCSX2();
 
     const archiveUrl = `/cores/${libretroName}-thread-wasm.data`;
@@ -176,37 +125,28 @@ export async function loadCore(
     load7z().catch(() => {});
     const files = await extractArchive(new Uint8Array(await fetchBytes(archiveUrl)));
 
-    const coreJsonBytes = files.get('core.json');
-    if (!coreJsonBytes) throw new Error(`core.json missing in ${archiveUrl}`);
-    const coreInfo = JSON.parse(new TextDecoder().decode(coreJsonBytes)) as CoreInfo;
-
-    // The payload is usually named after coreInfo.name, but not always: the
-    // beetle_vb archives ship mednafen_vb_libretro.*. Prefer the manifest name,
-    // then fall back to whatever single *_libretro.<ext> the archive contains.
-    const payload = (ext: string): Uint8Array => {
-        const named = files.get(`${coreInfo.name}_libretro.${ext}`);
-        if (named) return named;
-        const suffix = `_libretro.${ext}`;
-        for (const [name, bytes] of files) {
-            if (name.endsWith(suffix)) return bytes;
-        }
-        throw new Error(`no *${suffix} in ${archiveUrl}`);
+    // By their endings, as the rest of their names isn't always the core's.
+    const urlOf = (ending: string, type: string): string => {
+        const name = [...files.keys()].find(n => n.endsWith(ending));
+        if (!name) throw new Error(`no *${ending} in ${archiveUrl}`);
+        return URL.createObjectURL(new Blob([files.get(name) as Uint8Array<ArrayBuffer>], { type }));
     };
+    const infoBytes = files.get('core.json');
+    if (!infoBytes) throw new Error(`core.json missing in ${archiveUrl}`);
 
-    const jsBytes   = payload('js');
-    const wasmBytes = payload('wasm');
+    const wasmUrl = urlOf('_libretro.wasm', 'application/wasm');
+    // Cores start their threads from the URL they were run from. Theirs is a blob, as EmulatorJS
+    // has it: on ChromeOS, fetching a worker from /cores/ can hang under COEP and the service worker.
+    const scriptUrl = urlOf('_libretro.js', 'application/javascript');
+    await runScript(scriptUrl);
+    const moduleFactory = window.EJS_Runtime;
+    window.EJS_Runtime = undefined;
+    if (!moduleFactory) throw new Error(`${archiveUrl} did not expose EJS_Runtime`);
 
-    const wasmUrl    = makeBlobUrl(wasmBytes, 'application/wasm');
-    const jsBlobUrl  = makeBlobUrl(jsBytes,  'application/javascript');
-    const moduleFactory = await injectScript(jsBlobUrl, archiveUrl);
-
-    coreInfoByName.set(libretroName, coreInfo);
     return {
-        libretroName, coreInfo, moduleFactory,
-        locateFile: file => {
-            if (file.endsWith('.wasm')) return wasmUrl;
-            if (file.endsWith('.worker.js')) return wasmUrl.replace(/\.wasm$/, '.worker.js');
-            return file;
-        },
+        info: JSON.parse(new TextDecoder().decode(infoBytes)) as CoreInfo,
+        moduleFactory,
+        locateFile: file => file.endsWith('.wasm') ? wasmUrl : file,
+        dispose: () => [wasmUrl, scriptUrl].forEach(url => URL.revokeObjectURL(url)),
     };
 }

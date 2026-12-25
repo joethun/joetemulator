@@ -27,7 +27,6 @@ interface GamePageProps {
     onDelete: (game: Game) => void;
     onUploadCover: (gameId: number, image: File) => void;
     onResetCover: (gameId: number) => void;
-    onDuplicateError: (msg: string) => void;
     lastPlayedAt?: number;
     raEnabled: boolean;
     raHardcore: boolean;
@@ -40,7 +39,7 @@ interface GamePageProps {
  * the right (stacked on phones).
  */
 export const GamePage = memo(function GamePage({
-    game, tab, onTab, onBack, onPlay, onEdit, onDelete, onUploadCover, onResetCover, onDuplicateError,
+    game, tab, onTab, onBack, onPlay, onEdit, onDelete, onUploadCover, onResetCover,
     lastPlayedAt, raEnabled, raHardcore, saveStatesEnabled,
 }: GamePageProps) {
     const cover = useCover(game.coverArt);
@@ -123,7 +122,6 @@ export const GamePage = memo(function GamePage({
                             <SaveStatesPanel
                                 gameName={gameSaveName(game)}
                                 gameTitle={game.title}
-                                onDuplicateError={onDuplicateError}
                                 onLoad={slot => onPlay(game, slot)}
                                 loadLabel="Play from here"
                                 initialTab={saveStatesEnabled ? 'state' : 'save'}
