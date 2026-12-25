@@ -27,7 +27,7 @@ const LAYOUTS: Record<string, readonly [Layout | null, Layout]> = {
 
 /**
  * Keep the core to its touch screen. It would take a press beside it for one where the
- * screen was last touched: bringing up the pause button on a phone takes such a press.
+ * screen was last touched: bringing up the menu button on a phone takes such a press.
  * And a captured mouse could go on past the edges, where the core's cursor doesn't follow.
  * `option` gives the value of a core option. Returns a function that stops this.
  */

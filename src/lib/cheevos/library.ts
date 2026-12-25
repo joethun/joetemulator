@@ -1,6 +1,7 @@
 import { cheevos } from '@/lib/cheevos/client';
 import { unpackForHashing } from '@/lib/cheevos/archive';
 import { consoleIdFor } from '@/lib/cheevos/consoles';
+import { progressKey, saveNoProgress, saveProgress } from '@/lib/cheevos/progress';
 import { CHEEVOS_MESSAGE, cacheHash, getCachedHash, loadCredentials } from '@/lib/cheevos/store';
 import {
     RA_BUCKET, isWarningAchievement,
@@ -132,10 +133,14 @@ export async function fetchLibraryAchievements(game: Game, hardcore: boolean): P
         const hash = await hashGame(game, consoleId);
         if (!hash) return { kind: 'unsupported', message: "This game's files couldn't be identified for achievements." };
 
+        const key = progressKey(game.core!, game.fileName ?? '');
         const auth = { u: creds.username, t: creds.token };
         const sets = await raRequest<SetsResponse>({ r: 'achievementsets', ...auth, m: hash });
         if (isLoginError(sets)) return LOGIN_EXPIRED;
-        if (!sets.GameId) return { kind: 'unknown-game', message: CHEEVOS_MESSAGE.unknownGame };
+        if (!sets.GameId) {
+            saveNoProgress(key, hardcore);
+            return { kind: 'unknown-game', message: CHEEVOS_MESSAGE.unknownGame };
+        }
 
         const achievementsBySet = (sets.Sets ?? []).map(s => ({
             gameId: s.GameId ?? sets.GameId!,
@@ -143,7 +148,10 @@ export async function fetchLibraryAchievements(game: Game, hardcore: boolean): P
             achievements: (s.Achievements ?? []).filter(a => a.Flags === FLAG_PROMOTED && !isWarningAchievement({ id: a.ID })),
         })).filter(s => s.achievements.length);
         const all = achievementsBySet.flatMap(s => s.achievements);
-        if (!all.length) return { kind: 'no-achievements', message: CHEEVOS_MESSAGE.noAchievements };
+        if (!all.length) {
+            saveNoProgress(key, hardcore);
+            return { kind: 'no-achievements', message: CHEEVOS_MESSAGE.noAchievements };
+        }
 
         // Unlocks are per game id (subsets have their own).
         const unlockLists = await Promise.all([...new Set(achievementsBySet.map(s => s.gameId))].map(gameId =>
@@ -162,19 +170,16 @@ export async function fetchLibraryAchievements(game: Game, hardcore: boolean): P
         ].filter(b => b.achievements.length);
 
         const sum = (list: SetAchievement[]) => list.reduce((n, a) => n + a.Points, 0);
-        return {
-            kind: 'ok',
-            gameId: sets.GameId,
-            buckets,
-            summary: {
-                title: sets.Title ?? game.title,
-                badgeUrl: sets.ImageIconUrl ?? null,
-                unlocked: unlocked.length,
-                total: all.length,
-                pointsUnlocked: sum(unlocked),
-                pointsTotal: sum(all),
-            },
+        const summary = {
+            title: sets.Title ?? game.title,
+            badgeUrl: sets.ImageIconUrl ?? null,
+            unlocked: unlocked.length,
+            total: all.length,
+            pointsUnlocked: sum(unlocked),
+            pointsTotal: sum(all),
         };
+        saveProgress(key, summary, buckets, hardcore);
+        return { kind: 'ok', gameId: sets.GameId, buckets, summary };
     } catch (e) {
         console.error('library achievements failed:', e);
         return { kind: 'error', message: e instanceof Error ? e.message : 'Could not load achievements.' };

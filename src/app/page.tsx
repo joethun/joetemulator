@@ -2,6 +2,7 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useGameLibrary } from '@/hooks/useGameLibrary';
+import { Boxes3D } from '@/lib/boxes';
 import { gameSaveName } from '@/lib/utils';
 import { accentCss } from '@/lib/theme';
 import { useLastPlayed } from '@/lib/recent';
@@ -11,9 +12,12 @@ import { useAppSettings } from '@/hooks/useAppSettings';
 import { useGameList } from '@/hooks/useGameList';
 import { useEmulator } from '@/hooks/useEmulator';
 import { usePageHandlers } from '@/hooks/usePageHandlers';
+import { usePlayTimer } from '@/hooks/usePlayTimer';
 import { useGameRoute, useHubRoute, type GameTab } from '@/hooks/useGameRoute';
 import { HubHeader, AppBar, LIBRARY_SEARCH_ID } from '@/components/HubHeader';
-import { LibraryHub, type RecentGame } from '@/components/LibraryHub';
+import { DuckVisit } from '@/components/DuckPicker';
+import type { RecentGame } from '@/components/dashboard/Dashboard';
+import { LibraryHub } from '@/components/LibraryHub';
 import { GamePage } from '@/components/GamePage';
 import { SettingsPage } from '@/components/SettingsView';
 import { AlertHost } from '@/components/Alert';
@@ -41,6 +45,10 @@ export default function Home() {
     /** The element dragged files were last over. */
     const dragOver = useRef<EventTarget | null>(null);
 
+    /** The game the duck picked, until it has said so on that game's page. */
+    const [picked, setPicked] = useState<number | null>(null);
+    const lastPicked = useRef<number | null>(null);
+
     const openGame = route.gameId != null ? lib.games.find(g => g.id === route.gameId) : undefined;
 
     // Screens in order: library, settings, a game's page. Moving forward slides
@@ -55,6 +63,7 @@ export default function Home() {
         setNavDir(rank >= shown.rank ? 1 : -1);
         setTabSwitched(!openGame && !shown.screen.startsWith('game-'));
         setShown({ screen, rank });
+        if (!openGame) setPicked(null);
     }
     const enterStyle = { '--enter-x': `${navDir * 60}px` } as React.CSSProperties;
 
@@ -90,11 +99,12 @@ export default function Home() {
         return () => window.removeEventListener('keydown', onKeyDown);
     }, []);
 
+    const { game: running, phase, paused } = session.status;
+    const runningGame = running ? lib.games.find(g => gameSaveName(g) === running) : undefined;
+    usePlayTimer(runningGame?.id, phase === 'running' && !paused);
+
     if (!settings.isHydrated)
         return <div className="min-h-screen bg-page" />;
-
-    const { game: running } = session.status;
-    const runningGame = running ? lib.games.find(g => gameSaveName(g) === running) : undefined;
 
     const recent: RecentGame[] = lib.games
         .filter(g => lastPlayed[g.id])
@@ -129,12 +139,23 @@ export default function Home() {
     // function would be a new one on every keystroke in the search box.
     const openTile = (game: Game, tab?: GameTab) => route.openGame(game.id, tab);
 
+    // Any game but the last one picked, unless it's the only one. Not if one was started while the duck was thinking.
+    const pickGame = () => {
+        if (session.status.phase !== 'idle') return;
+        const others = lib.games.filter(g => g.id !== lastPicked.current);
+        const choices = others.length ? others : lib.games;
+        const { id } = choices[Math.floor(Math.random() * choices.length)];
+        lastPicked.current = id;
+        setPicked(id);
+        route.openGame(id);
+    };
+
     const deleteFromPage = async (game: Game) => {
         if (await h.handleDeleteGame(game)) route.closeGame();
     };
 
     return (
-        <>
+        <Boxes3D value={settings.boxes3d}>
             <style dangerouslySetInnerHTML={{ __html: accentCss(settings.accent) }} />
 
             <div
@@ -174,6 +195,7 @@ export default function Home() {
                             search={search}
                             onSearch={setSearch}
                             onAddGame={handleAddGame}
+                            onPickGame={lib.games.length ? pickGame : undefined}
                         />
                         <main
                             key={hub.view}
@@ -188,7 +210,9 @@ export default function Home() {
                                     count={view.count}
                                     groups={view.groups}
                                     searchQuery={search}
+                                    games={lib.games}
                                     recent={recent}
+                                    achievements={{ enabled: settings.raEnabled, hardcore: settings.raHardcore }}
                                     onOpen={openTile}
                                     onPlay={handlePlay}
                                     onAddGame={handleAddGame}
@@ -201,6 +225,8 @@ export default function Home() {
                     </div>
                 )}
             </div>
+
+            {openGame && openGame.id === picked && <DuckVisit onDone={() => setPicked(null)} />}
 
             <DropOverlay visible={dragging} />
 
@@ -217,6 +243,6 @@ export default function Home() {
                     onPick={h.handlePickSystem}
                 />
             )}
-        </>
+        </Boxes3D>
     );
 }

@@ -8,7 +8,6 @@ import type { AppSettings } from '@/hooks/useAppSettings';
 import { BiosSettings } from '@/components/BiosSettings';
 import { RetroAchievementsSettings } from '@/components/cheevos/RetroAchievementsSettings';
 import { NavCard } from '@/components/emulator/shared';
-import { PixelDuck } from '@/components/PixelDuck';
 import { ThemeGrid } from '@/components/ThemeGrid';
 import { Pivot } from '@/components/Pivot';
 import { SETTINGS_SECTIONS, type SettingsSection } from '@/hooks/useGameRoute';
@@ -43,11 +42,18 @@ export function SettingsPage({ settings, section, onSection }: SettingsPageProps
         <div className="px-5 md:px-12 pb-10 md:pb-16 max-w-3xl">
             <Pivot items={SECTIONS} active={section} onSelect={onSection} ariaLabel="Settings sections" className="mb-6 md:mb-8" />
             <div key={section} className="metro-enter">
-                {section === 'theme' && (
-                    <ThemeGrid
-                        accent={settings.accent}
-                        onSelectAccent={settings.setAccent}
-                    />
+                {section === 'appearance' && (
+                    <>
+                        <SettingsCard
+                            title="3D boxes"
+                            description="Show games in their boxes, which turn as you move over them. Turn this off for flat covers."
+                            checked={settings.boxes3d} onToggle={() => settings.setBoxes3d(!settings.boxes3d)}
+                        />
+                        <ThemeGrid
+                            accent={settings.accent}
+                            onSelectAccent={settings.setAccent}
+                        />
+                    </>
                 )}
                 {section === 'saves' && <SaveSettings settings={settings} />}
                 {section === 'bios' && <BiosSettings />}
@@ -119,18 +125,9 @@ SaveSettings.displayName = 'SaveSettings';
 
 function About() {
     return (
-        <div className="start-tile">
-            <div className="flex items-start sm:items-center gap-4 pb-6">
-                <span className="w-16 h-16 bg-accent flex items-center justify-center shrink-0 duck-hover">
-                    <PixelDuck scale={3} />
-                </span>
-                <div>
-                    <p className="text-2xl font-light">Joe T Emulator</p>
-                    <p className="text-sm text-subtle">Games, covers and saves never leave your browser.</p>
-                </div>
-            </div>
+        <div>
             {LINKS.map((link, i) => (
-                <NavCard key={link.href} idx={i + 1} title={link.title} subtitle={link.subtitle} href={link.href} trailingIcon={ExternalLink} />
+                <NavCard key={link.href} idx={i} title={link.title} subtitle={link.subtitle} href={link.href} trailingIcon={ExternalLink} />
             ))}
         </div>
     );

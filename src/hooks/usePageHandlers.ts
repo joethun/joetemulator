@@ -8,6 +8,7 @@ import { getCorePref } from '@/lib/ra/cores';
 import { getGameDiscs } from '@/lib/rom-storage';
 import { saveCustomCover } from '@/lib/cover-storage';
 import { gameSaveName } from '@/lib/utils';
+import { forgetPlayTime } from '@/lib/play-time';
 import { forgetPlayed, markPlayed } from '@/lib/recent';
 import type { SlotRef } from '@/lib/savestates';
 import { showAlert } from '@/components/Alert';
@@ -78,6 +79,7 @@ export function usePageHandlers({ lib, files, settings, session }: Deps) {
         if (!ok) return false;
         await lib.deleteGame(game);
         forgetPlayed(game.id);
+        forgetPlayTime(game.id);
         return true;
     };
 

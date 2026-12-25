@@ -23,7 +23,7 @@ export const DiscsPanel = memo(({ getDiscInfo, onSetDisc }: DiscsPanelProps) => 
     };
 
     return (
-        <div className="start-tile-sm grid grid-cols-2 sm:grid-cols-4 gap-2 max-w-[40rem]">
+        <div className="start-tile-sm grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-2">
             {Array.from({ length: info.count }, (_, i) => {
                 const active = i === info.current;
                 return (
@@ -33,7 +33,7 @@ export const DiscsPanel = memo(({ getDiscInfo, onSetDisc }: DiscsPanelProps) => 
                         onClick={() => handleSelect(i)}
                         aria-pressed={active}
                         aria-label={`Disc ${i + 1}${active ? ', in the drive' : ''}`}
-                        className={`relative aspect-square p-3 flex flex-col justify-between text-left transition-colors metro-enter ${active ? 'bg-accent text-on-accent' : 'pad-hover bg-surface hover:bg-hover pad-focus:bg-hover'}`}
+                        className={`relative h-40 p-3 flex flex-col justify-between text-left transition-colors metro-enter ${active ? 'bg-accent text-on-accent' : 'pad-hover bg-surface hover:bg-hover pad-focus:bg-hover'}`}
                         style={{ animationDelay: stagger(i) }}
                     >
                         <span className="text-xs font-semibold uppercase tracking-[0.08em] opacity-80">{active ? 'in the drive' : 'disc'}</span>

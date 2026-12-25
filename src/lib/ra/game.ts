@@ -208,9 +208,14 @@ export class GameController {
     /** The core draws in software, which is slow, for lack of WebGPU. */
     get slowVideo(): boolean { return false; }
 
-    /** Copy the picture for a save's thumbnail. See snapshotCover. */
+    /** Copy the picture, for a save's thumbnail or while it's paused. See snapshotCover. Null if that fails: saving and pausing can do without. */
     snapshot(): HTMLCanvasElement | null {
-        return snapshotCover(this.videoCanvas, this.getDisplayAspect(), this.fillsCanvas);
+        try {
+            return snapshotCover(this.videoCanvas, this.getDisplayAspect(), this.fillsCanvas);
+        } catch (e) {
+            console.error("copying the game's picture failed:", e);
+            return null;
+        }
     }
 
     /** Raw EmulatorJS core-options dump. Returns '' if the core hasn't exported the function. */

@@ -76,6 +76,7 @@ export function useEmulator() {
         actions: {
             pause: () => sessionRef.current?.pause(),
             resume: () => sessionRef.current?.resume(),
+            getPicture: () => sessionRef.current?.picture ?? null,
             requestPause: () => sessionRef.current?.requestPause() ?? false,
             saveState: () => sessionRef.current?.saveState(),
             loadState: (slot?: SlotRef) => {

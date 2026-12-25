@@ -1,13 +1,13 @@
 'use client';
 
-import type { ReactNode } from 'react';
-import { ANALOG_BASE, type GamepadSource } from '@/lib/ra/input';
+import type { CSSProperties, ReactNode } from 'react';
+import type { Part } from '@/lib/ra/controller-shapes';
+import type { GamepadSource } from '@/lib/ra/input';
 import { stagger } from '@/components/emulator/shared';
 
 export interface PadButton {
     id: number;
     label: string;
-    group?: string;
 }
 
 /** What a tile shows and does for one button. */
@@ -19,141 +19,124 @@ interface TileState {
     onClear: () => void;
 }
 
-type Cluster = 'dpad' | 'face' | 'lstick' | 'rstick';
-
-// Where each RetroPad button sits on a modern controller: a cell in a 3x3
-// cluster (column, row). Every system's buttons map onto the RetroPad, so the
-// layout shows where a button lands on the pad you're binding to.
-const SPOTS: Record<number, { cluster: Cluster; col: number; row: number }> = {
-    4: { cluster: 'dpad', col: 2, row: 1 },
-    6: { cluster: 'dpad', col: 1, row: 2 },
-    7: { cluster: 'dpad', col: 3, row: 2 },
-    5: { cluster: 'dpad', col: 2, row: 3 },
-    9: { cluster: 'face', col: 2, row: 1 },
-    1: { cluster: 'face', col: 1, row: 2 },
-    8: { cluster: 'face', col: 3, row: 2 },
-    0: { cluster: 'face', col: 2, row: 3 },
-    [ANALOG_BASE + 3]: { cluster: 'lstick', col: 2, row: 1 },
-    [ANALOG_BASE + 1]: { cluster: 'lstick', col: 1, row: 2 },
-    [ANALOG_BASE + 0]: { cluster: 'lstick', col: 3, row: 2 },
-    [ANALOG_BASE + 2]: { cluster: 'lstick', col: 2, row: 3 },
-    [ANALOG_BASE + 7]: { cluster: 'rstick', col: 2, row: 1 },
-    [ANALOG_BASE + 5]: { cluster: 'rstick', col: 1, row: 2 },
-    [ANALOG_BASE + 4]: { cluster: 'rstick', col: 3, row: 2 },
-    [ANALOG_BASE + 6]: { cluster: 'rstick', col: 2, row: 3 },
-};
-const SHOULDERS_LEFT = [12, 10];
-const SHOULDERS_RIGHT = [11, 13];
-const MIDDLE = [2, 3];
-const STICK_CLICKS = [14, 15];
-
 const ARROW: Record<string, string> = { UP: '↑', DOWN: '↓', LEFT: '←', RIGHT: '→' };
+const SHORT: Record<string, string> = {
+    TRIANGLE: '△', SQUARE: '□', CROSS: '✕', CIRCLE: '○',
+    'B (TRIGGER)': 'B', 'INSERT COIN': 'COIN', 'OPTION 1': 'OPT 1', 'OPTION 2': 'OPT 2', Microphone: 'MIC',
+};
 
-/** A tile's short name: arrows for directions, "1" for "BUTTON 1", and so on. */
+/** A tile's short name: arrows for directions, "1" for "BUTTON 1", what's printed on it. */
 function shortName(label: string): string {
     const dir = /(UP|DOWN|LEFT|RIGHT)$/.exec(label);
     if (dir) return ARROW[dir[1]];
     const numbered = /^BUTTON (\d+)/.exec(label);
     if (numbered) return numbered[1];
-    if (label === 'INSERT COIN') return 'COIN';
-    if (/^microphone$/i.test(label)) return 'MIC';
-    return label;
+    return SHORT[label] ?? label;
 }
 
-/** A direction cluster's caption from its labels: "STICK UP" → "stick", plain "UP" → the fallback. */
-function clusterCaption(buttons: PadButton[], fallback: string): string {
-    const label = buttons[0]?.label ?? '';
-    if (!/(UP|DOWN|LEFT|RIGHT)$/.test(label)) return fallback;
-    const prefix = label.replace(/\s*(UP|DOWN|LEFT|RIGHT)$/, '').trim();
-    return prefix ? prefix.toLowerCase() : fallback;
-}
+/** Tiles between two parts, at least. */
+const APART = 0.6;
+/** A tile and the gap after it, in rem: as big as the panel has room for, and as leaves everything this tall. */
+const SMALLEST = 2.5;
+const BIGGEST = 5.25;
+const HEIGHT = 27.25;
+/** Around what's in an outline, and for a name under it, in rem. */
+const PADDING = 1.25;
+const CAPTION = 1.5;
+
+const right = (p: Part) => Math.max(...[...p.spots.map(s => s.x + 1), ...p.screens.map(s => s.x + s.w)]);
+const bottom = (p: Part) => Math.max(...[...p.spots.map(s => s.y + 1), ...p.screens.map(s => s.y + s.h)]);
+const top = (p: Part) => Math.min(...[...p.spots, ...p.marks, ...p.screens].map(s => s.y));
+
+const tiles = (n: number) => `calc(${+n.toFixed(3)} * var(--tile))`;
+const place = ({ x, y, w = 1, h = 1 }: { x: number; y: number; w?: number; h?: number }, from: number): CSSProperties => ({
+    left: tiles(x), top: tiles(y - from), width: `calc(${w} * var(--tile) - 0.25rem)`, height: `calc(${h} * var(--tile) - 0.25rem)`,
+});
 
 interface ControllerLayoutProps {
     buttons: readonly PadButton[];
+    /** Where they are, from controller-shapes.ts. */
+    shape: readonly Part[];
     tile: (button: PadButton) => TileState;
 }
 
 /**
- * The bindable buttons laid out like a controller: shoulders along the top,
- * d-pad left, face buttons right, start and select between them, sticks
- * below. Anything that doesn't sit on a pad (a coin slot, a microphone) goes
- * in a row of its own.
+ * The bindable buttons, each where it is on the real controller. Its parts keep
+ * their shape and spread out over the width of the panel, which is the
+ * container it goes by. Where they don't fit side by side, as on a phone, they
+ * go under each other.
  */
-export function ControllerLayout({ buttons, tile }: ControllerLayoutProps) {
-    const byId = new Map(buttons.filter(b => b.group !== 'Other').map(b => [b.id, b]));
-    const other = buttons.filter(b => b.group === 'Other' || !(b.id in SPOTS || [...SHOULDERS_LEFT, ...SHOULDERS_RIGHT, ...MIDDLE, ...STICK_CLICKS].includes(b.id)));
-    const pick = (ids: number[]) => ids.map(id => byId.get(id)).filter((b): b is PadButton => !!b);
-    const inCluster = (c: Cluster) => [...byId.values()].filter(b => SPOTS[b.id]?.cluster === c);
+export function ControllerLayout({ buttons, shape, tile }: ControllerLayoutProps) {
+    const byId = new Map(buttons.map(b => [b.id, b]));
+    const placed = new Set(shape.flatMap(p => p.spots.map(s => s.id)));
+    const extra = buttons.filter(b => !placed.has(b.id));
+    // None of them should be missing from the shape, but it's better out of place than not there.
+    const parts: readonly Part[] = extra.length ? [...shape, { spots: extra.map(({ id }, x) => ({ id, x, y: 0 })), marks: [], screens: [] }] : shape;
+    const order = parts.flatMap(p => p.spots.map(s => s.id));
 
-    const left = pick(SHOULDERS_LEFT);
-    const right = pick(SHOULDERS_RIGHT);
-    // The order the tiles come in: by cluster, then the shoulders and the rest.
-    const order = [
-        ...inCluster('dpad'), ...inCluster('face'), ...pick(MIDDLE), ...inCluster('lstick'), ...inCluster('rstick'),
-        ...pick(STICK_CLICKS), ...left, ...right, ...other,
-    ];
-    const renderTile = (b: PadButton) => <ControlTile key={b.id} button={b} state={tile(b)} idx={order.indexOf(b)} />;
-    const renderCluster = (c: Cluster, fallback: string) => {
-        const items = inCluster(c);
-        if (!items.length) return null;
-        return (
-            <figure className="flex flex-col items-center gap-2">
-                <div className="grid grid-cols-[repeat(3,2.5rem)] grid-rows-[repeat(3,2.5rem)] sm:grid-cols-[repeat(3,4rem)] sm:grid-rows-[repeat(3,4rem)] gap-1">
-                    {items.map(b => (
-                        <div key={b.id} style={{ gridColumn: SPOTS[b.id].col, gridRow: SPOTS[b.id].row }}>
-                            {renderTile(b)}
-                        </div>
-                    ))}
-                </div>
-                <figcaption className="text-xs text-subtle lowercase">{clusterCaption(items, fallback)}</figcaption>
-            </figure>
-        );
-    };
-    const row = (items: PadButton[], caption?: string) => items.length ? (
-        <figure className="flex flex-col items-center gap-2">
-            <div className="flex gap-1">{items.map(renderTile)}</div>
-            {caption && <figcaption className="text-xs text-subtle lowercase">{caption}</figcaption>}
-        </figure>
-    ) : null;
-
-    const dpad = renderCluster('dpad', 'd-pad');
-    const face = renderCluster('face', 'buttons');
-    const middle = row(pick(MIDDLE));
-    const lstick = renderCluster('lstick', 'left stick');
-    const rstick = renderCluster('rstick', 'right stick');
-    const clicks = row(pick(STICK_CLICKS), 'stick clicks');
+    // Things of their own each have an outline, or else it's one around them all.
+    const several = parts.some(p => p.held);
+    const across = parts.reduce((sum, p) => sum + right(p), 0) + (parts.length - 1) * APART;
+    const down = Math.max(...parts.map(p => bottom(p) - (several ? top(p) : 0)));
+    const chrome = 2 * PADDING * (several ? parts.filter(p => p.held).length : 1) + 0.25;
+    const biggest = Math.min(BIGGEST, (HEIGHT - 2 * PADDING - (several ? CAPTION : 0)) / down);
+    // Under each other, there's still the widest to fit.
+    const smallest = `min(${SMALLEST}rem, (100cqw - ${2 * PADDING + 0.25}rem) / ${Math.max(...parts.map(right))})`;
+    /** Zero where the parts are under each other, and `size` where they're side by side. */
+    const abreast = (size: string) => `clamp(0px, (100cqw - ${across * SMALLEST + chrome}rem) * 9999, ${size})`;
 
     return (
-        // Framed like the body of a pad, so the clusters read as one controller.
-        <div className="flex flex-col gap-6 sm:gap-8 max-w-[44rem] border border-line px-3 py-5 sm:px-8 sm:py-8">
-            {(left.length > 0 || right.length > 0) && (
-                <div className="flex justify-between gap-4">
-                    {row(left, 'left shoulder') ?? <span />}
-                    {row(right, 'right shoulder') ?? <span />}
-                </div>
-            )}
-            {(dpad || face || middle) && (
-                <div className="grid grid-cols-2 sm:grid-cols-[auto_1fr_auto] items-center gap-x-4 gap-y-6">
-                    <div className="justify-self-start">{dpad}</div>
-                    <div className="order-3 col-span-2 sm:order-none sm:col-span-1 justify-self-center">{middle}</div>
-                    <div className="order-2 sm:order-none justify-self-end">{face}</div>
-                </div>
-            )}
-            {(lstick || rstick || clicks) && (
-                <div className="grid grid-cols-2 sm:grid-cols-[auto_1fr_auto] items-center gap-x-4 gap-y-6">
-                    <div className="justify-self-start">{lstick}</div>
-                    <div className="order-3 col-span-2 sm:order-none sm:col-span-1 justify-self-center">{clicks}</div>
-                    <div className="order-2 sm:order-none justify-self-end">{rstick}</div>
-                </div>
-            )}
-            {other.length > 0 && <div className="flex justify-start">{row(other, 'other')}</div>}
+        <div
+            className={`flex flex-wrap justify-evenly gap-y-6 ${several ? 'items-center' : 'items-start border border-line'}`}
+            style={{
+                '--tile': `clamp(${smallest}, (100cqw - ${chrome}rem) / ${+across.toFixed(3)}, ${biggest.toFixed(3)}rem)`,
+                columnGap: tiles(APART),
+                padding: several ? undefined : `${PADDING}rem`,
+            } as CSSProperties}
+        >
+            {parts.map((p, i) => {
+                const from = top(p);
+                const onlyScreen = !p.spots.length;
+                const size = { width: tiles(right(p)), height: tiles(bottom(p) - from) };
+                return (
+                    <figure key={i} className="flex flex-col items-center gap-2" style={several ? undefined : { marginTop: abreast(tiles(from)) }}>
+                        <div className={p.held ? 'border border-line' : ''} style={p.held ? { padding: `${PADDING}rem` } : undefined}>
+                            <div
+                                className={`relative ${onlyScreen ? 'overflow-hidden' : ''}`}
+                                style={onlyScreen ? { width: abreast(size.width), height: abreast(size.height) } : size}
+                            >
+                                {p.screens.map((s, k) => <div key={k} aria-hidden className="absolute border border-line" style={place(s, from)} />)}
+                                {p.marks.map(m => (
+                                    <span key={`${m.text}-${m.x}-${m.y}`} aria-hidden className="absolute flex items-center justify-center text-center text-subtle leading-tight" style={{ ...place(m, from), fontSize: 'max(0.55rem, calc(var(--tile) * 0.17))' }}>
+                                        {m.text}
+                                    </span>
+                                ))}
+                                {p.spots.map(s => {
+                                    const button = byId.get(s.id);
+                                    return button && (
+                                        <ControlTile key={s.id} button={button} name={s.name} state={tile(button)} idx={order.indexOf(s.id)} style={place(s, from)} />
+                                    );
+                                })}
+                            </div>
+                        </div>
+                        {p.name && <figcaption className="text-xs text-subtle">{p.name}</figcaption>}
+                    </figure>
+                );
+            })}
         </div>
     );
 }
 
+/** How big a name can be on a tile, by its longest word. */
+function nameSize(name: string): number {
+    const longest = Math.max(...name.split(/[ -]/).map(word => word.length));
+    return longest <= 2 ? 0.3 : longest === 3 ? 0.24 : longest <= 6 ? 0.18 : 0.155;
+}
+
 /** One button: its name over what it's bound to. Click to rebind, right-click (a controller's X) to clear. */
-function ControlTile({ button, state, idx }: { button: PadButton; state: TileState; idx: number }) {
-    const name = shortName(button.label);
+function ControlTile({ button, name = shortName(button.label), state, idx, style }: {
+    button: PadButton; name?: string; state: TileState; idx: number; style: CSSProperties;
+}) {
     const { binding, listening } = state;
     const look = listening
         ? 'bg-accent text-on-accent'
@@ -169,11 +152,11 @@ function ControlTile({ button, state, idx }: { button: PadButton; state: TileSta
             data-pad-x={binding ? 'clear' : undefined}
             aria-label={`${button.label}: ${listening ? 'waiting for input' : binding ?? 'unbound'}`}
             title={button.label}
-            className={`w-10 h-10 sm:w-16 sm:h-16 px-0.5 flex flex-col items-center justify-center gap-1 text-center transition-colors metro-enter ${look}`}
-            style={{ animationDelay: stagger(idx, 0.015) }}
+            className={`absolute px-0.5 flex flex-col items-center justify-center gap-1 text-center transition-colors metro-enter ${look}`}
+            style={{ ...style, animationDelay: stagger(idx, 0.015) }}
         >
-            <span className={`${name.length > 3 ? 'text-[9px] sm:text-xs' : 'text-sm sm:text-xl'} font-semibold leading-none`}>{name}</span>
-            <span className="text-[9px] sm:text-xs leading-none opacity-75 max-w-full break-all">
+            <span className="font-semibold leading-none" style={{ fontSize: `max(0.5rem, calc(var(--tile) * ${nameSize(name)}))` }}>{name}</span>
+            <span className="leading-none opacity-75 max-w-full break-all" style={{ fontSize: 'clamp(0.55rem, calc(var(--tile) * 0.19), 0.875rem)' }}>
                 {listening ? 'press…' : binding ?? 'none'}
             </span>
         </button>

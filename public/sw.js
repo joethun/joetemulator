@@ -3,7 +3,7 @@
 const CACHE_NAME = 'joetemulator-v3';
 const COVERS_CACHE = 'joetemulator-covers-v1';
 const PRECACHE_ASSETS = ['/', '/manifest.json'];
-const COVER_HOSTS = new Set(['raw.githubusercontent.com']);
+const COVER_HOSTS = new Set(['raw.githubusercontent.com', 'images.launchbox-app.com']);
 
 self.addEventListener('install', (event) => {
     event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_ASSETS)));

@@ -48,7 +48,7 @@ export const LicensePanel = memo(({ libretroCore, coreRepo }: LicensePanelProps)
     ];
 
     return (
-        <div className="start-tile-sm grid sm:grid-cols-2 gap-2 max-w-[48rem]">
+        <div className="start-tile-sm grid grid-cols-[repeat(auto-fill,minmax(min(17rem,100%),1fr))] gap-2">
             {entries.map((entry, idx) => {
                 const body = (
                     <>

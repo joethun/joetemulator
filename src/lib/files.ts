@@ -147,7 +147,7 @@ const LR_MAP: Record<string, string> = {
 };
 
 /** Libretro database/thumbnail system name for one of our system names. */
-const datSystem = (systemName: string) => LR_MAP[systemName] ?? systemName;
+export const datSystem = (systemName: string) => LR_MAP[systemName] ?? systemName;
 
 // Cache DAT JSON in memory — same system's DAT is only fetched once per session
 const datCache = new Map<string, Promise<Record<string, string>>>();

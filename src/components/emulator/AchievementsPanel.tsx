@@ -7,6 +7,7 @@ import type { RAAchievementBucket } from '@/lib/cheevos/types';
 import {
     AchievementsEmptyState, AchievementsView, type AchievementsEmptyKind,
 } from '@/components/cheevos/AchievementsView';
+import { RetroAchievementsPageButton } from '@/components/cheevos/RetroAchievementsPageButton';
 
 const readBuckets = (active: boolean): RAAchievementBucket[] => active ? cheevos.getAchievements() : [];
 
@@ -55,6 +56,7 @@ export const AchievementsPanel = memo(({ focusId }: { focusId?: number | null })
             buckets={snapshot.buckets}
             focusId={focusId}
             hardcore={hardcore}
+            action={<RetroAchievementsPageButton gameId={game.id} />}
             summary={{
                 title: game.title,
                 badgeUrl: game.badgeUrl,

@@ -23,7 +23,7 @@ const SAVE_WATCH_MS = 1000;
 const SAVE_SETTLE_TICKS = 2;
 
 const menuHotkey = createListeners();
-/** Hear when the pause-menu hotkey (key or pad button) is pressed in game. */
+/** Hear when the menu hotkey (key or pad button) is pressed in game. */
 export const subscribeMenuHotkey = menuHotkey.subscribe;
 
 /** A game to run, and how. */
@@ -118,6 +118,8 @@ export class GameSession {
     private cheevos: CheevosSession | null = null;
     private saveWatch: SaveWatch | null = null;
     private autoSaveTimer: ReturnType<typeof setInterval> | null = null;
+    /** What the game is paused on. Its canvas is wiped by a change of size, like going full screen, until it draws again. */
+    private still: HTMLCanvasElement | null = null;
 
     /** `onStatus` is called with every change, until the session is closed. */
     constructor(
@@ -273,7 +275,7 @@ export class GameSession {
                 kind: 'state', bytes, core: this.runtime.libretroName,
                 // Captured with the state so loading it restores achievement progress.
                 progress: this.cheevos?.serializeProgress(),
-                snapshot: gc.snapshot(),
+                snapshot: this.picture,
                 allowDuplicate: source !== 'auto',
                 leaving: source === 'exit',
             });
@@ -296,7 +298,7 @@ export class GameSession {
         try {
             const bytes = await gc.readSaveRAM();
             if (!bytes || isBlankSave(bytes)) return;
-            const snapshot = gc.snapshot();
+            const snapshot = this.picture;
             gc.flushSRAM();
             const slot = await storeSave(this.game.gameBaseName, { kind: 'save', bytes, snapshot, leaving });
             if (slot && !leaving) announceSaveEvent({ type: 'save', source: 'manual' });
@@ -374,8 +376,20 @@ export class GameSession {
 
     // ── controls and settings ───────────────────────────────────────────
 
-    pause(): void { this.runtime.pause(); this.patch({ paused: true }); }
-    resume(): void { this.runtime.resume(); this.patch({ paused: false }); }
+    pause(): void {
+        this.still = this.picture;
+        this.runtime.pause();
+        this.patch({ paused: true });
+    }
+
+    resume(): void {
+        this.still = null;
+        this.runtime.resume();
+        this.patch({ paused: false });
+    }
+
+    /** A copy of the game's picture. */
+    get picture(): HTMLCanvasElement | null { return this.still ?? this.runtime.controller?.snapshot() ?? null; }
 
     /** Whether the player may pause now. Hardcore throttles pausing
      *  (rc_client_can_pause) so pause-buffering can't be used to react

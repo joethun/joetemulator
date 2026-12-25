@@ -2,7 +2,6 @@
 
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { BackButton } from '@/components/Button';
 
 interface ModalProps {
     isClosing: boolean;
@@ -15,15 +14,10 @@ interface ModalProps {
     z?: number;
     /**
      * 'flyout' (default) docks a full-height panel to the right edge, leaving
-     * the page (or the paused game) in view beside it. 'band' is a Metro
+     * the page in view beside it. 'band' is a Metro
      * message dialog: a full-width strip across the middle, for short forms.
      */
     variant?: 'flyout' | 'band';
-    /**
-     * A wider flyout, just wide enough for the widest settings page (the
-     * controller diagram) to sit at full size. The width animates when this changes.
-     */
-    wide?: boolean;
     /** What Esc (and a controller's B) does, when it isn't closing: stepping back a page, say. */
     onEscape?: () => void;
     /** What B is called in the controller's button hints. */
@@ -32,7 +26,7 @@ interface ModalProps {
 
 export function Modal({
     isClosing, onClose, children,
-    ariaLabel, labelledBy, z = 50, variant = 'flyout', wide = false, onEscape, backLabel = 'close',
+    ariaLabel, labelledBy, z = 50, variant = 'flyout', onEscape, backLabel = 'close',
 }: ModalProps) {
     const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -74,7 +68,7 @@ export function Modal({
             {variant === 'flyout' ? (
                 <div
                     {...dialogProps}
-                    className={`relative ml-auto h-full w-full ${wide ? 'sm:w-[min(44rem,100vw)]' : 'sm:w-[34rem]'} transition-[width] duration-300 ease-metro flex flex-col bg-page text-fg border-l border-line focus:outline-none`}
+                    className="relative ml-auto h-full w-full sm:w-[34rem] flex flex-col bg-page text-fg border-l border-line focus:outline-none"
                 >
                     {children}
                 </div>
@@ -97,16 +91,13 @@ interface ModalHeaderProps {
     eyebrow?: string;
     /** A sentence of help under the title. */
     subtitle?: string;
-    /** Shows the circled back arrow, for panels inside a panel. */
-    onBack?: () => void;
     id?: string;
 }
 
 /** Windows Phone page title: a small uppercase eyebrow over a big lowercase title. */
-export function ModalHeader({ title, eyebrow, subtitle, onBack, id }: ModalHeaderProps) {
+export function ModalHeader({ title, eyebrow, subtitle, id }: ModalHeaderProps) {
     return (
         <div className="px-6 sm:px-8 pt-6 sm:pt-8 pb-5 shrink-0 flex items-start gap-4">
-            {onBack && <BackButton onClick={onBack} className="mt-1 w-10 h-10" />}
             <div key={title} className="min-w-0 flex-1 metro-enter">
                 {eyebrow && (
                     <p className="text-xs font-semibold uppercase tracking-[0.08em] break-words mb-1">{eyebrow}</p>

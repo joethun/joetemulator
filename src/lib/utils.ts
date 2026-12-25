@@ -38,6 +38,11 @@ export const cleanTitle = (name: string): string =>
     name.replace(NAME_TAG, '').trim().replace(TRAILING_ARTICLE, (_, before: string, title: string, article: string) =>
         `${before}${article}${article.endsWith("'") ? '' : ' '}${title}`) || name;
 
+/** What every way of writing a game's name has in common, to find it in another list by: no tags, accents, punctuation or "and". */
+export const titleKey = (name: string): string =>
+    cleanTitle(name).replace(/\([^()]*\)/g, '').normalize('NFD').replace(/\p{M}/gu, '')
+        .toLowerCase().replace(/\band\b|[^a-z0-9]+/g, '');
+
 /** Group items into a Map keyed by `keyOf`, preserving first-seen key order and push order. */
 export function groupBy<T, K>(items: Iterable<T>, keyOf: (item: T) => K): Map<K, T[]> {
     const map = new Map<K, T[]>();

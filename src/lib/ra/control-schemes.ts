@@ -3,23 +3,20 @@ import { WII_DEVICE } from '@/lib/ra/wii-remote';
 interface ButtonDef {
     id: number;
     label: string;
-    /** Overrides the default ID-range grouping in the controls UI. */
-    group?: string;
 }
 
-const b = (id: number, label: string, group?: string): ButtonDef => ({ id, label, group });
+const b = (id: number, label: string): ButtonDef => ({ id, label });
 
 const DPAD: ButtonDef[] = [b(4, 'UP'), b(5, 'DOWN'), b(6, 'LEFT'), b(7, 'RIGHT')];
 
 // FBNeo / MAME share the standard libretro arcade layout: six action buttons on
-// the retropad face/shoulders, START, and Coin (mapped to SELECT) shown as a
-// stand-alone "Insert Coin" under the Other section.
+// the retropad face/shoulders, START, and Coin (mapped to SELECT).
 const ARCADE: ButtonDef[] = [
     b(0, 'BUTTON 1'), b(8, 'BUTTON 2'), b(1, 'BUTTON 3'),
     b(9, 'BUTTON 4'), b(10, 'BUTTON 5'), b(11, 'BUTTON 6'),
     b(3, 'START'),
     ...DPAD,
-    b(2, 'INSERT COIN', 'Other'),
+    b(2, 'INSERT COIN'),
 ];
 
 const LEFT_STICK: ButtonDef[] = [b(19, 'STICK UP'), b(18, 'STICK DOWN'), b(17, 'STICK LEFT'), b(16, 'STICK RIGHT')];
@@ -104,7 +101,7 @@ const SCHEMES: Record<string, ButtonDef[]> = {
         b(8, 'A'), b(0, 'B'), b(9, 'X'), b(1, 'Y'),
         b(2, 'SELECT'), b(3, 'START'),
         ...DPAD,
-        b(10, 'L'), b(11, 'R'), b(14, 'Microphone', 'Other'),
+        b(10, 'L'), b(11, 'R'), b(14, 'Microphone'),
     ],
     n3ds: [
         b(8, 'A'), b(0, 'B'), b(9, 'X'), b(1, 'Y'),
@@ -115,7 +112,7 @@ const SCHEMES: Record<string, ButtonDef[]> = {
         // The core moves its touch cursor with the C-stick too. L3 is left out, as it's both the
         // Home button and swaps the screens, which clicking the stick by accident shouldn't do.
         b(23, 'C-STICK UP'), b(22, 'C-STICK DOWN'), b(21, 'C-STICK LEFT'), b(20, 'C-STICK RIGHT'),
-        b(15, 'TOUCH AT CURSOR', 'Other'),
+        b(15, 'TOUCH AT CURSOR'),
     ],
     vb: [
         b(8, 'A'), b(0, 'B'), b(10, 'L'), b(11, 'R'),
@@ -149,9 +146,9 @@ const SCHEMES: Record<string, ButtonDef[]> = {
     atari2600: [
         b(0, 'FIRE'), b(2, 'SELECT'), b(3, 'RESET'),
         ...DPAD,
-        b(10, 'LEFT DIFFICULTY A', 'Other'), b(12, 'LEFT DIFFICULTY B', 'Other'),
-        b(11, 'RIGHT DIFFICULTY A', 'Other'), b(13, 'RIGHT DIFFICULTY B', 'Other'),
-        b(14, 'COLOR', 'Other'), b(15, 'B/W', 'Other'),
+        b(10, 'LEFT DIFFICULTY A'), b(12, 'LEFT DIFFICULTY B'),
+        b(11, 'RIGHT DIFFICULTY A'), b(13, 'RIGHT DIFFICULTY B'),
+        b(14, 'COLOR'), b(15, 'B/W'),
     ],
     atari5200: [
         b(0, 'FIRE'), b(2, 'PAUSE'), b(3, 'RESET'),
@@ -162,7 +159,7 @@ const SCHEMES: Record<string, ButtonDef[]> = {
         b(0, 'BUTTON 1'), b(8, 'BUTTON 2'),
         b(2, 'SELECT'), b(3, 'PAUSE'), b(9, 'RESET'),
         ...DPAD,
-        b(10, 'LEFT DIFFICULTY', 'Other'), b(11, 'RIGHT DIFFICULTY', 'Other'),
+        b(10, 'LEFT DIFFICULTY'), b(11, 'RIGHT DIFFICULTY'),
     ],
     lynx: [
         b(8, 'A'), b(0, 'B'), b(10, 'OPTION 1'), b(11, 'OPTION 2'),
@@ -194,16 +191,16 @@ const SCHEMES: Record<string, ButtonDef[]> = {
     ],
     coleco: [
         b(8, 'LEFT BUTTON'), b(0, 'RIGHT BUTTON'),
-        b(9, '1', 'Other'), b(1, '2', 'Other'), b(11, '3', 'Other'), b(10, '4', 'Other'),
-        b(13, '5', 'Other'), b(12, '6', 'Other'), b(15, '7', 'Other'), b(14, '8', 'Other'),
-        b(2, '*', 'Other'), b(3, '#', 'Other'),
+        b(9, '1'), b(1, '2'), b(11, '3'), b(10, '4'),
+        b(13, '5'), b(12, '6'), b(15, '7'), b(14, '8'),
+        b(2, '*'), b(3, '#'),
         ...DPAD,
     ],
     intellivision: [
         b(0, 'TOP ACTION'), b(8, 'RIGHT ACTION'), b(9, 'LEFT ACTION'),
-        b(1, 'NUMBER KEYPAD', 'Other'), b(11, 'MINI-KEYPAD', 'Other'), b(10, 'MUTE AUDIO', 'Other'),
-        b(3, '1', 'Other'), b(2, '9', 'Other'), b(12, 'CLEAR', 'Other'), b(13, 'ENTER', 'Other'),
-        b(14, '0', 'Other'), b(15, 'LAST KEYPAD', 'Other'),
+        b(1, 'NUMBER KEYPAD'), b(11, 'MINI-KEYPAD'), b(10, 'MUTE AUDIO'),
+        b(3, '1'), b(2, '9'), b(12, 'CLEAR'), b(13, 'ENTER'),
+        b(14, '0'), b(15, 'LAST KEYPAD'),
         ...DPAD,
     ],
     psp: [

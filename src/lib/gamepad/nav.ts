@@ -8,6 +8,7 @@ import {
 } from '@/lib/gamepad/keyboard';
 import { getInputMode, padNavSuspended, setInputMode, subscribeInputMode } from '@/lib/gamepad/state';
 import { readPads, type PadView } from '@/lib/gamepad/layout';
+import { dropBox, holdBox, steerBox } from '@/lib/box-motion';
 import { createListeners } from '@/lib/utils';
 
 /**
@@ -23,7 +24,8 @@ import { createListeners } from '@/lib/utils';
  *   LB / RB              the page's tabs
  *   LT / RT              the tabs inside them; where there are none, a screenful up or down
  *   Start                the screen's main action (play, add, done…)
- *   right stick          scroll, faster the longer it's held all the way
+ *   right stick          scroll, faster the longer it's held all the way; on a game's page, turn its
+ *                        box, unless it's pushed up or down first beside something that scrolls
  *
  * While a game is being played or a binding is listening (padNavSuspended),
  * the pad belongs to them and this only keeps track of what's held.
@@ -55,6 +57,10 @@ const BOOST_OVER_S = 1.5;
 const BOOST = 6;
 /** What counts as held all the way (sticks rarely reach 1). */
 const FULL_TILT = 0.75;
+/** How fast the right stick looks around a box that's zoomed in on, at full tilt, in pixels a second. */
+const PAN_SPEED = 1400;
+/** Pushed this far, the stick goes on doing what it's doing, turning or scrolling, until it's let go. */
+const STICK_COMMITS = 0.6;
 const HINTS_EVERY_MS = 250;
 const RESTORE_EVERY_MS = 150;
 /** After a bumper switches tabs, focus that lost its place goes to what the new tab shows, for this long. */
@@ -148,6 +154,9 @@ class PadNav {
     private fullTilt = 0;
     /** The part of a pixel still to scroll: browsers drop it, and on a fast screen a gentle tilt is never more than that. */
     private scrollRest = 0;
+    /** The game box being held, and whether the right stick, since it was pushed, turns one. */
+    private box: HTMLElement | null = null;
+    private stickTurns: boolean | null = null;
 
     subscribe = this.listeners.subscribe;
     getSnapshot = () => this.snapshot;
@@ -320,7 +329,9 @@ class PadNav {
 
         focused = this.focusIn(scope);
         this.mark(focused);
-        if (scrollX || scrollY) this.scroll(scope, focused, scrollX, scrollY, dt, now);
+        const pushed = scrollX !== 0 || scrollY !== 0;
+        const turns = this.turnBox(scope, focused, pushed ? [rx, ry] : null, dt, now);
+        if (pushed && !turns) this.scroll(scope, focused, scrollX, scrollY, dt, now);
         else this.fullTilt = this.scrollRest = 0;
         stepGlides(dt);
 
@@ -338,10 +349,45 @@ class PadNav {
     }
 
     private mark(el: HTMLElement | null) {
+        if (!el) this.hold(null);
         if (el === this.marked) return;
         this.marked?.removeAttribute('data-pad-focused');
         el?.setAttribute('data-pad-focused', '');
         this.marked = el;
+    }
+
+    private hold(box: HTMLElement | null) {
+        if (this.box && this.box !== box) dropBox(this.box);
+        this.box = box;
+    }
+
+    /** Keep the box of what's focused swaying, and turn the one on a game's page with the right stick. False leaves the stick to scroll. */
+    private turnBox(scope: HTMLElement, focused: HTMLElement | null, stick: [number, number] | null, dt: number, now: number): boolean {
+        // Zoomed in on one, the stick looks around.
+        const zoomed = stick && scope.querySelector('[data-pad-pan]');
+        if (zoomed) {
+            this.hold(null);
+            zoomed.dispatchEvent(new CustomEvent('padpan', { detail: { x: deadzone(stick[0]) * PAN_SPEED * dt, y: deadzone(stick[1]) * PAN_SPEED * dt } }));
+            return true;
+        }
+
+        const beside = focused?.closest('[data-box-near]')?.querySelector<HTMLElement>('[data-box]') ?? null;
+        const near = focused?.querySelector<HTMLElement>('[data-box]') ?? beside;
+        const box = scope.querySelector<HTMLElement>('[data-box-near] [data-box]');
+
+        let turns = false;
+        if (!stick) this.stickTurns = null;
+        else if (box) {
+            const [x, y] = stick;
+            turns = this.stickTurns ?? (!!beside || Math.abs(x) > Math.abs(y) || !this.scroller(scope, focused, true, now));
+            if (Math.hypot(x, y) > STICK_COMMITS) this.stickTurns = turns;
+        }
+
+        const held = turns ? box : near;
+        this.hold(held);
+        if (held && turns && stick) steerBox(held, { x: stick[0], y: stick[1] });
+        else if (held) holdBox(held, null);
+        return turns;
     }
 
     private remember(scope: HTMLElement, el: HTMLElement) {

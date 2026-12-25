@@ -6,6 +6,7 @@ import {
     CHEEVOS_MESSAGE, cacheHash, clearCredentials, getCheevosState, isHardcoreLocked, patchCheevosState,
     pushCheevosToast, resetCheevosSession, saveCredentials, type RACredentials,
 } from '@/lib/cheevos/store';
+import { clearProgress, progressKey, saveProgress } from '@/lib/cheevos/progress';
 import {
     RA_EVENT, RC_NO_GAME_LOADED, isWarningAchievement, type RAAchievement, type RAEvent, type RAUser,
 } from '@/lib/cheevos/types';
@@ -205,6 +206,8 @@ export class CheevosSession {
             this.pendingProgress = undefined;
         }
 
+        if (hasAchievements) this.rememberProgress();
+
         if (game) {
             const { numUnlockedAchievements: n, numCoreAchievements: total } = game.summary;
             pushCheevosToast({
@@ -216,6 +219,18 @@ export class CheevosSession {
                 badgeUrl: game.badgeUrl,
             });
         }
+    }
+
+    /** For the library to show, once this game is left. */
+    private rememberProgress(): void {
+        const { game, hardcore } = getCheevosState();
+        const file = this.opts.files[0];
+        if (!game || !file) return;
+        const { numUnlockedAchievements, numCoreAchievements, pointsUnlocked, pointsCore } = game.summary;
+        saveProgress(progressKey(this.opts.system, file.name), {
+            title: game.title, badgeUrl: game.badgeUrl,
+            unlocked: numUnlockedAchievements, total: numCoreAchievements, pointsUnlocked, pointsTotal: pointsCore,
+        }, cheevos.getAchievements(), hardcore);
     }
 
     /** Hardcore can't start with a banned core option set; drop to softcore. */
@@ -285,6 +300,7 @@ export class CheevosSession {
                     badgeUrl: a.badgeUrl, points: a.points, achievementId: a.id,
                 });
                 patchCheevosState(s => ({ game: cheevos.getGame(), listVersion: s.listVersion + 1 }));
+                this.rememberProgress();
                 return;
 
             case RA_EVENT.GAME_COMPLETED: {
@@ -414,5 +430,6 @@ export async function resumeLogin(creds: RACredentials): Promise<RAUser | null> 
 export function logoutOfRetroAchievements(): void {
     if (cheevos.ready) cheevos.logout();
     clearCredentials();
+    clearProgress();
     patchCheevosState({ user: null });
 }

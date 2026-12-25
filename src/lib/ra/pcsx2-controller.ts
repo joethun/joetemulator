@@ -212,6 +212,9 @@ class PCSX2Controller extends GameController {
 
     override get slowVideo(): boolean { return !this.hardware; }
 
+    /** The core can't say, but the canvas has the shape of the frames it shows. */
+    override getDisplayAspect(): number { return this.videoCanvas.width / this.videoCanvas.height; }
+
     override async setShader(name: string): Promise<void> {
         if (name === SHADER_DISABLED && !this.overlay) return;
         this.overlay ??= new CanvasShader(this.videoCanvas);

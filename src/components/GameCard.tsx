@@ -1,14 +1,14 @@
 'use client';
 
 import { memo } from 'react';
-import Image from 'next/image';
 import { Game } from '@/types';
-import { getSystemAspectRatio } from '@/lib/constants';
+import { useBoxAspect } from '@/lib/boxes';
 import { tilt } from '@/lib/tilt';
 import type { GameTab } from '@/hooks/useGameRoute';
 import { usePresence } from '@/hooks/usePresence';
 import { useTilePress } from '@/hooks/useTilePress';
 import { useCover } from '@/lib/cover-storage';
+import { GameBox } from '@/components/GameBox';
 import { FlyingDots, ProgressBar } from '@/components/emulator/shared';
 
 export interface GameTileHandlers {
@@ -39,18 +39,17 @@ const UploadOverlay = memo(({ progress, isClosing }: { progress?: number; isClos
 UploadOverlay.displayName = 'UploadOverlay';
 
 /**
- * A game as a tile: just its box art, as in the original library. A game
- * without art is a plain accent tile with its name. Clicking plays;
- * right-click (or a long press) opens the game's page.
+ * A game as a tile: just its box. One without art is in the accent, with its
+ * name. Clicking plays; right-click (or a long press) opens the game's page.
  */
 export const GameCard = memo(({ game, onOpen, onPlay }: GameCardProps) => {
     const isUploading = game.progress !== undefined;
     const upload = usePresence(isUploading && game, UPLOAD_FADE_MS);
-    const { src: coverSrc, onError } = useCover(game.coverArt);
+    const cover = useCover(game.coverArt);
+    const aspect = useBoxAspect(game.genre);
     // A custom cover's object URL resolves asynchronously; render nothing until
     // it does, as while an auto cover is loading.
-    const coverPending = game.coverLoading || coverSrc === undefined;
-    const hasArt = !coverPending && !!coverSrc;
+    const coverPending = game.coverLoading || cover.src === undefined;
     const press = useTilePress(() => onPlay(game), () => onOpen(game, 'saves'));
 
     return (
@@ -66,31 +65,29 @@ export const GameCard = memo(({ game, onOpen, onPlay }: GameCardProps) => {
             data-pad-a="play"
             data-pad-x="details"
             {...(isUploading ? {} : tilt)}
-            className={`pad-hover tile-frame relative overflow-hidden w-full select-none [-webkit-touch-callout:none] ${isUploading ? 'pointer-events-none' : ''} ${hasArt || coverPending ? 'bg-surface' : 'bg-accent text-on-accent'}`}
-            style={{ aspectRatio: getSystemAspectRatio(game.genre) }}
+            // Boxes out of view aren't drawn: in 3D, a big library is a lot of them.
+            // That also clips a tile to its edges, so it's given room for its box to turn.
+            className={`pad-hover tile-press relative w-full select-none [-webkit-touch-callout:none] [content-visibility:auto] [overflow-clip-margin:2rem] ${isUploading ? 'pointer-events-none' : ''}`}
+            style={{ aspectRatio: aspect }}
         >
-            {upload.shown && <UploadOverlay progress={upload.shown.progress} isClosing={upload.isClosing} />}
-
-            {coverPending ? (
-                !isUploading && <FlyingDots className="absolute inset-x-0 bottom-4" />
-            ) : hasArt ? (
-                <Image
-                    src={coverSrc}
-                    alt=""
-                    fill
-                    sizes="(min-width: 768px) 260px, 50vw"
-                    loading="eager"
-                    draggable={false}
-                    onError={onError}
-                    style={{ objectFit: game.coverArtFit || 'cover', objectPosition: 'center', userSelect: 'none' }}
-                />
-            ) : (
-                <div className="@container absolute inset-0 p-3 flex items-end">
-                    <span className={`${tileTitleSize(game.title)} font-light leading-tight break-words`}>
-                        {game.title}
-                    </span>
-                </div>
-            )}
+            <GameBox
+                game={game}
+                cover={{ src: coverPending ? undefined : cover.src, onError: cover.onError }}
+                sizes="(min-width: 768px) 260px, 50vw"
+                framed
+                className="absolute inset-[4%] data-flat:inset-0"
+            >
+                {upload.shown && <UploadOverlay progress={upload.shown.progress} isClosing={upload.isClosing} />}
+                {coverPending ? (
+                    !isUploading && <FlyingDots className="absolute inset-x-0 bottom-4" />
+                ) : !cover.src && (
+                    <div className="@container absolute inset-0 p-3 flex items-end">
+                        <span className={`${tileTitleSize(game.title)} font-light leading-tight break-words`}>
+                            {game.title}
+                        </span>
+                    </div>
+                )}
+            </GameBox>
         </div>
     );
 });

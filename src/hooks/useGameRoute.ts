@@ -64,7 +64,7 @@ export function useGameRoute() {
 }
 
 /** Sections of the settings tab, in order. */
-export const SETTINGS_SECTIONS = ['theme', 'saves', 'bios', 'achievements', 'about'] as const;
+export const SETTINGS_SECTIONS = ['appearance', 'saves', 'bios', 'achievements', 'about'] as const;
 export type SettingsSection = typeof SETTINGS_SECTIONS[number];
 export type HubView = 'library' | 'settings';
 
@@ -78,12 +78,12 @@ const SETTINGS_PATTERN = /^#settings(?:\/([a-z]+))?$/;
 export function useHubRoute() {
     const m = SETTINGS_PATTERN.exec(useHash());
     const view: HubView = m ? 'settings' : 'library';
-    const section = oneOf(SETTINGS_SECTIONS, m?.[1]) ?? 'theme';
+    const section = oneOf(SETTINGS_SECTIONS, m?.[1]) ?? 'appearance';
 
     return {
         view,
         section,
         showLibrary: () => navigate(''),
-        showSettings: (s?: SettingsSection) => navigate(s && s !== 'theme' ? `#settings/${s}` : '#settings'),
+        showSettings: (s?: SettingsSection) => navigate(s && s !== 'appearance' ? `#settings/${s}` : '#settings'),
     };
 }

@@ -77,7 +77,7 @@ export const SaveStatesPanel = memo(({
                     ariaLabel="Kind of save"
                     className="min-w-0"
                 />
-                <Button onClick={() => importRef.current?.click()} className="shrink-0">import</Button>
+                <Button onClick={() => importRef.current?.click()} data-pad-nodefault className="shrink-0">import</Button>
             </div>
 
             <div className="flex-1 overflow-y-auto min-h-0">

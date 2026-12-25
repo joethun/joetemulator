@@ -25,7 +25,7 @@ const ANALOG_DEADZONE = 0.12;
 /** Threshold for treating an axis source as "pressed" when driving a digital retropad id. */
 const AXIS_DIGITAL_THRESHOLD = 0.5;
 /**
- * Holding Select and Start together this long also opens the pause menu.
+ * Holding Select and Start together this long also opens the in-game menu.
  * Browsers often don't report a pad's Home button (Xbox pads on Windows, for
  * one), and without this a controller couldn't leave the game. A hold rather
  * than a tap, so soft-reset combos that include both still reach the game.
@@ -138,7 +138,7 @@ export interface InputBindings {
     fastForwardGamepad?: number;
     saveStateGamepad?: number;
     loadStateGamepad?: number;
-    /** Opens and closes the pause menu. */
+    /** Opens and closes the in-game menu. */
     menuKey?: string;
     menuGamepad?: number;
 }

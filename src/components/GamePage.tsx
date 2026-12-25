@@ -1,17 +1,20 @@
 'use client';
 
-import { memo, useRef } from 'react';
-import Image from 'next/image';
-import { Play } from 'lucide-react';
+import { memo, useRef, useState } from 'react';
+import { Play, ZoomIn } from 'lucide-react';
 import type { Game } from '@/types';
 import { BackButton, Button } from '@/components/Button';
 import { Pivot } from '@/components/Pivot';
 import { NavCard, SectionHeader } from '@/components/emulator/shared';
 import { SaveStatesPanel } from '@/components/emulator/SaveStatesPanel';
 import { GameAchievementsPanel } from '@/components/cheevos/GameAchievementsPanel';
-import { getSystemAspectRatio, getSystemCategory } from '@/lib/constants';
+import { useBoxAspect } from '@/lib/boxes';
 import { consoleIdFor } from '@/lib/cheevos/consoles';
 import { useCover } from '@/lib/cover-storage';
+import { GameBox } from '@/components/GameBox';
+import { BoxViewer } from '@/components/BoxViewer';
+import { usePresence } from '@/hooks/usePresence';
+import { sideOf, type SideName } from '@/lib/box-motion';
 import { gameFileNames, gameSaveName, hasCustomCover } from '@/lib/utils';
 import { playedAgo } from '@/lib/recent';
 import type { SlotRef } from '@/lib/savestates';
@@ -44,27 +47,27 @@ export const GamePage = memo(function GamePage({
 }: GamePageProps) {
     const cover = useCover(game.coverArt);
     const coverInputRef = useRef<HTMLInputElement>(null);
-    const aspect = getSystemAspectRatio(game.genre);
+    const asideRef = useRef<HTMLElement>(null);
+    /** The side of the box the viewer opened on, while it's open. */
+    const [viewing, setViewing] = useState<SideName | null>(null);
+    const viewer = usePresence(viewing);
+    const openViewer = () => setViewing(sideOf(asideRef.current?.querySelector<HTMLElement>('[data-box]')));
+    const aspect = useBoxAspect(game.genre);
     const hasCheevos = raEnabled && !!game.core && consoleIdFor(game.core, game.fileName ?? '') != null;
     const customCover = hasCustomCover(game);
 
     const tabs = GAME_TABS.filter(t => t !== 'achievements' || hasCheevos);
     const active: GameTab = tab && tabs.includes(tab) ? tab : 'saves';
-    const category = getSystemCategory(game.core);
     const files = gameFileNames(game);
 
     return (
         <div className="flex flex-col md:h-full">
             <header className="px-5 md:px-12 pt-5 md:pt-8 flex items-start gap-4 md:gap-6 select-none">
-                <BackButton label="Back to library" onClick={onBack} className="mt-1 md:mt-3 w-11 h-11" />
-                <div className="min-w-0 metro-enter">
-                    <p className="text-xs font-semibold uppercase tracking-[0.1em] break-words">
-                        {category === 'Other' ? game.genre : `${category} · ${game.genre}`}
-                    </p>
-                    <h1 className={`${game.title.length <= 40 ? 'text-4xl md:text-6xl' : 'text-3xl md:text-5xl'} font-light tracking-tight leading-[1.05] mt-1 break-words`}>
-                        {game.title}
-                    </h1>
-                </div>
+                <BackButton label="Back to library" onClick={onBack} className="md:mt-2.5 w-11 h-11" />
+                {/* The margins center the title's first line on the back button. */}
+                <h1 className={`${game.title.length <= 40 ? 'text-4xl md:text-6xl mt-1 md:mt-0' : 'text-3xl md:text-5xl mt-1.5 md:mt-2'} min-w-0 font-light tracking-tight leading-[1.05] break-words metro-enter`}>
+                    {game.title}
+                </h1>
             </header>
 
             <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-8 md:gap-14 px-5 md:px-12 pt-6 md:pt-10 pb-28 md:pb-10">
@@ -73,33 +76,29 @@ export const GamePage = memo(function GamePage({
                     So no cover is wider than the button, and the button and
                     the column stay the same size from game to game, lined up
                     with the back button. */}
-                <aside className="md:start-tile flex flex-col gap-4 md:gap-5 shrink-0 [--cover-size:11rem] sm:[--cover-size:14rem] md:[--cover-size:min(48dvh,26rem,25vw)] sm:w-(--cover-size)">
+                <aside ref={asideRef} data-box-near className="md:start-tile flex flex-col gap-4 md:gap-5 shrink-0 [--cover-size:11rem] sm:[--cover-size:14rem] md:[--cover-size:min(48dvh,26rem,25vw)] sm:w-(--cover-size)">
                     <div
-                        className={`relative self-center shrink-0 ${aspect > 1 ? 'w-(--cover-size)' : 'h-(--cover-size)'} bg-surface metro-enter overflow-hidden`}
+                        className={`relative self-center shrink-0 ${aspect > 1 ? 'w-(--cover-size)' : 'h-(--cover-size)'} metro-enter`}
                         style={{ aspectRatio: aspect, animationDelay: '0.05s' }}
                     >
-                        {cover.src ? (
-                            <Image
-                                src={cover.src}
-                                alt=""
-                                fill
-                                sizes="(min-width: 768px) 26rem, 14rem"
-                                loading="eager"
-                                draggable={false}
-                                onError={cover.onError}
-                                style={{ objectFit: game.coverArtFit || 'cover' }}
-                            />
-                        ) : (
-                            <div className="absolute inset-0 bg-accent text-on-accent p-3 flex items-end">
-                                <span className={`${game.title.length <= 28 ? 'text-xl md:text-3xl' : 'text-base md:text-2xl'} font-light leading-tight break-words`}>{game.title}</span>
-                            </div>
-                        )}
+                        {/* Inset, as a thick box takes up more room turned. */}
+                        <GameBox place="page" game={game} cover={cover} sizes="(min-width: 768px) 26rem, 14rem" onClick={openViewer} className="absolute inset-[4%] data-flat:inset-0">
+                            {cover.src === null && (
+                                <div className="absolute inset-0 p-3 flex items-end">
+                                    <span className={`${game.title.length <= 28 ? 'text-xl md:text-3xl' : 'text-base md:text-2xl'} font-light leading-tight break-words`}>{game.title}</span>
+                                </div>
+                            )}
+                        </GameBox>
                     </div>
                     <div className="flex flex-col gap-3 metro-enter" style={{ animationDelay: '0.1s' }}>
                         {/* A controller lands here, and Start plays from anywhere on the page. */}
                         <Button variant="primary" onClick={() => onPlay(game)} className="h-14 w-full text-lg" data-autofocus data-pad-a="play" data-pad-start="play">
                             <Play className="w-5 h-5" fill="currentColor" strokeWidth={0} />
                             play
+                        </Button>
+                        <Button onClick={openViewer} className="w-full">
+                            <ZoomIn className="w-4 h-4" strokeWidth={2} />
+                            look closer
                         </Button>
                         <p className="text-sm text-subtle">
                             {lastPlayedAt ? `Played ${playedAgo(lastPlayedAt)}` : 'Not played yet'}
@@ -167,6 +166,10 @@ export const GamePage = memo(function GamePage({
                     </div>
                 </section>
             </div>
+
+            {viewer.shown && (
+                <BoxViewer game={game} cover={cover} side={viewer.shown} isClosing={viewer.isClosing} onClose={() => setViewing(null)} />
+            )}
         </div>
     );
 });

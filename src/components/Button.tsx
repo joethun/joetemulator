@@ -32,21 +32,32 @@ export function Button({ variant = 'default', className = '', type = 'button', c
     );
 }
 
-/** The circled back arrow beside a page or panel title. */
-export function BackButton({ label = 'Back', onClick, className }: { label?: string; onClick: () => void; className: string }) {
+interface CircleButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
+    icon: LucideIcon;
+    label: string;
+    /** Has to give it a size. */
+    className: string;
+}
+
+/** A circled glyph on its own. */
+export function CircleButton({ icon: Icon, label, className, ...rest }: CircleButtonProps) {
     return (
         <button
             type="button"
-            onClick={onClick}
             aria-label={label}
-            // B goes back too, so a controller starts on the page's content.
-            data-pad-nodefault
             {...tilt}
+            {...rest}
             className={`pad-hover shrink-0 rounded-full border-2 border-fg flex items-center justify-center hover:bg-fg/10 pad-focus:bg-fg/10 active:bg-fg active:text-page ${className}`}
         >
-            <ArrowLeft className="w-5 h-5" strokeWidth={1.75} />
+            <Icon className="w-5 h-5" strokeWidth={1.75} />
         </button>
     );
+}
+
+/** The circled back arrow beside a page or panel title. */
+export function BackButton({ label = 'Back', onClick, className }: { label?: string; onClick: () => void; className: string }) {
+    // B goes back too, so a controller starts on the page's content.
+    return <CircleButton icon={ArrowLeft} label={label} onClick={onClick} data-pad-nodefault className={className} />;
 }
 
 /** The app bar's circled glyph with a lowercase label underneath. */

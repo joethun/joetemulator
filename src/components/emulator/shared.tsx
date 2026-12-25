@@ -57,8 +57,6 @@ interface NavCardProps {
     title: string;
     subtitle: string;
     idx: number;
-    /** Optional glyph shown on a small accent tile. */
-    leadingIcon?: LucideIcon;
     /** Glyph at the trailing edge (a chevron, an external link). */
     trailingIcon?: LucideIcon;
     /** Render as a button. Mutually exclusive with `href`. */
@@ -67,23 +65,18 @@ interface NavCardProps {
     href?: string;
     /** A destructive action: the title is red. */
     danger?: boolean;
-    /** Lets controller focus find this item again after its list remounts. */
-    padId?: string;
+    /** Focus starts here when its list opens. */
+    autoFocus?: boolean;
 }
 
-/** A Windows Phone list item: big title, subtle line under it, optional small tile. The first in a list starts right at its top. */
-export function NavCard({ title, subtitle, idx, leadingIcon: Leading, trailingIcon: Trailing, onClick, href, danger, padId }: NavCardProps) {
+/** A Windows Phone list item: big title, subtle line under it. The first in a list starts right at its top. */
+export function NavCard({ title, subtitle, idx, trailingIcon: Trailing, onClick, href, danger, autoFocus }: NavCardProps) {
     // A controller lights the title as hover does: in the accent, or for a destructive item in a brighter red.
     const className = 'pad-hover group w-full flex items-center gap-4 py-3 first:pt-0 pr-2 text-left metro-enter';
     const style = { animationDelay: stagger(idx, 0.05) };
 
     const content = (
         <>
-            {Leading && (
-                <span className="w-14 h-14 shrink-0 bg-accent text-on-accent flex items-center justify-center">
-                    <Leading className="w-6 h-6" strokeWidth={1.75} />
-                </span>
-            )}
             <span className="flex-1 min-w-0">
                 <span className={`block text-2xl font-light leading-tight lowercase transition-colors ${danger ? 'text-danger group-hover:text-danger-bright group-pad-focus:text-danger-bright' : 'group-hover:text-accent group-pad-focus:text-accent'}`}>{title}</span>
                 <span className="block text-sm text-subtle mt-0.5 break-words">{subtitle}</span>
@@ -94,14 +87,14 @@ export function NavCard({ title, subtitle, idx, leadingIcon: Leading, trailingIc
 
     if (onClick) {
         return (
-            <button type="button" onClick={onClick} data-pad-id={padId} {...tilt} className={className} style={style}>
+            <button type="button" onClick={onClick} data-autofocus={autoFocus || undefined} {...tilt} className={className} style={style}>
                 {content}
             </button>
         );
     }
 
     return (
-        <a href={href} target="_blank" rel="noopener noreferrer" data-pad-id={padId} {...tilt} className={className} style={style}>
+        <a href={href} target="_blank" rel="noopener noreferrer" {...tilt} className={className} style={style}>
             {content}
         </a>
     );

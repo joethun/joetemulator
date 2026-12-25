@@ -4,25 +4,18 @@ import { memo } from 'react';
 import { Plus, SearchX } from 'lucide-react';
 import type { Game } from '@/types';
 import { GameCard, type GameTileHandlers } from '@/components/GameCard';
-import { RecentTile } from '@/components/RecentTile';
+import { Dashboard, type RecentGame } from '@/components/dashboard/Dashboard';
 import { Button } from '@/components/Button';
 import { EmptyState, stagger } from '@/components/emulator/shared';
 
 /** Tiles fill the width in as many columns as fit; one system's tiles share a shape. */
 const GROUP_GRID = 'grid gap-2 grid-cols-[repeat(auto-fill,minmax(min(9.5rem,100%),1fr))] sm:grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(12rem,1fr))]';
 
-/** "Jump back in": one even row of equal tiles, each capped a little above a
- *  library tile's width. Four across on wide screens, three on tablets (the
- *  fourth waits), two by two on phones. */
-const RECENT_GRID = 'grid gap-x-3 gap-y-5 items-start grid-cols-2 md:grid-cols-3 lg:grid-cols-4 md:max-w-[calc(3*17rem+2*0.75rem)] lg:max-w-[calc(4*17rem+3*0.75rem)]';
-
-/** How many recently played games "jump back in" shows. */
-const RECENT_MAX = 4;
+/** About how many tiles of the dashboard come in before the first group does. */
+const DASHBOARD_TILES = 6;
 
 /** Entrance stagger, capped so a big library doesn't trickle in for seconds. */
 const tileDelay = (i: number) => stagger(Math.min(i, 24));
-
-export interface RecentGame { game: Game; at: number }
 
 interface LibraryHubProps extends GameTileHandlers {
     /** Games in the library, including in-flight uploads. */
@@ -31,8 +24,11 @@ interface LibraryHubProps extends GameTileHandlers {
     count: number;
     groups: { title: string; games: Game[] }[];
     searchQuery: string;
+    /** Every game in the library, whatever the search. */
+    games: Game[];
     /** Most recently played first. */
     recent: RecentGame[];
+    achievements: { enabled: boolean; hardcore: boolean };
     onAddGame: () => void;
 }
 
@@ -49,11 +45,11 @@ function keepScroll(el: HTMLDivElement | null) {
 }
 
 /**
- * The library: a "jump back in" row of recently played games, then a group
- * per system, top to bottom.
+ * The library: the dashboard, once something has been played, then a group per
+ * system, top to bottom.
  */
 export const LibraryHub = memo(function LibraryHub({
-    total, count, groups, searchQuery, recent, onOpen, onPlay, onAddGame,
+    total, count, groups, searchQuery, games, recent, achievements, onOpen, onPlay, onAddGame,
 }: LibraryHubProps) {
     if (!total)
         return (
@@ -80,21 +76,17 @@ export const LibraryHub = memo(function LibraryHub({
             </div>
         );
 
-    const showRecent = !searchQuery && recent.length > 0;
-    const groupOffsets = offsets(showRecent ? Math.min(recent.length, RECENT_MAX) : 0, groups);
+    const showDashboard = !searchQuery && recent.length > 0;
+    const groupOffsets = offsets(showDashboard ? DASHBOARD_TILES : 0, groups);
 
     return (
         // Raised by the room the first header has above its text, to start level with the settings.
         <div ref={keepScroll} className="-mt-[9px] flex flex-col gap-10 md:gap-12 px-5 md:px-12 pb-6 md:pb-16">
-            {showRecent && (
-                <section aria-label="Jump back in">
-                    <GroupHeader title="jump back in" idx={0} />
-                    <div className={RECENT_GRID}>
-                        {recent.slice(0, RECENT_MAX).map(({ game, at }, i) => (
-                            <RecentTile key={game.id} game={game} at={at} idx={i} onPlay={onPlay} onOpen={onOpen} className={i === 3 ? 'md:max-lg:hidden' : ''} />
-                        ))}
-                    </div>
-                </section>
+            {showDashboard && (
+                // Its tiles start level with the letters headers would have.
+                <div className="mt-[15px]">
+                    <Dashboard games={games} recent={recent} achievements={achievements} onPlay={onPlay} onOpen={onOpen} />
+                </div>
             )}
 
             {groups.map(({ title, games }, gi) => (

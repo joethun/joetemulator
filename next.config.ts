@@ -5,6 +5,7 @@ const nextConfig: NextConfig = {
   images: {
     remotePatterns: [
       { protocol: 'https', hostname: 'raw.githubusercontent.com', pathname: '/libretro-thumbnails/**' },
+      { protocol: 'https', hostname: 'images.launchbox-app.com' },
       { protocol: 'https', hostname: 'media.retroachievements.org' },
     ]
   },

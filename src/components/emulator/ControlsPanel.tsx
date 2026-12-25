@@ -6,6 +6,7 @@ import {
     type GamepadSource, type InputBindings, type KeyMap,
 } from '@/lib/ra/input';
 import { buttonsVaryByDevice, getButtonsForCore } from '@/lib/ra/control-schemes';
+import { getControllerShape } from '@/lib/ra/controller-shapes';
 import { getMaxPlayers } from '@/lib/ra/cores';
 import { hasDevicePicker, type ControllerPort } from '@/lib/ra/controllers';
 import { Pivot } from '@/components/Pivot';
@@ -35,7 +36,7 @@ interface SystemHotkey {
 }
 
 const SYSTEM_HOTKEYS: SystemHotkey[] = [
-    { keyboard: 'menuKey',        gamepad: 'menuGamepad',        label: 'pause menu' },
+    { keyboard: 'menuKey',        gamepad: 'menuGamepad',        label: 'menu' },
     { keyboard: 'fastForwardKey', gamepad: 'fastForwardGamepad', label: 'fast-forward' },
     { keyboard: 'saveStateKey',   gamepad: 'saveStateGamepad',   label: 'save state' },
     { keyboard: 'loadStateKey',   gamepad: 'loadStateGamepad',   label: 'load state' },
@@ -335,7 +336,7 @@ export const ControlsPanel = memo(({
     })();
 
     return (
-        <div className="flex flex-col gap-6 min-w-0">
+        <div className="@container flex flex-col gap-6 min-w-0">
             {/* As tall without the player buttons as with them, so the tabs stay put; and higher by the room that leaves above their text. */}
             <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 min-h-9 -mt-1">
                 <Pivot items={MODES} active={mode} onSelect={changeMode} ariaLabel="Bindings" />
@@ -353,14 +354,14 @@ export const ControlsPanel = memo(({
 
             <p className={`text-sm min-h-5 ${listeningLabel ? 'text-fg' : 'text-subtle'}`} aria-live="polite">
                 {listeningLabel ?? (mode === 'hotkeys'
-                    ? 'Shortcuts that work in any game. Click one to change it; right-click to clear it. Holding Select and Start together also opens the pause menu.'
+                    ? 'Shortcuts that work in any game. Click one to change it; right-click to clear it. Holding Select and Start together also opens the menu.'
                     : 'Click a button, then press what you want for it. Right-click to clear it.')}
             </p>
 
             {/* The controller type can decide what the keys do, too. */}
             {(mode === 'controller' || (mode === 'keyboard' && buttonsVaryByDevice(core))) && (
                 // One line or two by the panel's width alone, not by what the buttons say, so they don't jump as that changes.
-                <div className="@container"><div className="flex flex-col @xl:flex-row gap-x-8 gap-y-3">
+                <div className="flex flex-col @xl:flex-row gap-x-8 gap-y-3">
                     {mode === 'controller' && <div className="flex items-center gap-3 min-w-0">
                         <span className="text-sm text-subtle w-9 @xl:w-auto shrink-0">using</span>
                         <BindingChip
@@ -386,11 +387,11 @@ export const ControlsPanel = memo(({
                             />
                         </div>
                     )}
-                </div></div>
+                </div>
             )}
 
             {mode === 'hotkeys' ? (
-                <div key="hotkeys" className="grid sm:grid-cols-2 gap-2 max-w-[38rem]">
+                <div key="hotkeys" className="grid @lg:grid-cols-2 gap-2">
                     {SYSTEM_HOTKEYS.map((hk, idx) => {
                         const kbActive = listening?.kind === 'hotkey' && listening.key === hk.keyboard;
                         const gpActive = listening?.kind === 'hotkey-gamepad' && listening.key === hk.gamepad;
@@ -424,7 +425,7 @@ export const ControlsPanel = memo(({
                     })}
                 </div>
             ) : (
-                <ControllerLayout key={`${mode}-${selectedPlayer}`} buttons={availableButtons} tile={tileFor} />
+                <ControllerLayout key={`${mode}-${selectedPlayer}`} buttons={availableButtons} shape={getControllerShape(core, currentDeviceId)} tile={tileFor} />
             )}
         </div>
     );

@@ -100,7 +100,7 @@ function compareLayers(a: Element, b: Element): number {
 
 /**
  * The layer the controller moves around in: the topmost open dialog (a panel,
- * the pause menu, a message) or dropdown, or the page when none is open. Dialogs
+ * the in-game menu, a message) or dropdown, or the page when none is open. Dialogs
  * on their way out (data-closing) no longer count.
  */
 export function activeScope(): HTMLElement {

@@ -1,10 +1,10 @@
 'use client';
 
 import { memo, useEffect, useEffectEvent, useRef, useState } from 'react';
-import Image from 'next/image';
 import type { EmulatorSession } from '@/hooks/useEmulator';
-import { EmulatorMenu } from '@/components/emulator/EmulatorMenu';
-import { PauseButton, PauseMenu, type PauseTab } from '@/components/emulator/PauseMenu';
+import { compactKey } from '@/components/emulator/ControllerLayout';
+import { GameMenu, type MenuTab } from '@/components/emulator/GameMenu';
+import { MenuButton } from '@/components/emulator/MenuButton';
 import { TextPrompt } from '@/components/emulator/TextPrompt';
 import { useIsTouch } from '@/hooks/useIsTouch';
 import { useUnloadWarning } from '@/hooks/useUnloadWarning';
@@ -15,8 +15,10 @@ import { subscribeSaveEvents, type SlotRef } from '@/lib/savestates';
 import { CheevosOverlay } from '@/components/cheevos/CheevosOverlay';
 import { isHardcoreLocked, useCheevosSelector } from '@/lib/cheevos/store';
 import { useCover } from '@/lib/cover-storage';
-import { getSystemAspectRatio, getSystemNameByCore } from '@/lib/constants';
+import { useBoxAspect } from '@/lib/boxes';
+import { getSystemNameByCore } from '@/lib/constants';
 import { Button } from '@/components/Button';
+import { GameBox } from '@/components/GameBox';
 import { FlyingDots } from '@/components/emulator/shared';
 import { useSuspendPadNav } from '@/lib/gamepad/state';
 import { usePadNav } from '@/components/gamepad/GamepadLayer';
@@ -33,6 +35,14 @@ const BUTTON_VISIBLE_MS = 2000;
 // Touch has no continuous pointer movement to keep the button alive, so give the
 // tapped-open button a slightly longer idle window before it auto-hides.
 const TOUCH_BUTTON_VISIBLE_MS = 4000;
+/** Where the mouse is the game's pointer, it has to come this near the button to bring it up, in pixels. */
+const BUTTON_REACH = 90;
+
+/** How far a point is from an element's box. */
+function distanceTo(el: Element, x: number, y: number): number {
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    return Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom));
+}
 
 export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
     const { status, actions, canvasRef } = session;
@@ -40,17 +50,15 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
     const isVisible = phase !== 'idle';
     const isLoading = phase === 'loading-core' || phase === 'booting';
 
-    // The pause menu; game settings open as a panel over it.
     const [menuOpen, setMenuOpen] = useState(false);
-    const menu = usePresence(menuOpen, 150);
-    // The page in the middle of the pause menu; it opens with none showing.
-    const [menuTab, setMenuTab] = useState<PauseTab | null>(null);
-    const [settingsOpen, setSettingsOpen] = useState(false);
+    const menu = usePresence(menuOpen);
+    const [menuTab, setMenuTab] = useState<MenuTab>('game');
     // Achievement a toast opened the menu to; null for a plain open.
     const [focusAchievementId, setFocusAchievementId] = useState<number | null>(null);
     const textPrompt = usePresence(textRequest);
-    const anyPanelOpen = menuOpen || settingsOpen || !!textRequest;
+    const anyPanelOpen = menuOpen || !!textRequest;
     const [showButton, setShowButton] = useState(false);
+    const buttonRef = useRef<HTMLButtonElement>(null);
     const [pointerLocked, setPointerLocked] = useState(false);
     const hideTimer = useTimer();
     const isTouch = useIsTouch();
@@ -59,11 +67,13 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
     const exitingRef = useRef(false);
     const hardcoreLocked = useCheevosSelector(isHardcoreLocked);
     const cover = useCover(game?.coverArt);
-    const coverAspect = getSystemAspectRatio(game?.genre);
+    const coverAspect = useBoxAspect(game?.genre ?? '');
     const title = game?.title ?? status.title;
     const systemName = status.system ? getSystemNameByCore(status.system) : undefined;
     const pad = usePadNav();
     const pointerIsMouse = status.system === 'wii';
+    // Its name, where there's a keyboard to press it on.
+    const menuKey = isTouch ? null : compactKey(session.bindings.menuKey);
 
     // While the game runs (or loads), the controller plays it; the menus take it back.
     useSuspendPadNav(isVisible && !anyPanelOpen && !error);
@@ -72,7 +82,7 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
     // isn't lost by accident.
     useUnloadWarning(isVisible, () => !exitingRef.current);
 
-    // Track pointer-lock state so the bar can be suppressed while the cursor is
+    // Track pointer-lock state so the button can be suppressed while the cursor is
     // captured by the game (otherwise mousemove deltas keep retriggering it).
     useEffect(() => {
         const onChange = () => setPointerLocked(document.pointerLockElement === canvasRef.current);
@@ -85,23 +95,15 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
         if (textRequest && document.pointerLockElement) document.exitPointerLock();
     }, [textRequest]);
 
-    // Reset transient UI state when the session leaves the active screen or fails.
-    useEffect(() => {
-        if (isVisible && !error) return;
-        setSettingsOpen(false);
-        setMenuOpen(false);
-        setShowButton(false);
-        hideTimer.clear();
-    }, [isVisible, error, hideTimer]);
+    // The menu goes when the game does, or fails.
+    if (menuOpen && (!isVisible || error)) setMenuOpen(false);
 
     // Any successful load (menu, hotkey, external dialog) resumes gameplay.
     useEffect(() => subscribeSaveEvents(({ type }) => {
-        if (type !== 'load') return;
-        setSettingsOpen(false);
-        setMenuOpen(false);
+        if (type === 'load') setMenuOpen(false);
     }), []);
 
-    // Show the pause button on mouse movement, hide after idle. Suppressed while the
+    // Show the menu button on mouse movement, hide after idle. Suppressed while the
     // cursor is pointer-locked or the core is still loading (otherwise the button
     // flashes in during the boot sequence).
     useEffect(() => {
@@ -110,7 +112,7 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
             hideTimer.clear();
         };
         // Force-hidden states, regardless of input type.
-        if (!isVisible || pointerLocked || isLoading) { hide(); return; }
+        if (!isVisible || error || pointerLocked || isLoading) { hide(); return; }
         // Touch devices emit no mousemove, so they reveal the button with an explicit
         // tap (the touch listener below), which also handles auto-hide.
         if (isTouch) return;
@@ -118,11 +120,11 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
         if (anyPanelOpen) { hide(); return; }
 
         const onMove = (e: MouseEvent) => {
-            // On the Wii the mouse is the pointer, so only its corner brings up the button.
-            if (pointerIsMouse && (e.clientX > 240 || e.clientY < window.innerHeight - 120)) return;
+            // On the Wii the mouse is the pointer, so only coming near it brings up the button.
+            if (pointerIsMouse && buttonRef.current && distanceTo(buttonRef.current, e.clientX, e.clientY) > BUTTON_REACH) return;
             setShowButton(true);
             // Stay up while the pointer rests on the button; hide after idle elsewhere.
-            if (e.target instanceof Element && e.target.closest('[data-app-bar]')) hideTimer.clear();
+            if (e.target instanceof Element && e.target.closest('[data-menu-button]')) hideTimer.clear();
             else hideTimer.set(() => setShowButton(false), BUTTON_VISIBLE_MS);
         };
         window.addEventListener('mousemove', onMove);
@@ -130,7 +132,7 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
             window.removeEventListener('mousemove', onMove);
             hideTimer.clear();
         };
-    }, [isVisible, anyPanelOpen, pointerLocked, isLoading, isTouch, hideTimer, pointerIsMouse]);
+    }, [isVisible, error, anyPanelOpen, pointerLocked, isLoading, isTouch, hideTimer, pointerIsMouse]);
 
     // Touch auto-hide: the tapped-open button fades out after an idle window (there's
     // no mousemove to drive the desktop timer); a tap on the game (the touch listener
@@ -141,7 +143,7 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
         return () => clearTimeout(t);
     }, [isTouch, isVisible, showButton, anyPanelOpen]);
 
-    // Touch tap → toggle the pause button. We listen in the CAPTURE phase on the canvas
+    // Touch tap → toggle the menu button. We listen in the CAPTURE phase on the canvas
     // wrapper instead of using the canvas's onClick: the core registers its own canvas
     // pointer/touch listeners that call preventDefault, which swallows the synthetic
     // click on touch devices (so onClick never fires). Capture phase runs before the
@@ -176,7 +178,7 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
         };
     }, [isTouch, isVisible, isLoading, anyPanelOpen]);
 
-    // Menus pause the game. An event, so that pausing doesn't itself re-run the effect.
+    // The menu pauses the game, as a game asking for text does. An event, so that pausing doesn't itself re-run the effect.
     const syncPaused = useEffectEvent(() => {
         if (anyPanelOpen) {
             if (!status.paused) actions.pause();
@@ -190,7 +192,7 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
 
     const canOpenMenu = isVisible && !isLoading && !error && !textRequest;
 
-    const openMenu = (tab: PauseTab | null = null, focusId: number | null = null) => {
+    const openMenu = (tab: MenuTab = 'game', focusId: number | null = null) => {
         if (!canOpenMenu) return;
         setMenuTab(tab);
         setFocusAchievementId(focusId);
@@ -202,16 +204,11 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
         setShowButton(false);
         setMenuOpen(true);
     };
-    const closeMenu = () => {
-        setSettingsOpen(false);
-        setMenuOpen(false);
-    };
+    const closeMenu = () => setMenuOpen(false);
 
-    // The pause-menu hotkey (Esc, or a pad's Home button) opens and closes it.
-    // With game settings open over the menu, Esc closes those instead.
+    // The menu hotkey (Esc, or a pad's Home button) opens and closes it.
     const toggleMenu = useEffectEvent(() => {
-        if (settingsOpen) return;
-        if (menuOpen) setMenuOpen(false);
+        if (menuOpen) closeMenu();
         else openMenu();
     });
     useEffect(() => {
@@ -236,7 +233,7 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
 
     // Mouse click locks the cursor for mouse-driven cores (Esc releases). Touch taps are
     // handled by the capture-phase touch listener above; we bail on touch here so a
-    // synthetic click (if the browser fires one) can't double-toggle the bar.
+    // synthetic click (if the browser fires one) can't double-toggle the button.
     const handleCanvasClick = () => {
         const canvas = canvasRef.current;
         if (!canvas || isLoading || anyPanelOpen || isTouch) return;
@@ -275,6 +272,7 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
                         imageRendering: 'pixelated',
                     }}
                 />
+                {status.paused && <StoppedPicture canvasRef={canvasRef} getPicture={actions.getPicture} />}
             </div>
 
             {isLoading && (
@@ -283,23 +281,15 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
                     className="absolute inset-0 flex flex-col items-center justify-center gap-8 px-6 pointer-events-none bg-accent text-on-accent"
                     style={{ animation: 'fadeIn 0.2s ease-out both' }}
                 >
-                    {cover.src && (
+                    {game && cover.src && (
                         <div
-                            className="relative overflow-hidden metro-rise"
+                            className="relative metro-rise"
                             style={{
                                 aspectRatio: coverAspect,
                                 width: `min(220px, 45vw, calc(40vh * ${coverAspect}))`,
                             }}
                         >
-                            <Image
-                                src={cover.src}
-                                alt=""
-                                fill
-                                sizes="320px"
-                                draggable={false}
-                                onError={cover.onError}
-                                style={{ objectFit: game?.coverArtFit || 'cover', objectPosition: 'center', userSelect: 'none' }}
-                            />
+                            <GameBox game={game} cover={cover} sizes="320px" className="absolute inset-0" />
                         </div>
                     )}
                     <div className="text-center max-w-[80vw] metro-rise" style={{ animationDelay: '0.05s' }}>
@@ -312,14 +302,23 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
                         </p>
                     </div>
                     <FlyingDots className="on-accent w-[min(28rem,80vw)]" />
-                    {pad.connected && (
-                        // How a controller gets back out of the game, while there's time to read it.
+                    {(pad.connected || menuKey) && (
+                        // How to bring up the menu, while there's time to read it.
                         <p className="absolute bottom-[max(1.5rem,env(safe-area-inset-bottom))] inset-x-6 flex flex-wrap items-center justify-center gap-2 text-sm lowercase opacity-80 metro-rise" style={{ animationDelay: '0.3s' }}>
-                            <span>pause menu: hold</span>
-                            <PadGlyph button="select" style={pad.glyphs} />
-                            <span>+</span>
-                            <PadGlyph button="start" style={pad.glyphs} />
-                            <span>or press home</span>
+                            {pad.connected ? (
+                                <>
+                                    <span>menu: hold</span>
+                                    <PadGlyph button="select" style={pad.glyphs} />
+                                    <span>+</span>
+                                    <PadGlyph button="start" style={pad.glyphs} />
+                                    <span>or press home</span>
+                                </>
+                            ) : (
+                                <>
+                                    <span>menu: press</span>
+                                    <kbd className="font-sans font-semibold border border-current/50 px-1.5">{menuKey}</kbd>
+                                </>
+                            )}
                         </p>
                     )}
                 </div>
@@ -341,9 +340,10 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
             )}
 
             {canOpenMenu && (
-                <PauseButton
+                <MenuButton
+                    ref={buttonRef}
                     visible={showButton && !anyPanelOpen}
-                    hotkey={isTouch ? undefined : session.bindings.menuKey}
+                    hotkey={menuKey}
                     onClick={() => openMenu()}
                 />
             )}
@@ -353,21 +353,21 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
             )}
 
             {menu.shown && status.game && (
-                <PauseMenu
+                <GameMenu
                     isClosing={menu.isClosing}
+                    game={game}
+                    cover={cover}
+                    coverAspect={coverAspect}
                     title={title ?? status.game}
                     systemName={systemName}
                     gameName={status.game}
-                    statesEnabled={status.statesEnabled}
+                    session={session}
                     canLoadState={!hardcoreLocked}
                     tab={menuTab}
                     onTab={setMenuTab}
                     focusAchievementId={focusAchievementId}
                     onResume={closeMenu}
-                    onSaveState={actions.saveState}
-                    onLoadLatest={() => handleLoadState()}
-                    onLoadSlot={handleLoadState}
-                    onOpenSettings={() => setSettingsOpen(true)}
+                    onLoad={handleLoadState}
                     onExit={handleExit}
                 />
             )}
@@ -381,14 +381,34 @@ export const EmulatorView = memo(({ session, game }: EmulatorViewProps) => {
                     onAnswer={actions.answerText}
                 />
             )}
-
-            <EmulatorMenu
-                open={settingsOpen}
-                onClose={() => setSettingsOpen(false)}
-                session={session}
-            />
         </div>
     );
 });
 
 EmulatorView.displayName = 'EmulatorView';
+
+/** Stands in for the paused game's canvas once that changes size (going full screen, say), which wipes it. */
+function StoppedPicture({ canvasRef, getPicture }: {
+    canvasRef: React.RefObject<HTMLCanvasElement | null>;
+    getPicture: () => HTMLCanvasElement | null;
+}) {
+    const ref = useRef<HTMLDivElement>(null);
+    const show = useEffectEvent(() => {
+        const picture = getPicture();
+        if (!picture) return;
+        // Where RetroArch draws it: in the middle, or on an upright screen, at the top.
+        picture.className = 'w-full h-full object-contain portrait:object-top';
+        ref.current?.replaceChildren(picture);
+    });
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const { clientWidth, clientHeight } = canvas;
+        const observer = new ResizeObserver(() => {
+            if (canvas.clientWidth !== clientWidth || canvas.clientHeight !== clientHeight) show();
+        });
+        observer.observe(canvas);
+        return () => observer.disconnect();
+    }, [canvasRef]);
+    return <div ref={ref} className="absolute inset-0 pointer-events-none empty:hidden" />;
+}
