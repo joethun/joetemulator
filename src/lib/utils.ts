@@ -27,6 +27,17 @@ export function createListeners<T = void>() {
 
 export const stripExt = (name: string) => name.replace(/\.[^/.]+$/, '');
 
+// "(USA)", "(En,Ja,Fr)", "[!]", … but not "(Disc 2)", which tells apart discs added one by one.
+const NAME_TAG = /\s*(?:\((?!(?:dis[ck]|cd|side)\s*(?:\d|[a-f]\b))(?:[^()]|\([^()]*\))*\)|\[[^[\]]*\])/gi;
+
+// "Legend of Zelda, The - Ocarina of Time": rom sets put a leading article last, for sorting.
+const TRAILING_ARTICLE = /(^| [-+~] )((?:(?! [-+~] ).)+), (The|An?|Les?|La|L'|Der|Die|Das|El|Los|Las|Il|Het)(?= [-+~(]|$)/g;
+
+/** A game's title from its file's name: "Pokemon X (USA) (En,Ja,Fr)" -> "Pokemon X". Cleaning a clean one changes nothing. */
+export const cleanTitle = (name: string): string =>
+    name.replace(NAME_TAG, '').trim().replace(TRAILING_ARTICLE, (_, before: string, title: string, article: string) =>
+        `${before}${article}${article.endsWith("'") ? '' : ' '}${title}`) || name;
+
 /** Group items into a Map keyed by `keyOf`, preserving first-seen key order and push order. */
 export function groupBy<T, K>(items: Iterable<T>, keyOf: (item: T) => K): Map<K, T[]> {
     const map = new Map<K, T[]>();

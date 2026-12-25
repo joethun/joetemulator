@@ -11,7 +11,7 @@ import { deleteSaveFiles } from '@/lib/ra/fs';
 import { deleteTitleSaves } from '@/lib/ra/n3ds-saves';
 import { deleteCustomCover, findCover, isCustomCoverRef, migrateDataUrlCover } from '@/lib/cover-storage';
 import { getSystemNameByCore } from '@/lib/constants';
-import { autoCoverPatch, gameSaveName, hasCustomCover } from '@/lib/utils';
+import { autoCoverPatch, cleanTitle, gameSaveName, hasCustomCover } from '@/lib/utils';
 import { loadJSON, saveJSON } from '@/lib/local-storage';
 
 const GAMES_KEY = 'games';
@@ -88,7 +88,9 @@ export function useGameLibrary() {
                     autoCoverArt: dropOffMirrorCover(g.autoCoverArt),
                     fileData: undefined,
                     filePath: undefined,
-                    fileName: g.fileName || g.filePath,
+                    // Saves are filed under the title of a game with no file name, so that has to outlast the cleaning.
+                    fileName: g.fileName || g.filePath || g.title,
+                    title: cleanTitle(g.title),
                     genre: g.genre === 'ROM' && g.core ? getSystemNameByCore(g.core) : g.genre,
                     coverArtFit: g.coverArt && !g.coverArtFit ? 'cover' as const : g.coverArtFit,
                     coverLoading: undefined,

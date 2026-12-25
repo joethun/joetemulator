@@ -7,7 +7,7 @@ import { getSystemNameByCore } from '@/lib/constants';
 import { prewarmDat } from '@/lib/files';
 import { detectDiscSet, listZippedDiscs, zippedDiscSources, type DiscSet, type DiscSource } from '@/lib/discs';
 import { detectPendingCore } from '@/lib/detect';
-import { autoCoverPatch, gameFileNames, stripExt } from '@/lib/utils';
+import { autoCoverPatch, cleanTitle, gameFileNames, stripExt } from '@/lib/utils';
 import { useUnloadWarning } from '@/hooks/useUnloadWarning';
 
 const PROGRESS_THROTTLE_MS = 100;
@@ -99,8 +99,8 @@ export function useFileHandler(games: Game[], addGame: (game: Game) => void, pic
             // unless dedupe dropped part of it.
             const discSet = zipSet && fresh.length === incoming.length ? zipSet : detectDiscSet(fresh);
             const pending = discSet
-                ? [toPending(discSet.files, discSet.title)]
-                : fresh.map(f => toPending([f], stripExt(f.name)));
+                ? [toPending(discSet.files, cleanTitle(discSet.title))]
+                : fresh.map(f => toPending([f], cleanTitle(stripExt(f.name))));
 
             // Auto-detect a system per game from its file extension (and, for a
             // lone zip, its contents). Anything that resolves unambiguously is

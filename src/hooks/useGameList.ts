@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { Game } from '@/types';
 import { getSystemCategory } from '@/lib/constants';
-import { groupBy } from '@/lib/utils';
+import { gameSaveName, groupBy } from '@/lib/utils';
 
 /** The library grouped by system, sorted, and narrowed to the search. */
 export function useGameList(
@@ -25,7 +25,7 @@ export function useGameList(
         const q = searchQuery.trim().toLowerCase();
         const matches = q
             ? sorted.filter(({ game, category }) =>
-                [game.title, game.genre, category].some(text => text.toLowerCase().includes(q)))
+                [game.title, gameSaveName(game), game.genre, category].some(text => text.toLowerCase().includes(q)))
             : sorted;
         const groups = groupBy(matches, ({ game, category }) =>
             category === 'Other' ? game.genre : `${category} ${game.genre}`);
