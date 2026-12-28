@@ -1,7 +1,7 @@
-import { DISC_EXTS } from '@/lib/discs';
-import { fileExt } from '@/lib/files';
+import { DISC_EXTS } from '@/lib/discs/disc-set';
+import { fileExt } from '@/lib/files/names';
 
-// RetroAchievements console ids (rc_consoles.h) for each SYSTEM_PICKER id.
+// RetroAchievements console ids (rc_consoles.h) for each id in systems.ts.
 // Systems RA doesn't support (C128, PET, Plus/4) are absent.
 const SYSTEM_CONSOLE: Record<string, number> = {
     nes: 7,
@@ -10,6 +10,8 @@ const SYSTEM_CONSOLE: Record<string, number> = {
     gbc: 6,
     gba: 5,
     n64: 2,
+    gamecube: 16,
+    wii: 19,
     melonds: 18,
     vb: 28,
     segaMS: 11,
@@ -18,7 +20,9 @@ const SYSTEM_CONSOLE: Record<string, number> = {
     segaCD: 9,
     sega32x: 10,
     segaSaturn: 39,
+    dreamcast: 40,
     psx: 12,
+    ps2: 21,
     psp: 41,
     atari2600: 25,
     atari5200: 50,
@@ -61,7 +65,6 @@ const LIBRARY_NAMES: Record<string, string> = {
     nestopia: 'Nestopia',
     snes9x: 'Snes9x',
     genesis_plus_gx: 'Genesis Plus GX',
-    genesis_plus_gx_wide: 'Genesis Plus GX Wide',
     picodrive: 'PicoDrive',
     smsplus: 'SMS Plus GX',
     pcsx_rearmed: 'PCSX-ReARMed',
@@ -73,9 +76,27 @@ const LIBRARY_NAMES: Record<string, string> = {
     // rc_libretro keys the melonDS DS rules under "melonDS" (NDS only).
     melondsds: 'melonDS',
     virtualjaguar: 'Virtual Jaguar',
+    flycast: 'Flycast',
     vice_x64: 'VICE x64',
-    cap32: 'cap32',
 };
 
 export const libraryNameFor = (libretroName: string): string =>
     LIBRARY_NAMES[libretroName] ?? libretroName;
+
+/**
+ * Whether hardcore bans an option rcheevos has no rule for. As in PCSX2's own
+ * hardcore mode, the console's CPU can't run slower, which can slow the game down.
+ */
+export function isBannedInHardcore(key: string, value: string): boolean {
+    switch (key) {
+        case 'pcsx2_cpu_underclock':
+        case 'pcsx2_cpu_cycle_skip':
+            return value !== 'off';
+        case 'dolphin_cpu_clock':
+            return parseInt(value, 10) < 100;
+        case 'reicast_sh4clock':
+            return parseInt(value, 10) < 200;
+        default:
+            return false;
+    }
+}

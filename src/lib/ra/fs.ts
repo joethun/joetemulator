@@ -1,11 +1,16 @@
 import type { CoreInfo, LibretroModule } from '@/lib/ra/types';
-import { openExistingDB } from '@/lib/utils';
+import { idbDone, idbResult, openExistingDB } from '@/lib/storage/indexed-db';
 
-const SAVES_DIR = '/data/saves';
-export const RA_CFG_PATH = '/home/web_user/.config/retroarch/retroarch.cfg';
+/** Where in-game saves go; kept between sessions. */
+export const SAVES_DIR = '/data/saves';
+/** Where cores look for BIOSes. */
+export const SYSTEM_DIR = '/home/web_user/retroarch/system';
+/** Flycast's folder in there, for its BIOS and the console's settings. */
+export const FLYCAST_SYSTEM_DIR = `${SYSTEM_DIR}/dc`;
+const RA_CFG_PATH = '/home/web_user/.config/retroarch/retroarch.cfg';
 const CORE_OPTS_DIR = '/home/web_user/retroarch/userdata/config';
 
-export const RETROARCH_CFG = [
+const RETROARCH_CFG = [
     'autosave_interval = 60',
     'screenshot_directory = "/"',
     'block_sram_overwrite = false',
@@ -19,7 +24,7 @@ export const RETROARCH_CFG = [
     `savefile_directory = "${SAVES_DIR}"`,
     // melonDS DS (and other newer cores) refuse to load content without a real
     // system directory ("No system directory is available").
-    'system_directory = "/home/web_user/retroarch/system"',
+    `system_directory = "${SYSTEM_DIR}"`,
     // Browser microphone capture. Our RetroArch fork builds the rwebmic driver
     // (audio/drivers_microphone/rwebmic.c + emscripten/library_rwebmic.js);
     // RetroArch would otherwise pick the null driver and cores would get
@@ -27,7 +32,7 @@ export const RETROARCH_CFG = [
     'microphone_driver = "rwebmic"',
 ].join('\n') + '\n';
 
-function mkdirP(mod: LibretroModule, path: string): void {
+export function mkdirP(mod: LibretroModule, path: string): void {
     let current = '';
     for (const part of path.split('/').filter(Boolean)) {
         current += '/' + part;
@@ -41,20 +46,20 @@ export function writeFile(mod: LibretroModule, path: string, data: Uint8Array | 
     mod.FS.writeFile(path, data);
 }
 
-export function mountSaveFS(mod: LibretroModule): Promise<void> {
-    return new Promise((resolve, reject) => {
-        try {
-            mkdirP(mod, SAVES_DIR);
-            mod.FS.mount(mod.FS.filesystems.IDBFS, { autoPersist: true }, SAVES_DIR);
-            mod.FS.syncfs(true, err => err ? reject(err) : resolve());
-        } catch (e) {
-            reject(e instanceof Error ? e : new Error(String(e)));
-        }
-    });
+export async function mountSaveFS(mod: LibretroModule): Promise<void> {
+    mkdirP(mod, SAVES_DIR);
+    mod.FS.mount(mod.FS.filesystems.IDBFS, { autoPersist: true }, SAVES_DIR);
+    await new Promise<void>((resolve, reject) => mod.FS.syncfs(true, err => err ? reject(err) : resolve()));
 }
 
 export function unmountSaveFS(mod: LibretroModule): void {
     try { mod.FS.unmount(SAVES_DIR); } catch { /* not mounted */ }
+}
+
+/** Write the RetroArch config: our settings plus any the core's archive asks for. */
+export function writeRetroArchConfig(mod: LibretroModule, info: CoreInfo): void {
+    const own = (info.retroarchOpts ?? []).map(o => `${o.name} = "${o.default}"\n`).join('');
+    writeFile(mod, RA_CFG_PATH, RETROARCH_CFG + own);
 }
 
 export function writeCoreOptionsFile(mod: LibretroModule, info: CoreInfo): void {
@@ -73,27 +78,33 @@ const IDBFS_STORE = 'FILE_DATA';
  * behind SAVES_DIR. Only call while no core is mounted — a live mount would
  * sync its in-memory copy straight back. Cores name saves after the boot file
  * (disc 1's name for multi-disc sets), so they're `<saveName>.<ext>`, either
- * in SAVES_DIR or a per-core folder inside it (e.g. `FCEUmm/`).
+ * in SAVES_DIR or a per-core folder inside it (e.g. `FCEUmm/`). Flycast adds which
+ * of the Dreamcast's memory cards it is: `<saveName>.A1.bin`.
  */
 export async function deleteSaveFiles(saveName: string): Promise<void> {
+    // A bare extension only: "Game.v2.srm" belongs to "Game.v2", not "Game".
+    const name = escapeRegExp(saveName);
+    await deleteStored(new RegExp(`^${SAVES_DIR}/(?:(?:[^/]+/)?${name}\\.[^./]+|Flycast/${name}\\.[A-D][12]\\.bin)$`));
+}
+
+export const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Delete the files whose path matches from the store. Same caveat as deleteSaveFiles. */
+export async function deleteStored(ours: RegExp): Promise<void> {
     // No database means nothing was ever saved.
     const db = await openExistingDB(SAVES_DIR);
     if (!db) return;
-    if (!db.objectStoreNames.contains(IDBFS_STORE)) { db.close(); return; }
-    const escaped = saveName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    // A bare extension only: "Game.v2.srm" belongs to "Game.v2", not "Game".
-    const ours = new RegExp(`^${SAVES_DIR}/(?:[^/]+/)?${escaped}\\.[^./]+$`);
-    return new Promise((resolve, reject) => {
+    try {
+        if (!db.objectStoreNames.contains(IDBFS_STORE)) return;
         const tx = db.transaction(IDBFS_STORE, 'readwrite');
+        const done = idbDone(tx);
         const store = tx.objectStore(IDBFS_STORE);
         // Keys only: a value cursor would load every game's save contents.
-        const keysReq = store.getAllKeys();
-        keysReq.onsuccess = () => {
-            for (const key of keysReq.result) {
-                if (ours.test(String(key))) store.delete(key);
-            }
-        };
-        tx.oncomplete = () => { db.close(); resolve(); };
-        tx.onerror = () => { db.close(); reject(tx.error); };
-    });
+        for (const key of await idbResult(store.getAllKeys())) {
+            if (ours.test(String(key))) store.delete(key);
+        }
+        await done;
+    } finally {
+        db.close();
+    }
 }

@@ -1,4 +1,4 @@
-import { fileExt } from '@/lib/files';
+import { fileExt } from '@/lib/files/names';
 
 // libretro memory ids passed to the core's get_memory_data export.
 const RETRO_MEMORY_SAVE_RAM = 0;
@@ -11,42 +11,31 @@ export const RAM_BLOCK_IDS = [RETRO_MEMORY_SYSTEM_RAM, RETRO_MEMORY_SAVE_RAM, RE
 /** [core-heap pointer, size] for a libretro memory id; [0, 0] when absent. */
 export type MemoryInfoFn = (id: number) => [number, number];
 
-/** One retro_memory_descriptor, as the 7 words rcw_memory_init expects. */
-export type Descriptor = [flags: number, ptr: number, offset: number, start: number, select: number, disconnect: number, len: number];
+/** Copies core-heap memory to `dst`. False when it's not memory it can read. */
+export type MemoryReadFn = (ptr: number, dst: Uint8Array, dstPtr: number, length: number) => boolean;
 
-const desc = (ptr: number, start: number, len: number, select = 0): Descriptor =>
-    [0, ptr, 0, start, select, 0, len];
+/** One retro_memory_descriptor, as the 7 words rcw_memory_init expects. */
+type Descriptor = [flags: number, ptr: number, offset: number, start: number, select: number, disconnect: number, len: number];
+
+const desc = (ptr: number, start: number, len: number): Descriptor => [0, ptr, 0, start, 0, 0, len];
 
 /**
- * Fallback for stock EmulatorJS cores, built without the ejs_get_memory_map
- * export (scripts/cores rebuilds the ones that need it). Without a map
- * rc_libretro lays SYSTEM_RAM/SAVE_RAM over the console's address space,
- * which is wrong for a few cores whose blocks don't match RA's layout. For
- * those we rebuild the descriptors the core itself registers (from its
- * libretro.c), using the pointers we can reach. Returns null to use the
- * generic fallback.
+ * Fallback for cores that register no memory map. rc_libretro then lays
+ * SYSTEM_RAM/SAVE_RAM over the console's address space, which is wrong for a
+ * core whose blocks don't match RA's layout: Nestopia. This makes the map it
+ * should have had, from the pointers we can reach. Null for the other cores,
+ * and empty while the pointers aren't live yet.
  */
 export function syntheticMemoryMap(libretroName: string, bootName: string, info: MemoryInfoFn): Descriptor[] | null {
+    if (libretroName !== 'nestopia') return null;
     const [sys, sysSize] = info(RETRO_MEMORY_SYSTEM_RAM);
     const [save, saveSize] = info(RETRO_MEMORY_SAVE_RAM);
-
-    switch (libretroName) {
-        case 'nestopia': {
-            // A descriptor lets rc_libretro resolve the $0800-$1FFF mirrors.
-            if (!sys || sysSize < 0x800) return [];
-            const d: Descriptor[] = [desc(sys, 0x0000, 0x800)];
-            // FDS images report the disk image as SAVE_RAM — not $6000.
-            if (save && saveSize && fileExt(bootName) !== 'fds') d.push(desc(save, 0x6000, Math.min(saveSize, 0x2000)));
-            return d;
-        }
-        case 'vice_x64sc': {
-            // SYSTEM_RAM is the flat 64K bus; screen RAM at $0400 lives in it.
-            if (!sys || sysSize < 0x10000) return null;
-            return [desc(sys, 0x0000, 0x10000)];
-        }
-        default:
-            return null;
-    }
+    // A descriptor lets rc_libretro resolve the $0800-$1FFF mirrors.
+    if (!sys || sysSize < 0x800) return [];
+    const map = [desc(sys, 0x0000, 0x800)];
+    // FDS images report the disk image as SAVE_RAM — not $6000.
+    if (save && saveSize && fileExt(bootName) !== 'fds') map.push(desc(save, 0x6000, Math.min(saveSize, 0x2000)));
+    return map;
 }
 
 /** Parse ejs_get_memory_map's "flags|ptr|offset|start|select|disconnect|len;…". */
@@ -75,7 +64,11 @@ export class CoreMemory {
      *  memref each frame), so each read skips the host lookup. */
     private frameHeap: Uint8Array | null = null;
 
-    constructor(private readonly heap: () => Uint8Array) {}
+    constructor(
+        private readonly heap: () => Uint8Array,
+        /** Read through this first, where the core keeps a steadier copy than its heap. */
+        private readonly readCopy?: MemoryReadFn,
+    ) {}
 
     setRegions(regions: Region[]): void { this.regions = regions; }
 
@@ -102,10 +95,12 @@ export class CoreMemory {
             const avail = size - address;
             const n = Math.min(avail, numBytes);
             const src = ptr + address;
-            if (n <= 4) {
-                for (let i = 0; i < n; i++) dst[dstPtr + read + i] = heap[src + i];
-            } else {
-                dst.set(heap.subarray(src, src + n), dstPtr + read);
+            if (!this.readCopy?.(src, dst, dstPtr + read, n)) {
+                if (n <= 4) {
+                    for (let i = 0; i < n; i++) dst[dstPtr + read + i] = heap[src + i];
+                } else {
+                    dst.set(heap.subarray(src, src + n), dstPtr + read);
+                }
             }
             read += n;
             numBytes -= n;

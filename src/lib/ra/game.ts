@@ -1,6 +1,14 @@
-import { DEFAULT_COVER_ASPECT } from '@/lib/savestates';
+import type { InstalledBios } from '@/lib/bios/bios';
+import type { MemoryReadFn } from '@/lib/cheevos/memory';
+import { bootFiles, type BootFiles, type RomFile } from '@/lib/discs/disc-set';
+import { parseControllerPortInfo, type ControllerPort } from '@/lib/ra/controls/devices';
+import type { LoopHooks } from '@/lib/ra/crash-watch';
+import { writeCoreOptionsFile, writeFile, writeRetroArchConfig } from '@/lib/ra/fs';
+import type { TextRequest } from '@/lib/ra/n3ds/keyboard';
+import type { CoreInfo, LibretroModule } from '@/lib/ra/types';
+import { writeShaderFiles } from '@/lib/ra/video/shaders';
+import { DEFAULT_COVER_ASPECT, snapshotCover } from '@/lib/saves/snapshot';
 import { fnv1a } from '@/lib/utils';
-import type { CwrapPrimitive, LibretroModule } from '@/lib/ra/types';
 
 const STATE_FILE = '/game.state';
 
@@ -8,8 +16,6 @@ const STATE_FILE = '/game.state';
 const MEMORY_KEYS = [
     'RETRO_MEMORY_SAVE_RAM', 'RETRO_MEMORY_RTC', 'RETRO_MEMORY_SYSTEM_RAM', 'RETRO_MEMORY_VIDEO_RAM',
 ];
-
-type CFn<R> = (...args: unknown[]) => R;
 
 /**
  * Save RAM buffer size for cores whose RETRO_MEMORY_SAVE_RAM size isn't it.
@@ -20,59 +26,105 @@ const SAVE_RAM_CAPACITY: Record<string, number> = {
     genesis_plus_gx: 0x10000,
 };
 
+/** The core's exported C functions. */
+const bindCore = (mod: LibretroModule) => ({
+    saveStateInfo:      mod.cwrap<string>('save_state_info',    'string', []),
+    loadState:          mod.cwrap<number>('load_state',         'number', ['string', 'number']),
+    simulateInput:      mod.cwrap<void>  ('simulate_input',     'null',   ['number', 'number', 'number']),
+    toggleLoop:         mod.cwrap<void>  ('toggleMainLoop',     'null',   ['number']),
+    cmdSavefiles:       mod.cwrap<void>  ('cmd_savefiles',      'null',   []),
+    fastForward:        mod.cwrap<void>  ('toggle_fastforward', 'null',   ['number']),
+    getCoreOpts:        mod.cwrap<string>('get_core_options',   'string', []),
+    setVariable:        mod.cwrap<void>  ('ejs_set_variable',   'null',   ['string', 'string']),
+    toggleShader:       mod.cwrap<void>  ('shader_enable',      'null',   ['number']),
+    getVideoDimensions: mod.cwrap<number>('get_video_dimensions', 'number', ['string']),
+    setPortDevice:      mod.cwrap<void>  ('ejs_set_controller_port_device', 'null',   ['number', 'number']),
+    getPortInfo:        mod.cwrap<string>('ejs_get_controller_port_info',   'string', []),
+    getDiskCount:       mod.cwrap<number>('get_disk_count',     'number', []),
+    getCurrentDisk:     mod.cwrap<number>('get_current_disk',   'number', []),
+    setCurrentDisk:     mod.cwrap<void>  ('set_current_disk',   'null',   ['number']),
+    getMemoryData:      mod.cwrap<string>('get_memory_data',    'string', ['string']),
+    frameCount:         mod.cwrap<number>('get_current_frame_count', 'number', []),
+    restart:            mod.cwrap<void>  ('system_restart',     'null',   []),
+});
+
+/** What a core is started with. */
+export interface CoreContext {
+    /** The canvas on the page, for the game's picture. */
+    canvas: HTMLCanvasElement;
+    libretroName: string;
+    roms: RomFile[];
+    bios: InstalledBios[];
+    gameBaseName: string;
+    /** Each player's stored choice of controller. */
+    devices: Record<number, number>;
+    /** To be called as frames are done. The module's postMainLoop calls it by itself, for a core with a main loop. */
+    onFrames: () => void;
+    /** The game wants something typed in, and waits for answerText. */
+    onTextRequest: (request: TextRequest) => void;
+    /** The game has something to say about what was typed in. */
+    onTextMessage: (message: string) => void;
+    /** The core died after it started; the session can't continue. */
+    onCrash: (error: Error) => void;
+}
+
+/** What has to be settled before a core's module is made. */
+export interface CoreSetup {
+    /** The canvas for the module, when that isn't the one on the page. */
+    canvas?: HTMLCanvasElement;
+    /** What else the module has to be made with. */
+    config?: Record<string, unknown> & Pick<LoopHooks, 'preMainLoop'>;
+    /** It calls onCrash itself. The runtime does for the others. */
+    reportsCrashes?: boolean;
+    /** Make what drives the core. Call once the saves directory is mounted. */
+    control(mod: LibretroModule): GameController;
+    /** Let go of the above. Call once the core has stopped. */
+    dispose?(): void;
+}
+
+/** Runs a game on a core, the way RetroArch runs most of them. The controllers of cores that do things their own way override that. */
 export class GameController {
-    private readonly fn: {
-        saveStateInfo: CFn<string>;
-        loadState:     CFn<number>;
-        simulateInput: CFn<void>;
-        toggleLoop:    CFn<void>;
-        cmdSavefiles:  CFn<void>;
-        fastForward:   CFn<void>;
-        getCoreOpts:   CFn<string>;
-        setVariable:   CFn<void>;
-        toggleShader:  CFn<void>;
-        getVideoDimensions: CFn<number>;
-        setPortDevice: CFn<void>;
-        getPortInfo:   CFn<string>;
-        getDiskCount:   CFn<number>;
-        getCurrentDisk: CFn<number>;
-        setCurrentDisk: CFn<void>;
-        getMemoryData:  CFn<string>;
-        frameCount:     CFn<number>;
-        restart:        CFn<void>;
-    };
+    private readonly fn: ReturnType<typeof bindCore>;
     private readonly saveRamCapacity: number | undefined;
+    protected disposed = false;
+    /** Reads the core's memory for achievements, where its heap won't do. */
+    readMemory?: MemoryReadFn;
 
     constructor(
-        private readonly mod: LibretroModule,
-        /** The GL canvas the core renders into. Read directly to grab cover snapshots. */
-        public readonly videoCanvas: HTMLCanvasElement,
-        libretroName?: string,
+        protected readonly mod: LibretroModule,
+        /** The canvas the game is drawn on. Read directly to grab cover snapshots. */
+        protected readonly videoCanvas: HTMLCanvasElement,
+        libretroName: string,
     ) {
-        this.saveRamCapacity = libretroName ? SAVE_RAM_CAPACITY[libretroName] : undefined;
-        const w = <R>(name: string, ret: CwrapPrimitive, args: CwrapPrimitive[]): CFn<R> =>
-            mod.cwrap<R>(name, ret, args);
-        this.fn = {
-            saveStateInfo: w<string>('save_state_info',    'string', []),
-            loadState:     w<number>('load_state',         'number', ['string', 'number']),
-            simulateInput: w<void>  ('simulate_input',     'null',   ['number', 'number', 'number']),
-            toggleLoop:    w<void>  ('toggleMainLoop',     'null',   ['number']),
-            cmdSavefiles:  w<void>  ('cmd_savefiles',      'null',   []),
-            fastForward:   w<void>  ('toggle_fastforward', 'null',   ['number']),
-            getCoreOpts:   w<string>('get_core_options',   'string', []),
-            setVariable:   w<void>  ('ejs_set_variable',   'null',   ['string', 'string']),
-            toggleShader:  w<void>  ('shader_enable',      'null',   ['number']),
-            getVideoDimensions: w<number>('get_video_dimensions', 'number', ['string']),
-            setPortDevice: w<void>  ('ejs_set_controller_port_device', 'null',   ['number', 'number']),
-            getPortInfo:   w<string>('ejs_get_controller_port_info',   'string', []),
-            getDiskCount:   w<number>('get_disk_count',   'number', []),
-            getCurrentDisk: w<number>('get_current_disk', 'number', []),
-            setCurrentDisk: w<void>  ('set_current_disk', 'null',   ['number']),
-            getMemoryData:  w<string>('get_memory_data',  'string', ['string']),
-            frameCount:     w<number>('get_current_frame_count', 'number', []),
-            restart:        w<void>  ('system_restart',   'null',   []),
-        };
+        this.saveRamCapacity = SAVE_RAM_CAPACITY[libretroName];
+        this.fn = bindCore(mod);
     }
+
+    /** Write what the core reads as it starts: its settings, and BIOSes. */
+    async configure(info: CoreInfo, bios: InstalledBios[]): Promise<void> {
+        writeRetroArchConfig(this.mod, info);
+        writeCoreOptionsFile(this.mod, info);
+        for (const { path, file } of bios) writeFile(this.mod, path, new Uint8Array(await file.arrayBuffer()));
+    }
+
+    /** Put the game where the core can read it. Returns what there is to boot. */
+    install(roms: RomFile[]): BootFiles {
+        const boot = bootFiles(roms);
+        for (const f of boot.files) writeFile(this.mod, '/' + f.name, f.bytes);
+        return boot;
+    }
+
+    /** Start the game. */
+    boot(path: string): void | Promise<void> { this.mod.callMain([path]); }
+
+    /** Let the booted game run. */
+    run(): void { this.mod.resumeMainLoop!(); }
+
+    /** Let go of what's held outside the core. Call once the core has stopped. */
+    dispose(): void { this.disposed = true; }
+
+    /** Call `fn` for each frame the last main-loop iteration emulated. */
+    eachFrame(fn: () => void): void { fn(); }
 
     // ASYNCIFY: cores like ppsspp serialize on the emu thread and the main-thread call
     // yields via emscripten_sleep, so cwrap returns a Promise. Sync cores return a string
@@ -83,55 +135,102 @@ export class GameController {
         if (ok !== '1') return null;
         const size = parseInt(sizeStr, 10);
         const ptr = parseInt(ptrStr, 10);
-        return new Uint8Array(this.mod.HEAPU8.subarray(ptr, ptr + size));
+        const state = new Uint8Array(this.mod.HEAPU8.subarray(ptr, ptr + size));
+        this.releaseState?.(ptr);
+        return state;
     }
+
+    /** Lets go of a state in the core's memory, once it's been copied. */
+    protected releaseState?(ptr: number): void;
 
     async loadState(state: Uint8Array): Promise<void> {
         this.mod.FS.writeFile(STATE_FILE, state);
         await this.fn.loadState(STATE_FILE, 0);
     }
 
+    /**
+     * Give the game what it wanted typed in (CoreContext.onTextRequest), and which of
+     * the buttons was pressed. Returns why it can't be that, if so; the game still waits then.
+     */
+    answerText?(text: string, button: number): string | null;
+
     pause():  void { this.fn.toggleLoop(0); }
     resume(): void { this.fn.toggleLoop(1); }
 
     saveSRAM(): void { this.fn.cmdSavefiles(); }
-    syncSRAM(): void { this.mod.FS.syncfs(false, () => {}); }
     /** Write the live .srm and persist it now, rather than on the next SRAM tick. */
-    flushSRAM(): void { this.saveSRAM(); this.syncSRAM(); }
+    flushSRAM(): void {
+        this.saveSRAM();
+        this.mod.FS.syncfs(false, () => {});
+    }
+
+    /** Write every in-game save out and wait until it's stored, before leaving the game. */
+    persistSaves(): Promise<void> {
+        // A core that never finished booting has nothing to write.
+        try {
+            this.writeSaves();
+        } catch (e) {
+            console.error('writing in-game saves failed:', e);
+        }
+        return new Promise(resolve => this.mod.FS.syncfs(false, err => {
+            if (err) console.error('saving in-game saves failed:', err);
+            resolve();
+        }));
+    }
+
+    /** Have the core write every in-game save to its file. */
+    protected writeSaves(): void { this.saveSRAM(); }
 
     simulateInput(player: number, button: number, value: number): void {
         this.fn.simulateInput(player, button, value);
     }
 
+    /**
+     * Plug a player's controller in or out, for games that change what they
+     * offer by how many there are. Absent for the cores that read every player
+     * regardless, which is most of them.
+     */
+    setPlayerConnected?(player: number, connected: boolean): void;
+
     toggleFastForward(enabled: boolean): void { this.fn.fastForward(enabled ? 1 : 0); }
-    toggleShader(enabled: boolean):      void { this.fn.toggleShader(enabled ? 1 : 0); }
     setVariable(option: string, value: string): void { this.fn.setVariable(option, value); }
+
+    /** Draw the game through a shader, or without one for SHADER_DISABLED. */
+    async setShader(name: string): Promise<void> {
+        const enabled = await writeShaderFiles(this.mod, name);
+        // The session may have been torn down while the shader data loaded.
+        if (!this.disposed) this.fn.toggleShader(enabled ? 1 : 0);
+    }
+
+    /** The canvas holds just the picture, stretched to fill it, rather than having bars around it. */
+    protected get fillsCanvas(): boolean { return false; }
+
+    /** The core draws in software, which is slow, for lack of WebGPU. */
+    get slowVideo(): boolean { return false; }
+
+    /** Copy the picture, for a save's thumbnail or while it's paused. See snapshotCover. Null if that fails: saving and pausing can do without. */
+    snapshot(): HTMLCanvasElement | null {
+        try {
+            return snapshotCover(this.videoCanvas, this.getDisplayAspect(), this.fillsCanvas);
+        } catch (e) {
+            console.error("copying the game's picture failed:", e);
+            return null;
+        }
+    }
 
     /** Raw EmulatorJS core-options dump. Returns '' if the core hasn't exported the function. */
     getCoreOptionsRaw(): string { return this.fn.getCoreOpts() ?? ''; }
 
     /** Tell the core which libretro device type is connected to a port. */
-    setControllerPortDevice(port: number, device: number): void {
-        try { this.fn.setPortDevice(port, device); } catch { /* core may not export */ }
-    }
+    setControllerPortDevice(port: number, device: number): void { this.fn.setPortDevice(port, device); }
 
-    /** Raw EmulatorJS port-info dump. Lines: `port:deviceId:description`. */
-    getControllerPortInfoRaw(): string {
-        try { return this.fn.getPortInfo() ?? ''; } catch { return ''; }
-    }
+    /** The controller ports and what can be plugged into each. */
+    getControllerPorts(): ControllerPort[] { return parseControllerPortInfo(this.fn.getPortInfo() ?? ''); }
 
-    /** Discs in the core's disk-control playlist (m3u/pbp). 0 or 1 when not multi-disc. */
-    getDiscCount(): number {
-        try { return this.fn.getDiskCount() || 0; } catch { return 0; }
-    }
-
-    getCurrentDisc(): number {
-        try { return this.fn.getCurrentDisk() || 0; } catch { return 0; }
-    }
-
-    setCurrentDisc(index: number): void {
-        try { this.fn.setCurrentDisk(index); } catch { /* core may not export */ }
-    }
+    /** Discs in the core's disk-control playlist (m3u/pbp). 1 or less when not multi-disc. */
+    getDiscCount(): number { return this.fn.getDiskCount(); }
+    getCurrentDisc(): number { return this.fn.getCurrentDisk(); }
+    setCurrentDisc(index: number): void { this.fn.setCurrentDisk(index); }
 
     /**
      * [core-heap pointer, size] of a libretro memory block (RETRO_MEMORY_* id),
@@ -161,18 +260,11 @@ export class GameController {
      * The memory map the core registered (RETRO_ENVIRONMENT_SET_MEMORY_MAPS),
      * as the raw "flags|ptr|offset|start|select|disconnect|len;…" string from
      * the ejs_get_memory_map export (scripts/cores/retroarch-memory-map.patch).
-     * null when the core predates the export; "" when it registered no map.
+     * "" when it registered no map.
      */
-    getMemoryMapRaw(): string | null {
-        const fn = (this.mod as unknown as { _ejs_get_memory_map?: () => number })._ejs_get_memory_map;
-        if (typeof fn !== 'function') return null;
-        try {
-            const ptr = fn();
-            // Static buffer owned by RetroArch: read, never free.
-            return ptr ? (this.mod as unknown as { UTF8ToString(p: number): string }).UTF8ToString(ptr) : '';
-        } catch {
-            return null;
-        }
+    getMemoryMapRaw(): string {
+        // Static buffer owned by RetroArch: read, never free.
+        return this.mod.UTF8ToString(this.mod._ejs_get_memory_map!());
     }
 
     /** [pointer, size] of the save RAM buffer, or [0, 0] without one. */
@@ -182,7 +274,7 @@ export class GameController {
 
     hasSaveRAM(): boolean { return this.saveRamSlot()[1] > 0; }
 
-    /** FNV-1a of save RAM, read in place, for cheap change polling. null without one. */
+    /** Tells save RAM's content apart, for cheap change polling: its FNV-1a, read in place. null without one. */
     saveRamHash(): number | null {
         const [ptr, size] = this.saveRamSlot();
         return size ? fnv1a(this.mod.HEAPU8.subarray(ptr, ptr + size)) : null;
@@ -193,7 +285,7 @@ export class GameController {
      * RetroArch writes to its .srm, i.e. a raw .sav. null when the core exposes
      * no save RAM (no battery on the cart, or a core that saves elsewhere).
      */
-    readSaveRAM(): Uint8Array | null {
+    readSaveRAM(): Uint8Array | null | Promise<Uint8Array | null> {
         const [ptr, size] = this.saveRamSlot();
         return size ? this.mod.HEAPU8.slice(ptr, ptr + size) : null;
     }
@@ -205,7 +297,7 @@ export class GameController {
      * notices after a reset, since it read its save at boot. False when the core
      * exposes no save RAM.
      */
-    writeSaveRAM(bytes: Uint8Array): boolean {
+    writeSaveRAM(bytes: Uint8Array): boolean | Promise<boolean> {
         const [ptr, size] = this.saveRamSlot();
         if (!size) return false;
         this.mod.HEAPU8.set(bytes.subarray(0, size), ptr);
@@ -213,26 +305,19 @@ export class GameController {
     }
 
     /** RetroArch main-loop iterations so far (advances once per emulated frame). */
-    frameCount(): number {
-        try { return this.fn.frameCount() || 0; } catch { return 0; }
-    }
+    frameCount(): number { return this.fn.frameCount(); }
 
     /** Hard-reset the emulated system. */
-    restart(): void {
-        try { this.fn.restart(); } catch { /* core may not export */ }
-    }
+    restart(): void { this.fn.restart(); }
 
     get heap(): Uint8Array { return this.mod.HEAPU8; }
 
     /**
      * Core-reported DAR for the running game (e.g. ~4/3 for SNES, despite the 256×224
-     * framebuffer). Returns 4/3 if the core doesn't export the function.
+     * framebuffer). 4/3 for the cores that leave it at 0.
      */
     getDisplayAspect(): number {
-        try {
-            const v = this.fn.getVideoDimensions('aspect');
-            if (Number.isFinite(v) && v > 0) return v;
-        } catch { /* core may not export this */ }
-        return DEFAULT_COVER_ASPECT;
+        const aspect = this.fn.getVideoDimensions('aspect');
+        return aspect > 0 ? aspect : DEFAULT_COVER_ASPECT;
     }
 }

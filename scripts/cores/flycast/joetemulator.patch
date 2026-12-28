@@ -1,0 +1,292 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7496f4eb..489cc713 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -192,7 +192,7 @@ elseif(LIBRETRO)
+ 		target_compile_definitions(${PROJECT_NAME} PRIVATE
+ 			LIBRETRO
+ 			GLES GLES3 HAVE_OPENGLES HAVE_OPENGLES3 HAVE_OIT)
+-		target_compile_options(${PROJECT_NAME} PRIVATE -fexceptions)
++		target_compile_options(${PROJECT_NAME} PRIVATE -fwasm-exceptions)
+ 		set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "flycast_libretro_emscripten")
+ 		# Disable features incompatible with WASM
+ 		set(USE_VULKAN OFF CACHE BOOL "Force vulkan off" FORCE)
+@@ -208,7 +208,11 @@ elseif(LIBRETRO)
+ 		target_compile_definitions(${PROJECT_NAME} PRIVATE
+ 			ASIO_DISABLE_THREADS
+ 			ASIO_DISABLE_LOCAL_SOCKETS
+-			ASIO_DISABLE_SERIAL_PORT)
++			ASIO_DISABLE_SERIAL_PORT
++			# RetroArch has a table of OpenGL functions of the same name, with fewer in it
++			rglgen_symbol_map=flycast_rglgen_symbol_map
++			rglgen_resolve_symbols=flycast_rglgen_resolve_symbols
++			rglgen_resolve_symbols_custom=flycast_rglgen_resolve_symbols_custom)
+ 	else()
+ 		add_library(${PROJECT_NAME} SHARED core/emulator.cpp)
+ 		if(APPLE)
+@@ -944,7 +948,6 @@ if(LIBRETRO)
+ 	target_include_directories(${PROJECT_NAME} PRIVATE core/deps/libretro-common/include)
+ 	target_sources(${PROJECT_NAME} PRIVATE
+ 		core/deps/libretro-common/memmap/memalign.c
+-		core/deps/libretro-common/file/file_path.c
+ 		core/deps/libretro-common/vfs/vfs_implementation.c
+ 		core/deps/libretro-common/encodings/encoding_utf.c
+ 		core/deps/libretro-common/compat/compat_strl.c
+@@ -1363,6 +1366,9 @@ if("x86" IN_LIST ARCHITECTURE OR "x86_64" IN_LIST ARCHITECTURE)
+ endif()
+ if(EMSCRIPTEN)
+ 	target_sources(${PROJECT_NAME} PRIVATE core/rec-wasm/rec_wasm.cpp)
++elseif(LIBRETRO)
++	# RetroArch has its own copy of this, which is what's linked here
++	target_sources(${PROJECT_NAME} PRIVATE core/deps/libretro-common/file/file_path.c)
+ endif()
+ if((USE_OPENGL OR USE_GLES2 OR USE_GLES) AND NOT LIBRETRO)
+ 	add_library(glad STATIC core/deps/glad/src/gl.c)
+diff --git a/core/emulator.cpp b/core/emulator.cpp
+index 0b8931e1..c997d8e7 100644
+--- a/core/emulator.cpp
++++ b/core/emulator.cpp
+@@ -1074,8 +1074,17 @@ bool Emulator::render()
+ 	return rend_single_frame(true); // FIXME stop flag?
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// How many fields the console has shown. The page goes by it to tell time in the game.
++static u32 joetemulatorFields;
++extern "C" __attribute__((used)) u32 joetemulator_fields() { return joetemulatorFields; }
++#endif
++
+ void Emulator::vblank()
+ {
++#ifdef __EMSCRIPTEN__
++	joetemulatorFields++;
++#endif
+ 	EventManager::event(Event::VBlank);
+ 	runner.execTasks();
+ 	// Time out if a frame hasn't been rendered for 50 ms
+diff --git a/core/hw/aica/aica.cpp b/core/hw/aica/aica.cpp
+index 01470f4c..5358df44 100644
+--- a/core/hw/aica/aica.cpp
++++ b/core/hw/aica/aica.cpp
+@@ -11,6 +11,11 @@
+ #include <emscripten.h>
+ #endif
+ 
++#ifdef __EMSCRIPTEN__
++// Outside the namespace: in it, this would be a variable nobody defines.
++extern double g_fly_rp[10];
++#endif
++
+ namespace aica
+ {
+ 
+@@ -92,7 +97,6 @@ static int AicaUpdate(int tag, int cycles, int jitter, void *arg)
+ #ifdef __EMSCRIPTEN__
+ 	// Render-phase timer [5]: ARM7 interpreter slice (fires at 44.1kHz —
+ 	// get_now pairs add ~1-2% skew; diagnostic-grade, not verdict-grade).
+-	extern double g_fly_rp[10];
+ 	double fly_t0 = emscripten_get_now();
+ 	arm::run(1);
+ 	g_fly_rp[5] += emscripten_get_now() - fly_t0;
+@@ -108,7 +112,6 @@ static int AicaUpdate(int tag, int cycles, int jitter, void *arg)
+ void timeStep()
+ {
+ #ifdef __EMSCRIPTEN__
+-	extern double g_fly_rp[10];
+ 	double fly_t0 = emscripten_get_now();
+ #endif
+ 	for (auto& timer : timers)
+diff --git a/core/hw/maple/maple_devs.cpp b/core/hw/maple/maple_devs.cpp
+index 26268f3f..33561983 100755
+--- a/core/hw/maple/maple_devs.cpp
++++ b/core/hw/maple/maple_devs.cpp
+@@ -709,6 +709,10 @@ struct maple_sega_vmu: maple_base
+ 								ERROR_LOG(MAPLE, "Failed to save VMU %s: I/O error", logical_port);
+ 								return MDRE_FileError; // I/O error
+ 							}
++#ifdef __EMSCRIPTEN__
++							// The page reads the file while the game runs.
++							std::fflush(file);
++#endif
+ 						}
+ 						return MDRS_DeviceReply;
+ 					}
+diff --git a/core/hw/mem/addrspace.cpp b/core/hw/mem/addrspace.cpp
+index 025aaa85..85d5709a 100644
+--- a/core/hw/mem/addrspace.cpp
++++ b/core/hw/mem/addrspace.cpp
+@@ -430,6 +430,24 @@ static void termMappings()
+ 
+ void initMappings()
+ {
++#ifdef __EMSCRIPTEN__
++	// Resetting the console comes through here too. Its memory has to stay where it is: the recompiler
++	// holds on to where the CPU's registers are, and the page to where the RAM is, for achievements.
++	static u32 ramSize, vramSize, aramSize;
++	const bool sameSizes = ramSize == RAM_SIZE && vramSize == VRAM_SIZE && aramSize == ARAM_SIZE;
++	ramSize = RAM_SIZE;
++	vramSize = VRAM_SIZE;
++	aramSize = ARAM_SIZE;
++	if (sameSizes && p_sh4rcb != nullptr)
++	{
++		bm_vmem_pagefill((void**)p_sh4rcb->fpcb, sizeof(p_sh4rcb->fpcb));
++		memset(&p_sh4rcb->cntx, 0, sizeof(p_sh4rcb->cntx));
++		aica::aica_ram.zero();
++		vram.zero();
++		mem_b.zero();
++		return;
++	}
++#endif
+ 	termMappings();
+ 	// Fallback to statically allocated buffers, this results in slow-ops being generated.
+ 	if (ram_base == nullptr)
+diff --git a/core/rec-wasm/rec_wasm.cpp b/core/rec-wasm/rec_wasm.cpp
+index 2488b708..e2ee9c89 100644
+--- a/core/rec-wasm/rec_wasm.cpp
++++ b/core/rec-wasm/rec_wasm.cpp
+@@ -3713,7 +3713,7 @@ EM_JS(int, wasm_compile_block, (const u8* bytesPtr, u32 len, u32 block_pc), {
+ 	if (!Module._prof) Module._prof = { compileMs: 0, execMs: 0, execSamples: 0, execCount: 0 };
+ 	var t0 = performance.now();
+ 	try {
+-		var wasmBytes = Module.HEAPU8.slice(bytesPtr, bytesPtr + len);
++		var wasmBytes = HEAPU8.slice(bytesPtr, bytesPtr + len);
+ 		var mod = new WebAssembly.Module(wasmBytes);
+ 		// Resolve Emscripten lazy thunks to get raw WASM function references.
+ 		//
+@@ -3800,7 +3800,7 @@ EM_JS(int, wasm_compile_block, (const u8* bytesPtr, u32 len, u32 block_pc), {
+ // promotes into the dispatch table after a C-side staleness check. A
+ // generation counter guards against promises resolving across a cache reset.
+ EM_JS(void, wasm_compile_block_async, (const u8* bytesPtr, u32 len, u32 block_pc, u32 smc_hash, u32 smc_nw), {
+-	var wasmBytes = Module.HEAPU8.slice(bytesPtr, bytesPtr + len);  // C buffer dies at return
++	var wasmBytes = HEAPU8.slice(bytesPtr, bytesPtr + len);  // C buffer dies at return
+ 	if (!Module._flyReady) Module._flyReady = [];
+ 	Module._flyGen = Module._flyGen | 0;
+ 	var gen = Module._flyGen;
+@@ -3895,7 +3895,7 @@ EM_JS(int, wasm_compile_block_batch, (const u8* bytesPtr, u32 len, const u32* pc
+ 			};
+ 			Module._jitImportsResolved = true;
+ 		}
+-		var wasmBytes = Module.HEAPU8.slice(bytesPtr, bytesPtr + len);
++		var wasmBytes = HEAPU8.slice(bytesPtr, bytesPtr + len);
+ 		var mod = new WebAssembly.Module(wasmBytes);
+ 		var instance = new WebAssembly.Instance(mod, { env: Module._jitImports });
+ 		var table = wasmTable;
+@@ -3907,16 +3907,16 @@ EM_JS(int, wasm_compile_block_batch, (const u8* bytesPtr, u32 len, const u32* pc
+ 		if (!Module._wasmBlockCache) Module._wasmBlockCache = {};
+ 		if (!Module._wasmBlockIdx) Module._wasmBlockIdx = {};
+ 		for (var i = 0; i < count; i++) {
+-			var pc = Module.HEAPU32[(pcsPtr >> 2) + i];
++			var pc = HEAPU32[(pcsPtr >> 2) + i];
+ 			var fn = instance.exports['b' + i];
+-			if (!fn) { Module.HEAPU32[(outIdxPtr >> 2) + i] = 0; continue; }
++			if (!fn) { HEAPU32[(outIdxPtr >> 2) + i] = 0; continue; }
+ 			var idx = Module._jitNextIdx++;
+ 			if (idx >= table.length)
+ 				table.grow(4096);
+ 			table.set(idx, fn);
+ 			Module._wasmBlockCache[pc] = fn;
+ 			Module._wasmBlockIdx[pc] = idx;
+-			Module.HEAPU32[(outIdxPtr >> 2) + i] = idx;
++			HEAPU32[(outIdxPtr >> 2) + i] = idx;
+ 		}
+ 		return count;
+ 	} catch (e) {
+@@ -3992,7 +3992,7 @@ EM_JS(int, wasm_get_block_idx, (u32 block_pc), {
+ // untouched while the differential exercises chains.
+ EM_JS(int, wasm_compile_chain, (const u8* bytesPtr, u32 len, u32 head_pc), {
+ 	try {
+-		var wasmBytes = Module.HEAPU8.slice(bytesPtr, bytesPtr + len);
++		var wasmBytes = HEAPU8.slice(bytesPtr, bytesPtr + len);
+ 		var mod = new WebAssembly.Module(wasmBytes);
+ 		var instance = new WebAssembly.Instance(mod, { env: Module._jitImports });
+ 		if (!Module._wasmChainCache) Module._wasmChainCache = {};
+@@ -4027,7 +4027,7 @@ EM_JS(void, wasm_remove_chain, (u32 head_pc), {
+ // C-side fingerprint + freshness re-validation. _flyGen guards cache resets.
+ // Failures queue the head pc so C can reap the pending guard_cells.
+ EM_JS(void, wasm_compile_chain_async, (const u8* bytesPtr, u32 len, u32 head_pc), {
+-	var wasmBytes = Module.HEAPU8.slice(bytesPtr, bytesPtr + len);  // C buffer dies at return
++	var wasmBytes = HEAPU8.slice(bytesPtr, bytesPtr + len);  // C buffer dies at return
+ 	if (!Module._flyChainReady) Module._flyChainReady = [];
+ 	if (!Module._flyChainFail) Module._flyChainFail = [];
+ 	Module._flyGen = Module._flyGen | 0;
+diff --git a/core/rec-wasm/wasm_module_builder.h b/core/rec-wasm/wasm_module_builder.h
+index 829fc964..f281f28f 100644
+--- a/core/rec-wasm/wasm_module_builder.h
++++ b/core/rec-wasm/wasm_module_builder.h
+@@ -228,8 +228,16 @@ public:
+ 		emitName(module);
+ 		emitName(name);
+ 		emitByte(WASM_IMPORT_MEMORY);
++#ifdef __EMSCRIPTEN_PTHREADS__
++		// The core's memory is shared, and an import has to say so. Shared memories
++		// need a maximum, no lower than the memory's own (4 GB, MAXIMUM_MEMORY).
++		emitByte(0x03); // flags: shared, max
++		emitLEB128(initialPages);
++		emitLEB128(65536);
++#else
+ 		emitByte(0x00); // flags: no max
+ 		emitLEB128(initialPages);
++#endif
+ 	}
+ 
+ 	void emitImportFunc(const char* module, const char* name, u32 typeIdx) {
+diff --git a/shell/libretro/audiostream.cpp b/shell/libretro/audiostream.cpp
+index e8417263..adf82455 100644
+--- a/shell/libretro/audiostream.cpp
++++ b/shell/libretro/audiostream.cpp
+@@ -232,7 +232,7 @@ EM_JS(int, fly_worklet_push, (const short* ptr, unsigned frames), {
+ 	}
+ 	var n = frames * 2;
+ 	var chunk = new Int16Array(n);
+-	chunk.set(Module.HEAP16.subarray(ptr >> 1, (ptr >> 1) + n));
++	chunk.set(HEAP16.subarray(ptr >> 1, (ptr >> 1) + n));
+ 	// Backpressure (stats are ~45ms stale — leave slack): past ~0.56s queued,
+ 	// drop instead of growing latency. Non-blocking by construction.
+ 	if (A.stats.avail > 24576) { A.drop += frames; return; }
+diff --git a/shell/libretro/libretro.cpp b/shell/libretro/libretro.cpp
+index ed858f6c..a34409b9 100644
+--- a/shell/libretro/libretro.cpp
++++ b/shell/libretro/libretro.cpp
+@@ -124,6 +124,13 @@ extern void retro_audio_flush_buffer(void);
+ extern void retro_audio_upload(void);
+ extern size_t retro_audio_buffer_fill(void);
+ extern size_t retro_audio_buffer_capacity(void);
++#ifdef __EMSCRIPTEN__
++// RetroArch's newer copy of libretro-common, which is the one that's linked, did away with it.
++extern "C" void fill_short_pathname_representation(char *out_rep, const char *in_path, size_t size)
++{
++	snprintf(out_rep, size, "%s", path_basename(in_path));
++}
++#endif
+ // Audio-loss telemetry (audiostream.cpp) — HUD surfacing
+ extern u32 g_aud_overflow_events;
+ extern u32 g_aud_shortfall_frames;
+@@ -852,6 +859,11 @@ static void update_variables(bool first_startup)
+ 		else if (!strcmp("All VMUs", var.value))
+ 			per_content_vmus = 2;
+ 	}
++#ifdef __EMSCRIPTEN__
++	// The card that games share would be in the system directory, which isn't kept.
++	if (per_content_vmus == 0)
++		per_content_vmus = 1;
++#endif
+ 	if (!first_startup && per_content_vmus != previous_per_content_vmus
+ 			&& settings.platform.isConsole())
+ 	{
+diff --git a/shell/libretro/oslib.cpp b/shell/libretro/oslib.cpp
+index 723f36c4..64384940 100644
+--- a/shell/libretro/oslib.cpp
++++ b/shell/libretro/oslib.cpp
+@@ -43,7 +43,12 @@ std::string getVmuPath(const std::string& port, bool save)
+ 			|| per_content_vmus == 2)
+ 	{
+ 		std::string vmuDir = vmu_dir_no_slash + std::string(path_default_slash());
++#ifndef __EMSCRIPTEN__
++		// Not for us: the page looks for a game's saves by the name of its file.
+ 		if (settings.platform.isConsole() && !settings.content.gameId.empty())
++#else
++		if (false)
++#endif
+ 		{
+ 			constexpr std::string_view INVALID_CHARS { " /\\:*?|<>" };
+ 			std::string vmuName = settings.content.gameId;

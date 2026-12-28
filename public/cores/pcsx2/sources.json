@@ -1,0 +1,3 @@
+{
+  "tabstationtoo": { "source": "https://github.com/TabStationToo/TabStationToo", "revision": "d76ba9ff3e94093e6982408f08329b40cb553141", "patch": "scripts/cores/pcsx2/joetemulator.patch" }
+}

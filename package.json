@@ -9,20 +9,20 @@
     "lint": "eslint"
   },
   "dependencies": {
-    "lucide-react": "^1.77.0",
-    "next": "^16.4.6",
+    "lucide-react": "^1.94.0",
+    "next": "^16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@netlify/plugin-nextjs": "^5.16.8",
+    "@netlify/plugin-nextjs": "^5.16.13",
     "@tailwindcss/postcss": "^4.3.5",
-    "@types/node": "^26.6.6",
-    "@types/react": "^19.3.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "babel-plugin-react-compiler": "^1.0.0",
     "eslint": "^9.39.5",
-    "eslint-config-next": "^16.4.6",
+    "eslint-config-next": "^16.5.3",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3"
   }

@@ -1,22 +1,27 @@
-import { cheevos, CheevosError, type MemorySource } from '@/lib/cheevos/client';
 import { unpackForHashing } from '@/lib/cheevos/archive';
-import { consoleIdFor, libraryNameFor } from '@/lib/cheevos/consoles';
-import { RAM_BLOCK_IDS, type MemoryInfoFn } from '@/lib/cheevos/memory';
+import { cheevos, type MemorySource } from '@/lib/cheevos/client';
+import { consoleIdFor, isBannedInHardcore, libraryNameFor } from '@/lib/cheevos/consoles';
+import { resumeLogin } from '@/lib/cheevos/login';
+import { RAM_BLOCK_IDS, type MemoryInfoFn, type MemoryReadFn } from '@/lib/cheevos/memory';
+import { progressKey, saveProgress } from '@/lib/cheevos/progress';
 import {
-    CHEEVOS_MESSAGE, cacheHash, clearCredentials, getCheevosState, isHardcoreLocked, patchCheevosState,
-    pushCheevosToast, resetCheevosSession, saveCredentials, type RACredentials,
+    CHEEVOS_MESSAGE, cacheHash, getCheevosState, isHardcoreLocked, patchCheevosState,
+    pushCheevosToast, resetCheevosSession, type RACredentials,
 } from '@/lib/cheevos/store';
 import {
-    RA_EVENT, RC_NO_GAME_LOADED, isWarningAchievement, type RAAchievement, type RAEvent, type RAUser,
+    RA_EVENT, RC_NO_GAME_LOADED, isWarningAchievement, type RAAchievement, type RAEvent,
 } from '@/lib/cheevos/types';
-import { fileExt } from '@/lib/files';
+import type { GameFile } from '@/lib/discs/disc-set';
+import { fileExt } from '@/lib/files/names';
 
 /** What the session needs from the emulator runtime. */
 interface CheevosHost {
     heap: () => Uint8Array;
+    /** See MemorySource.read. */
+    readMemory?: MemoryReadFn;
     memoryInfo: MemoryInfoFn;
-    /** Raw ejs_get_memory_map string; null when the core lacks the export. */
-    memoryMap: () => string | null;
+    /** See MemorySource.memoryMap. */
+    memoryMap: () => string;
     frameCount: () => number;
     /** Hard-reset the emulated system (hardcore enable requires a clean boot). */
     restart: () => void;
@@ -29,11 +34,11 @@ interface CheevosSessionOptions {
     host: CheevosHost;
     system: string;
     libretroName: string;
-    /** Every file written to the core's FS, including a generated .m3u. */
-    files: Array<{ name: string; bytes: Uint8Array }>;
+    /** Every file in the core's FS, including a generated .m3u. */
+    files: GameFile[];
     /** Path the core booted (the .m3u for multi-disc sets). */
     bootPath: string;
-    /** The .m3u's entries in disc order (empty for a single disc). */
+    /** A multi-disc set's discs in order (empty for a single disc). */
     discs: string[];
     hardcore: boolean;
     credentials: RACredentials;
@@ -43,11 +48,13 @@ const IDLE_INTERVAL_MS = 1000;
 const POINTER_CHECK_FRAMES = 300;
 const PROGRESS_VISIBLE_MS = 2500;
 const PSP_CONSOLE_ID = 41;
+const PS2_CONSOLE_ID = 21;
 
-/** Image formats rcheevos can't hash (CHD is handled by rcw_chd.c). A .pbp
- *  is only hashable for PSP (whole-file MD5), not as a PSX disc image. */
+/** Image formats rcheevos can't hash (CHD is handled by rcw_chd.c). A .cso is
+ *  only decompressed for PS2 (ps2DiscContents), and a .pbp only hashable for
+ *  PSP (whole-file MD5), not as a PSX disc image. */
 const isUnhashable = (ext: string, consoleId: number) =>
-    ext === 'cso' || (ext === 'pbp' && consoleId !== PSP_CONSOLE_ID);
+    (ext === 'cso' && consoleId !== PS2_CONSOLE_ID) || (ext === 'pbp' && consoleId !== PSP_CONSOLE_ID);
 
 const upsertById = <T extends { id: number }>(list: T[], item: T): T[] => [...list.filter(x => x.id !== item.id), item];
 const removeById = <T extends { id: number }>(list: T[], id: number): T[] => list.filter(x => x.id !== id);
@@ -73,6 +80,8 @@ export class CheevosSession {
     private pendingProgress: Uint8Array | null | undefined;
     /** Refined once an archived ROM is unpacked (a zipped .gbc is GBC, not GB). */
     private consoleId: number | null;
+    /** What a disc swap is identified by. */
+    private files: GameFile[] = [];
 
     constructor(private readonly opts: CheevosSessionOptions) {
         const bootName = opts.files[0]?.name ?? opts.bootPath;
@@ -113,8 +122,8 @@ export class CheevosSession {
     /** The core swapped to playlist entry `index`; re-identify for RA. */
     async changeDisc(index: number): Promise<void> {
         const name = this.opts.discs[index];
-        if (!this.active || !name) return;
-        const res = await cheevos.changeMedia('/' + name);
+        if (!this.active || !name || this.consoleId == null) return;
+        const res = await cheevos.changeMedia(this.consoleId, '/' + name, this.files);
         if (res.result !== 0) {
             pushCheevosToast({ kind: 'error', title: 'Disc not recognized', description: res.error ?? 'Achievements are disabled for this disc.' });
         }
@@ -123,7 +132,8 @@ export class CheevosSession {
     /** Null when the option may change; otherwise the reason it can't in hardcore. */
     checkCoreOption(key: string, value: string): string | null {
         if (!this.hardcoreLocked || this.consoleId == null) return null;
-        return cheevos.isSettingAllowed(libraryNameFor(this.opts.libretroName), this.consoleId, key, value)
+        return !isBannedInHardcore(key, value)
+            && cheevos.isSettingAllowed(libraryNameFor(this.opts.libretroName), this.consoleId, key, value)
             ? null
             : `${key} = ${value} is not allowed in hardcore mode`;
     }
@@ -159,7 +169,6 @@ export class CheevosSession {
         if (blocked) return this.fail('unsupported', `.${blocked} images can't be identified for achievements. Use .chd, .cue/.bin or .iso.`);
 
         cheevos.setHardcore(opts.hardcore);
-        cheevos.setFiles(files);
         this.unsubscribe = cheevos.onEvent(e => this.handleEvent(e));
 
         // Evaluate frames from now on; rc_client ignores do_frame until loaded.
@@ -170,16 +179,17 @@ export class CheevosSession {
 
         const source: MemorySource = {
             heap: opts.host.heap,
+            read: opts.host.readMemory,
             info: opts.host.memoryInfo,
             memoryMap: opts.host.memoryMap,
             libretroName: opts.libretroName,
             consoleId,
             bootName: files[0]?.name ?? bootPath,
         };
-        const res = await cheevos.loadGame(consoleId, bootPath, source);
+        const res = await cheevos.loadGame(consoleId, bootPath, files, source);
         if (this.disposed) return;
         // Only a disc swap hashes again; don't hold an unpacked ROM all session.
-        if (!opts.discs.length) cheevos.setFiles([]);
+        if (opts.discs.length) this.files = files;
 
         if (res.result === RC_NO_GAME_LOADED) return this.fail('unknown-game', CHEEVOS_MESSAGE.unknownGame);
         if (res.result !== 0) return this.fail('error', res.error ?? 'Could not load achievements.');
@@ -197,6 +207,8 @@ export class CheevosSession {
             this.pendingProgress = undefined;
         }
 
+        if (hasAchievements) this.rememberProgress();
+
         if (game) {
             const { numUnlockedAchievements: n, numCoreAchievements: total } = game.summary;
             pushCheevosToast({
@@ -208,6 +220,18 @@ export class CheevosSession {
                 badgeUrl: game.badgeUrl,
             });
         }
+    }
+
+    /** For the library to show, once this game is left. */
+    private rememberProgress(): void {
+        const { game, hardcore } = getCheevosState();
+        const file = this.opts.files[0];
+        if (!game || !file) return;
+        const { numUnlockedAchievements, numCoreAchievements, pointsUnlocked, pointsCore } = game.summary;
+        saveProgress(progressKey(this.opts.system, file.name), {
+            title: game.title, badgeUrl: game.badgeUrl,
+            unlocked: numUnlockedAchievements, total: numCoreAchievements, pointsUnlocked, pointsTotal: pointsCore,
+        }, cheevos.getAchievements(), hardcore);
     }
 
     /** Hardcore can't start with a banned core option set; drop to softcore. */
@@ -259,7 +283,7 @@ export class CheevosSession {
         const info = this.opts.host.memoryInfo;
         // Includes the core's memory map: RetroArch refreshes achievement memory
         // whenever a core re-registers it, and so do we.
-        return RAM_BLOCK_IDS.map(id => info(id).join(':')).join('|') + '#' + (this.opts.host.memoryMap() ?? '');
+        return RAM_BLOCK_IDS.map(id => info(id).join(':')).join('|') + '#' + this.opts.host.memoryMap();
     }
 
     // ── events ──────────────────────────────────────────────────────────
@@ -277,6 +301,7 @@ export class CheevosSession {
                     badgeUrl: a.badgeUrl, points: a.points, achievementId: a.id,
                 });
                 patchCheevosState(s => ({ game: cheevos.getGame(), listVersion: s.listVersion + 1 }));
+                this.rememberProgress();
                 return;
 
             case RA_EVENT.GAME_COMPLETED: {
@@ -375,36 +400,4 @@ export class CheevosSession {
         if (this.progressTimer) clearTimeout(this.progressTimer);
         this.progressTimer = setTimeout(() => patchCheevosState({ progress: null }), PROGRESS_VISIBLE_MS);
     }
-}
-
-/** Log in with a username + password, keeping only the returned token. */
-export async function loginToRetroAchievements(username: string, password: string): Promise<RAUser> {
-    const user = await cheevos.loginWithPassword(username, password);
-    saveCredentials({ username: user.username, token: user.token });
-    patchCheevosState({ user });
-    return user;
-}
-
-/** Log in with a stored token (a no-op when already logged in). Resolves
- *  null — and forgets the login — when the token is no longer valid. */
-export async function resumeLogin(creds: RACredentials): Promise<RAUser | null> {
-    await cheevos.init();
-    let user = cheevos.getUser();
-    if (!user) {
-        try {
-            user = await cheevos.loginWithToken(creds.username, creds.token);
-        } catch (e) {
-            if (!(e instanceof CheevosError) || !e.loginExpired) throw e;
-            logoutOfRetroAchievements();
-            return null;
-        }
-    }
-    patchCheevosState({ user });
-    return user;
-}
-
-export function logoutOfRetroAchievements(): void {
-    if (cheevos.ready) cheevos.logout();
-    clearCredentials();
-    patchCheevosState({ user: null });
 }

@@ -1,18 +1,63 @@
 @import "tailwindcss";
 
-/* Lexend is loaded by next/font in layout.tsx, which sets --font-lexend on
-   <html>. Making it the sans font applies it everywhere, portals included. */
+/* Metro design tokens: the dark theme, the only one. The values live on :root
+   so portals pick them up too. The accent is written by App.tsx from the
+   chosen colour; these defaults cover the first paint before settings load. */
+:root {
+  --accent: #0050ef;
+  --accent-bright: #0058ff;
+  --accent-dim: #0048d7;
+  --on-accent: #ffffff;
+  --page: #000000;
+  --surface: #1f1f1f;
+  --hover: #2b2b2b;
+  --fg: #ffffff;
+  --subtle: #a3a3a3;
+  --line: rgba(255, 255, 255, 0.28);
+  --danger: #e51400;
+  --danger-bright: #fc1600; /* 10% brighter, as --accent-bright is */
+  color-scheme: dark;
+}
+
+/* Open Sans is loaded by next/font in layout.tsx (--font-open-sans). It was
+   drawn by Segoe UI's designer, so Windows gets real Segoe and everyone else
+   its sibling. */
 @theme inline {
-  --font-sans: var(--font-lexend), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Segoe UI", var(--font-open-sans), ui-sans-serif, system-ui, sans-serif;
+  --color-accent: var(--accent);
+  --color-accent-bright: var(--accent-bright);
+  --color-accent-dim: var(--accent-dim);
+  --color-on-accent: var(--on-accent);
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-hover: var(--hover);
+  --color-fg: var(--fg);
+  --color-subtle: var(--subtle);
+  --color-line: var(--line);
+  --color-danger: var(--danger);
+  --color-danger-bright: var(--danger-bright);
+  --ease-metro: cubic-bezier(0.1, 0.9, 0.2, 1);
 }
 
 html,
 body {
   width: 100%;
-  height: 100%;
   margin: 0;
   padding: 0;
+  background-color: var(--page);
+  color: var(--fg);
+}
+
+/* Hidden overflow on <html> alone carries over to the window, so the window
+   is what scrolls. On <body> too, it would make body its own scroll box and
+   window.scrollY / scrollTo would stop doing anything. */
+html {
+  height: 100%;
   overflow-x: hidden;
+}
+
+body {
+  min-height: 100%;
 }
 
 * {
@@ -24,20 +69,364 @@ body {
   display: none;
 }
 
-input::placeholder {
-  opacity: 0.6;
+::selection {
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
-button:focus:not(:focus-visible) {
-  outline: none;
+input::placeholder {
+  color: inherit;
+  opacity: 0.55;
 }
+
+/* Controller focus (src/lib/gamepad). A controller has no pointer, so the
+   item it's on shows what the mouse shows when it's over that item: its own
+   hover look. While a controller drives the page it marks that item with
+   data-pad-focused (and only then), which these variants style alongside
+   hover: pad-focus:… on the item itself, group-pad-focus:… inside a focused
+   .group, in-pad-focus:… anywhere inside a focused item. An item that does
+   this says so with the pad-hover class; any other (a switch, a colour tile:
+   things the mouse doesn't light up) gets the ring Tab draws, below. */
+@custom-variant pad-focus (&[data-pad-focused]);
+@custom-variant group-pad-focus (:where(.group[data-pad-focused]) &);
+@custom-variant in-pad-focus (:where([data-pad-focused]) &);
+
+/* Metro focus: a plain solid rectangle, no glow. In the base layer so a
+   component can swap it for its own marker with a utility class. Only while
+   the keyboard moves focus (data-ring, src/lib/gamepad/state.ts): the browser
+   would draw one after any key, like the Esc that opens a game's menu. */
+@layer base {
+  :focus {
+    outline: none;
+  }
+
+  :root[data-ring] :focus-visible {
+    outline: 2px solid var(--fg);
+    outline-offset: 2px;
+  }
+
+  /* With a controller, items light up as on hover, except where hover shows
+     nothing: there, the ring Tab draws, just the same. */
+  [data-pad-focused]:not(.pad-hover) {
+    outline: 2px solid var(--fg);
+    outline-offset: 2px;
+  }
+
+  /* The arrow everywhere, links included, as in Windows apps: no hand cursor. */
+  a[href] {
+    cursor: default;
+  }
+}
+
+/* A controller drives focus, so the resting mouse pointer steps aside: no
+   cursor, and no hover lighting up a tile it happens to sit over. The first
+   movement of the mouse hands the page back to it; a key press doesn't. The
+   emulator turns pointer events back on for itself, so a mouse-driven game
+   still gets them. */
+:root[data-no-pointer] {
+  cursor: none;
+}
+:root[data-no-pointer] body {
+  pointer-events: none;
+}
+
+/* ---------- Where pages start ----------
+   Letters sit a little below the top of their line, but a tile, a picture or a
+   button fills its box. So a page that opens with one would look closer to the
+   tabs above than the pages beside it that open with text. These start it level
+   with the letters: of a title, or (-sm) of small text. */
+@utility start-tile {
+  padding-top: 6px;
+}
+@utility start-tile-sm {
+  padding-top: 3px;
+}
+
+/* ---------- Motion ----------
+   Metro motion is quick and directional: content slides in from the right
+   along one easing curve, panels dock in from the edge, nothing bounces. */
 
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
-.animate-fade-in { animation: fadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) both; }
-.animate-fade-out { animation: fadeOut 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+
+/* Content entrance. --enter-x flips the direction (pivot going back). */
+@keyframes metro-enter {
+  from { opacity: 0; transform: translateX(var(--enter-x, 40px)); }
+  to { opacity: 1; transform: none; }
+}
+/* Fill "backwards", not "both": a filled end state would override the inline
+   transform that the press tilt (src/lib/tilt.ts) writes. */
+.metro-enter { animation: metro-enter 0.5s var(--ease-metro) backwards; }
+
+@keyframes metro-rise {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: none; }
+}
+.metro-rise { animation: metro-rise 0.45s var(--ease-metro) backwards; }
+
+@keyframes flyout-in { from { transform: translateX(100%); } to { transform: none; } }
+@keyframes flyout-out { from { transform: none; } to { transform: translateX(100%); } }
+@keyframes band-in { from { opacity: 0; transform: translateY(-16px); } to { opacity: 1; transform: none; } }
+@keyframes band-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes toast-in { from { transform: translateX(calc(100% + 2rem)); } to { transform: none; } }
+@keyframes toast-out { to { opacity: 0; transform: translateX(calc(100% + 2rem)); } }
+/* In, a moment to be seen, and out again. */
+@keyframes save-notice {
+  0%, 100% { opacity: 0; transform: translateX(-16px); }
+  17%, 83% { opacity: 1; transform: none; }
+}
+@keyframes osk-in { from { transform: translateY(100%); } to { transform: none; } }
+
+/* Indeterminate progress: the five "flying dots". */
+.metro-dots {
+  position: relative;
+  height: 4px;
+  width: 100%;
+  overflow: hidden;
+}
+.metro-dots > i {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 4px;
+  height: 4px;
+  background: var(--accent);
+  opacity: 0;
+  animation: metro-dot 3.2s infinite;
+}
+.metro-dots > i:nth-child(2) { animation-delay: 0.16s; }
+.metro-dots > i:nth-child(3) { animation-delay: 0.32s; }
+.metro-dots > i:nth-child(4) { animation-delay: 0.48s; }
+.metro-dots > i:nth-child(5) { animation-delay: 0.64s; }
+@keyframes metro-dot {
+  0% { left: 0%; opacity: 0; animation-timing-function: cubic-bezier(0.2, 0.7, 0.4, 1); }
+  6% { opacity: 1; }
+  32% { left: 44%; animation-timing-function: linear; }
+  62% { left: 56%; animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.3); }
+  90% { opacity: 1; }
+  100% { left: 100%; opacity: 0; }
+}
+
+/* Library tiles: a rule around the tile on hover, as on the Start screen,
+   while a first tap has selected it on touch, and while a controller is on
+   it. Drawn over the box art. A .tile-press wrapper (art plus caption) lights
+   its .tile-frame the same way. A game's box in 3D has none: it moves instead. */
+.tile-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid transparent;
+  pointer-events: none;
+  transition: border-color 0.15s;
+}
+.tile-frame:hover::after,
+.tile-frame[data-selected]::after,
+.tile-frame[data-pad-focused]::after,
+.tile-press:hover .tile-frame::after,
+.tile-press[data-selected] .tile-frame::after,
+.tile-press[data-pad-focused] .tile-frame::after {
+  border-color: color-mix(in srgb, var(--fg) 80%, transparent);
+}
+/* Tab's ring goes around the whole tile, so it's the only rule while it shows,
+   with the mouse on the tile or the last rule still fading. */
+:root[data-ring] .tile-frame:focus-visible::after,
+:root[data-ring] .tile-press:focus-visible .tile-frame::after {
+  border-color: transparent;
+  transition: none;
+}
+
+/* Game boxes (src/components/game/GameBox.tsx). .box holds still, and its size is
+   what the cq units below go by; .box-turn is what src/lib/boxes/motion.ts turns.
+   Only .box answers the mouse: the faces move, and would slip from under it.
+   A box is cardboard, printed all over, or with .box-shell, a plastic case
+   with its cover and spine on paper inside. */
+.box {
+  --depth: calc(var(--box-depth) * 100cqh);
+  --lip: calc(var(--box-lip) * 100cqh);
+  --gloss: 0.1;
+  container-type: size;
+  /* Turning it by hand would select what's on it, and then drag that away. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.box-shell { --gloss: 0.24; }
+/* In the viewer it would be in the way of what's there to see. */
+.box[data-box="view"] { --gloss: 0; }
+.box-turn {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  pointer-events: none;
+}
+.box-front,
+.box-back,
+.box-side {
+  position: absolute;
+  overflow: hidden;
+  backface-visibility: hidden;
+  background-color: var(--box-shell);
+  /* An edge catches the light. */
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+}
+.box-front { inset: 0; transform: translateZ(calc(var(--depth) / 2)); }
+.box-back { inset: 0; transform: rotateY(180deg) translateZ(calc(var(--depth) / 2)); }
+.box-left, .box-right { top: 0; bottom: 0; width: var(--depth); }
+.box-top, .box-bottom { left: 0; right: 0; height: var(--depth); }
+.box-left { left: 0; transform: translateX(-50%) rotateY(-90deg); }
+.box-right { right: 0; transform: translateX(50%) rotateY(90deg); }
+.box-top { top: 0; transform: translateY(-50%) rotateX(90deg); }
+.box-bottom { bottom: 0; transform: translateY(50%) rotateX(-90deg); }
+/* The light comes from above, in front. */
+.box-right { background-image: linear-gradient(rgb(0 0 0 / 0.3), rgb(0 0 0 / 0.3)); }
+.box-bottom { background-image: linear-gradient(rgb(0 0 0 / 0.5), rgb(0 0 0 / 0.5)); }
+/* Where the two halves of a case close. */
+.box-shell :is(.box-right, .box-top, .box-bottom)::after {
+  content: "";
+  position: absolute;
+  inset: 0 47%;
+  background: rgb(0 0 0 / 0.45);
+  box-shadow: 1px 0 rgb(255 255 255 / 0.14);
+}
+.box-shell :is(.box-top, .box-bottom)::after { inset: 47% 0; box-shadow: 0 1px rgb(255 255 255 / 0.14); }
+
+.box-cover {
+  position: absolute;
+  inset: var(--lip);
+  left: calc(var(--box-hinge) * 100cqh);
+  overflow: hidden;
+}
+.box-back .box-cover { left: var(--lip); right: 0; background: var(--box-paper); color: var(--box-ink); }
+/* The ribbed strip a jewel case opens on. */
+.box-hinge {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--box-hinge) * 100cqh);
+  background:
+    linear-gradient(90deg, rgb(255 255 255 / 0.16), transparent 12% 84%, rgb(0 0 0 / 0.6) 96%),
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.07) 0 1px, transparent 1px 3px);
+}
+/* Light sliding across the front and the back as they turn: --shine is how far, in degrees. */
+.box-back { --shine: var(--shine-back, -132); }
+.box-front::before,
+.box-back::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(112deg, transparent 38%, rgb(255 255 255 / var(--gloss)) 49%, rgb(255 255 255 / calc(var(--gloss) * 0.35)) 51%, transparent 64%);
+  background-size: 300% 100%;
+  background-position: calc(50% + (var(--shine, 24) - 6) * 1.5%) 0;
+}
+
+.box-spine {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--box-paper);
+  color: var(--box-ink);
+  line-height: 1;
+  white-space: nowrap;
+}
+.box-shell .box-spine { inset: var(--lip) calc((1 - var(--box-spine)) * 50%); }
+/* Rounded a little, by the light. */
+.box-left::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgb(0 0 0 / 0.24), transparent 30% 80%, rgb(0 0 0 / 0.12));
+}
+/* --scan is how wide it is, for a spine of 1. */
+.box-scan {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(var(--depth) * var(--scan));
+  height: calc(100cqh - 2 * var(--lip));
+  transform: translate(-50%, -50%);
+}
+.box-scan-lying {
+  width: calc(100cqh - 2 * var(--lip));
+  height: calc(var(--depth) * var(--scan));
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+.box-mark,
+.box-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  writing-mode: vertical-rl;
+}
+.box-mark {
+  flex: 0 0 26%;
+  gap: 0.3em;
+  align-self: stretch;
+  background: var(--box-band);
+  color: var(--box-band-ink);
+  font-size: min(var(--depth) * 0.46, var(--box-mark));
+}
+.box-mark b { font-weight: 800; }
+.box-mark.flex-col { gap: 0.12em; font-size: min(var(--depth) * 0.34, var(--box-mark)); }
+.box-title {
+  flex: 1;
+  font-size: min(var(--depth) * 0.5, var(--box-title));
+  font-weight: 700;
+}
+/* On its side, as the title is. */
+.box-logo {
+  position: absolute;
+  top: 62%;
+  left: 50%;
+  width: 66cqh;
+  height: calc(var(--depth) * 0.82);
+  transform: translate(-50%, -50%) rotate(90deg);
+  /* Some are white, and some spines are too. */
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.55));
+}
+
+/* The dashboard (src/components/dashboard): cells that tiles take up some of,
+   as many across as there's room for. They're square, up to a height that
+   leaves some of the library in view on the widest screens. */
+.start-screen { container-type: inline-size; }
+.start-grid {
+  --cols: 4;
+  --gap: 0.5rem;
+  display: grid;
+  gap: var(--gap);
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  grid-auto-rows: min((100cqw - (var(--cols) - 1) * var(--gap)) / var(--cols), 7.25rem);
+}
+@media (width >= 48rem) { .start-grid { --cols: 8; } }
+@media (width >= 64rem) { .start-grid { --cols: 12; } }
+@media (width >= 96rem) { .start-grid { --cols: 16; } }
+
+/* Live tiles (on the dashboard): the next face slides up from below as the
+   current one slides out the top. */
+@keyframes live-in { from { transform: translateY(100%); } to { transform: none; } }
+/* Further than its own height: slowing down only at the edge, a sliver of it
+   would stay in view for the end of that. And hidden there, so as not to at all. */
+@keyframes live-out { from { transform: none; } to { transform: translateY(-120%); visibility: hidden; } }
+
+/* The in-game menu (src/components/emulator/GameMenu.tsx), with the game in
+   view around it, and room under it for a controller's button hints. */
+.game-menu {
+  width: min(clamp(56rem, 60vw, 80rem), 100vw - 2rem);
+  height: min(clamp(38rem, 62dvh, 50rem), 100dvh - 8.5rem);
+}
+@media (height < 30rem) {
+  .game-menu { height: calc(100dvh - 1.5rem); }
+}
+@media (orientation: portrait) and (width < 40rem) {
+  .game-menu { align-self: flex-end; width: 100%; height: min(42rem, 100dvh - 4rem); }
+}
+
+/* Flying dots on an accent fill (the splash screen). */
+.metro-dots.on-accent > i { background: var(--on-accent); }
+
 /* Browser autofill paints its own light background and dark text over
-   inputs. Repaint with the field's theme colours, which each input exposes
+   inputs. Repaint with the field's colours, which each input exposes
    as --field-bg / --field-fg (an inset shadow is the only thing that covers
    Chrome's autofill background; the transition delays its colour forever). */
 input:-webkit-autofill,
@@ -54,7 +443,7 @@ input:autofill {
   -webkit-text-fill-color: var(--field-fg, currentColor);
 }
 
-/* Pixel duck (src/components/PixelDuck.tsx). Every step is a hard cut, like
+/* Pixel duck (src/components/library/PixelDuck.tsx). Every step is a hard cut, like
    sprite frames. Translations are in SVG user units (1px = one duck pixel).
    Idle: the head nods. Hover (.duck-hover): it hops. */
 .pixel-duck { overflow: visible; }
@@ -71,6 +460,15 @@ input:autofill {
   75% { transform: translate(1px, -2px); }
 }
 
+/* Up from the bottom edge, long enough to say a line, and back down. */
+.duck-visit { animation: duck-visit 4s var(--ease-metro) 0.3s both; }
+@keyframes duck-visit {
+  0%, 100% { transform: translateY(var(--duck-hidden, 100%)); }
+  12%, 88% { transform: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pixel-duck * { animation: none !important; }
+  .metro-enter, .metro-rise { animation-duration: 0.01ms; }
+  .duck-visit { --duck-hidden: 0; }
 }

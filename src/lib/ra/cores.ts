@@ -1,10 +1,10 @@
-import { getStringRecordEntry, setStringRecordEntry } from '@/lib/local-storage';
+import { getStringRecordEntry, setStringRecordEntry } from '@/lib/storage/local-storage';
 
 /**
  * Libretro cores that can run each system, best first. Keys are `game.core`
- * values — the ids SYSTEM_PICKER persists in the library, some of which are
+ * values — the ids systems.ts has, which the library keeps, some of which are
  * themselves libretro core names — so every key here must appear in
- * SYSTEM_PICKER (constants.ts) to be reachable.
+ * systems.ts to be reachable.
  */
 const SYSTEM_TO_CORES: Record<string, readonly string[]> = {
     amiga:           ['puae'],
@@ -14,21 +14,26 @@ const SYSTEM_TO_CORES: Record<string, readonly string[]> = {
     atari7800:       ['prosystem'],
     coleco:          ['gearcoleco'],
     dosbox_pure:     ['dosbox_pure'],
+    dreamcast:       ['flycast'],
     gb:              ['gambatte'],
     gba:             ['mgba'],
     gbc:             ['gambatte'],
+    gamecube:        ['dolphin'],
+    wii:             ['dolphin'],
     genesis_plus_gx: ['genesis_plus_gx'],
     intellivision:   ['freeintv'],
     jaguar:          ['virtualjaguar'],
     lynx:            ['handy'],
     mame2003_plus:   ['mame2003_plus', 'mame2003'],
     melonds:         ['melondsds', 'melonds', 'desmume', 'desmume2015'],
+    n3ds:            ['azahar'],
     n64:             ['mupen64plus_next', 'parallel_n64'],
     nes:             ['fceumm', 'nestopia'],
     ngp:             ['mednafen_ngp'],
     opera:           ['opera'],
     pce:             ['mednafen_pce'],
     pcfx:            ['mednafen_pcfx'],
+    ps2:             ['pcsx2'],
     psp:             ['ppsspp'],
     psx:             ['pcsx_rearmed', 'mednafen_psx_hw'],
     sega32x:         ['picodrive'],
@@ -46,15 +51,15 @@ const SYSTEM_TO_CORES: Record<string, readonly string[]> = {
     ws:              ['mednafen_wswan'],
 };
 
-export const CORES_REQUIRING_THREADS = new Set(['ppsspp', 'dosbox_pure', 'melondsds']);
-export const CORES_REQUIRING_WEBGL2 = new Set(['ppsspp', 'melondsds']);
+/** Cores that suspend wasm on promises (WebAssembly JSPI). */
+export const CORES_REQUIRING_JSPI = new Set(['dolphin']);
 
 // Single-player consoles (handhelds + Game Gear) get no player switcher.
 const SINGLE_PLAYER = new Set([
-    'gb', 'gbc', 'gba', 'melonds', 'vb', 'psp',
+    'gb', 'gbc', 'gba', 'melonds', 'n3ds', 'vb', 'psp',
     'lynx', 'ngp', 'ws', 'genesis_plus_gx',
 ]);
-const FOUR_PLAYER = new Set(['n64', 'atari5200']);
+const FOUR_PLAYER = new Set(['n64', 'atari5200', 'gamecube', 'wii', 'dreamcast']);
 
 export function resolveLibretroCore(system: string, override?: string): string {
     const candidates = SYSTEM_TO_CORES[system];
@@ -70,14 +75,17 @@ export const getMaxPlayers = (system: string): number =>
 
 const CORE_DISPLAY_NAMES: Record<string, string> = {
     a5200:                'a5200',
+    azahar:               'Azahar',
     beetle_vb:            'Beetle VB',
     desmume:              'DeSmuME',
     desmume2015:          'DeSmuME 2015',
+    dolphin:              'Dolphin',
     dosbox_pure:          'DOSBox Pure',
     fbalpha2012_cps1:     'FB Alpha 2012 CPS-1',
     fbalpha2012_cps2:     'FB Alpha 2012 CPS-2',
     fbneo:                'FBNeo',
     fceumm:               'FCEUmm',
+    flycast:              'Flycast',
     freeintv:             'FreeIntv',
     gambatte:             'Gambatte',
     gearcoleco:           'GearColeco',
@@ -97,6 +105,7 @@ const CORE_DISPLAY_NAMES: Record<string, string> = {
     nestopia:             'Nestopia',
     opera:                'Opera',
     parallel_n64:         'ParaLLEl N64',
+    pcsx2:                'PCSX2',
     pcsx_rearmed:         'PCSX ReARMed',
     picodrive:            'PicoDrive',
     ppsspp:               'PPSSPP',
@@ -126,5 +135,14 @@ const STORAGE_KEY = 'ra_system_core_pref_v1';
 export const getCorePref = (system: string): string | undefined =>
     getStringRecordEntry(STORAGE_KEY, system);
 
-export const setCorePref = (system: string, libretroName: string): void =>
+export function setCorePref(system: string, libretroName: string): void {
+    // Until its first switch, a system only ever ran on its default core.
+    if (!getCorePref(system)) setStringRecordEntry(OLD_STATES_KEY, system, resolveLibretroCore(system));
     setStringRecordEntry(STORAGE_KEY, system, libretroName);
+}
+
+const OLD_STATES_KEY = 'ra_old_states_core_v1';
+
+/** The core that made a system's states from before each noted its own. Undefined when there's no telling. */
+export const getOldStatesCore = (system: string): string | undefined =>
+    getStringRecordEntry(OLD_STATES_KEY, system);

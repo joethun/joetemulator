@@ -1,150 +1,98 @@
 'use client';
 
-import { memo, useState, useEffect, useCallback } from 'react';
-import { Trash2, Download, Upload, Save, HardDrive, type LucideIcon } from 'lucide-react';
-import type { ThemeColors } from '@/types';
-import {
-    fetchStates, removeState, importState, downloadState,
-    fmtTime, groupByDay, stampCoverAspect, DEFAULT_COVER_ASPECT,
-    SAVE_STATE_THUMBNAIL_EVENT, parseSaveStateThumbnailEvent,
-    type SaveState, type SaveKind, type SlotRef,
-} from '@/lib/savestates';
-import { DANGER_BG, DANGER_FG, SHADOW_CARD } from '@/lib/constants';
-import { EmptyState, SectionHeader } from '@/components/emulator/shared';
-import { ChipButton } from '@/components/SettingsCard';
+import { memo, useState } from 'react';
+import { Trash2, Download, Play, Save, HardDrive, type LucideIcon } from 'lucide-react';
 import { SaveStateCover } from '@/components/emulator/SaveStateCover';
+import { showAlert } from '@/components/ui/Alert';
+import { Button } from '@/components/ui/Button';
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+import { Pivot } from '@/components/ui/Pivot';
+import { EmptyState, SectionHeader, stagger } from '@/components/ui/lists';
+import { useSaveStates } from '@/hooks/useSaveStates';
+import { selectFile } from '@/lib/files/pick';
+import { fmtTime, groupByDay } from '@/lib/saves/dates';
+import { DEFAULT_COVER_ASPECT } from '@/lib/saves/snapshot';
+import { removeState, type SaveState, type SaveKind, type SlotRef } from '@/lib/saves/store';
+import { importState, downloadState } from '@/lib/saves/transfer';
+import { tilt } from '@/lib/tilt';
 
 interface SaveStatesPanelProps {
-    colors: ThemeColors;
     gameName: string;
-    gameTitle: string;
-    onDuplicateError: (msg: string) => void;
-    /** Load a slot into the running game. Omitted in the library. */
-    onLoad?: (slot: SlotRef) => void;
-    /** Ref forwarded so the parent (menu footer) can trigger the file picker. */
-    importRef: React.RefObject<HTMLInputElement | null>;
+    /** Load a slot: into the running game, or (on a game's page) start the game from it. */
+    onLoad: (slot: SlotRef) => void;
+    /** Label on the load action. */
+    loadLabel?: string;
     /** Tab shown on open. */
     initialTab: SaveKind;
 }
 
-export const SaveStatesPanel = memo(({
-    colors, gameName, gameTitle, onDuplicateError, onLoad, importRef, initialTab,
-}: SaveStatesPanelProps) => {
-    const [states, setStates] = useState<SaveState[]>([]);
-    const [loadedGame, setLoadedGame] = useState<string | null>(null);
-    const [pendingCovers, setPendingCovers] = useState<Set<string>>(() => new Set());
-    const [reloadKey, setReloadKey] = useState(0);
+export function SaveStatesPanel({ gameName, onLoad, loadLabel = 'Load', initialTab }: SaveStatesPanelProps) {
+    const saves = useSaveStates(gameName);
     // Always opens on the same tab, never one picked earlier or the newest save's.
     const [tab, setTab] = useState<SaveKind>(initialTab);
-    const loading = loadedGame !== gameName;
-    const shown = states.filter(s => s.kind === tab);
+    const shown = saves?.filter(s => s.kind === tab);
+    // A save without a picture of its own most likely has the shape of the others.
+    const usualAspect = saves?.find(s => s.coverAspect)?.coverAspect ?? DEFAULT_COVER_ASPECT;
 
-    // Load the game's save states. setState runs only after the await (never a synchronous
-    // cascade), guarded against a stale gameName. Bump reloadKey to force a re-fetch.
-    useEffect(() => {
-        let active = true;
-        (async () => {
-            let next: SaveState[] = [];
-            try { next = await fetchStates(gameName); } catch { next = []; }
-            if (active) { setStates(next); setLoadedGame(gameName); }
-        })();
-        return () => { active = false; };
-    }, [gameName, reloadKey]);
+    const handleDelete = async (s: SaveState) => {
+        const ok = await confirmAction({
+            title: `delete ${KIND_UI[s.kind].noun}?`,
+            message: `The ${KIND_UI[s.kind].noun} from ${fmtTime(s.savedAt)} will be gone for good.`,
+            confirmLabel: 'delete',
+            danger: true,
+        });
+        if (ok) await removeState(gameName, s);
+    };
 
-    useEffect(() => {
-        const onThumbnail = (e: Event) => {
-            const detail = parseSaveStateThumbnailEvent(e, gameName);
-            if (!detail) return;
-            const { key, phase } = detail;
-            const isPending = phase === 'pending';
-            setPendingCovers(prev => {
-                if (prev.has(key) === isPending) return prev;
-                const next = new Set(prev);
-                if (isPending) next.add(key); else next.delete(key);
-                return next;
-            });
-            if (isPending) return;
-            if (detail.thumbnail !== undefined) {
-                setStates(prev => prev.map(s => s.key === key
-                    ? {
-                        ...s,
-                        thumbnail: detail.thumbnail ?? null,
-                        coverAspect: detail.coverAspect ?? s.coverAspect,
-                    }
-                    : s,
-                ));
-            }
-        };
-        window.addEventListener(SAVE_STATE_THUMBNAIL_EVENT, onThumbnail);
-        return () => window.removeEventListener(SAVE_STATE_THUMBNAIL_EVENT, onThumbnail);
-    }, [gameName]);
-
-    const gameCoverAspect = states.find(s => s.coverAspect && s.coverAspect > 0)?.coverAspect
-        ?? DEFAULT_COVER_ASPECT;
-
-    const handleDelete = useCallback(async (s: SaveState) => {
-        if (!confirm(`Delete ${KIND_UI[s.kind].noun} from ${fmtTime(s.savedAt)} for ${gameTitle}?`)) return;
-        await removeState(s.key, gameName, s.kind);
-        setStates(prev => prev.filter(x => x.key !== s.key));
-    }, [gameName, gameTitle]);
-
-    const handleImport = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
+    const handleImport = async () => {
+        const file = await selectFile();
         if (!file) return;
-        e.target.value = '';
         try {
+            const kind = await importState(gameName, file);
             // Show the tab the import landed in.
-            setTab(await importState(gameName, file));
-            setReloadKey(k => k + 1);
+            if (kind) setTab(kind);
+            else showAlert('Already imported');
         } catch (err) {
-            if (err instanceof Error && err.message === 'duplicate') onDuplicateError('Already imported');
-            else console.error('import failed:', err);
+            console.error('import failed:', err);
+            showAlert("This file couldn't be imported");
         }
-    }, [gameName, onDuplicateError]);
+    };
 
     // Tabs stay put above the scrolling list.
     return (
         <div className="flex flex-col gap-6 flex-1 min-h-0 min-w-0">
-            <input ref={importRef} type="file" className="hidden" onChange={handleImport} />
-
-            <div className="flex items-center gap-2 shrink-0">
-                {KINDS.map(kind => (
-                    <ChipButton
-                        key={kind}
-                        colors={colors}
-                        className="flex-1"
-                        active={tab === kind}
-                        aria-pressed={tab === kind}
-                        onClick={() => setTab(kind)}
-                    >
-                        {KIND_UI[kind].label}
-                    </ChipButton>
-                ))}
+            {/* The button makes this row taller than its text, so it starts a little higher to keep the text in place. */}
+            <div className="flex items-center justify-between gap-4 shrink-0 -mt-1">
+                <Pivot
+                    items={KINDS.map(kind => ({ key: kind, label: KIND_UI[kind].label }))}
+                    active={tab}
+                    onSelect={setTab}
+                    ariaLabel="Kind of save"
+                    className="min-w-0"
+                />
+                <Button onClick={() => void handleImport()} data-pad-nodefault className="shrink-0">import</Button>
             </div>
 
-            <div className="flex-1 overflow-y-auto min-h-0" style={{ padding: '2px', margin: '-2px' }}>
-                <div className="flex flex-col min-w-0 h-full" style={{ minHeight: '260px' }}>
-                    {loading ? null : shown.length === 0 ? (
-                        <div className="flex-1 flex items-center justify-center">
-                            <EmptyState icon={KIND_UI[tab].icon} colors={colors} title={KIND_UI[tab].emptyTitle} text={KIND_UI[tab].emptyText} />
-                        </div>
+            <div className="flex-1 overflow-y-auto min-h-0">
+                <div className="flex flex-col min-w-0 h-full" style={{ minHeight: '240px' }}>
+                    {!shown ? null : shown.length === 0 ? (
+                        <EmptyState icon={KIND_UI[tab].icon} title={KIND_UI[tab].emptyTitle} text={KIND_UI[tab].emptyText} />
                     ) : (
-                        <div className="flex flex-col gap-6">
+                        <div key={tab} className="flex flex-col gap-8 pb-2">
                             {groupByDay(shown).map(({ label, items }) => (
                                 <div key={label}>
-                                    <SectionHeader title={label} colors={colors} />
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-start">
+                                    <SectionHeader title={label} detail={String(items.length)} />
+                                    <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-2 items-start">
                                         {items.map((s, idx) => (
                                             <StateCard
                                                 key={s.key}
                                                 s={s}
                                                 idx={idx}
-                                                colors={colors}
                                                 gameName={gameName}
-                                                fallbackAspect={s.coverAspect ?? gameCoverAspect}
-                                                coverPending={pendingCovers.has(s.key)}
+                                                fallbackAspect={s.coverAspect ?? usualAspect}
                                                 onDelete={handleDelete}
                                                 onLoad={onLoad}
+                                                loadLabel={loadLabel}
                                             />
                                         ))}
                                     </div>
@@ -156,19 +104,16 @@ export const SaveStatesPanel = memo(({
             </div>
         </div>
     );
-});
-
-SaveStatesPanel.displayName = 'SaveStatesPanel';
+}
 
 interface StateCardProps {
     s: SaveState;
     idx: number;
-    colors: ThemeColors;
     gameName: string;
     fallbackAspect: number;
-    coverPending: boolean;
     onDelete: (s: SaveState) => void;
-    onLoad?: (s: SaveState) => void;
+    onLoad: (s: SaveState) => void;
+    loadLabel: string;
 }
 
 /** Tab order. */
@@ -176,65 +121,49 @@ const KINDS: SaveKind[] = ['state', 'save'];
 
 const KIND_UI: Record<SaveKind, { label: string; noun: string; icon: LucideIcon; emptyTitle: string; emptyText: string }> = {
     state: {
-        label: 'Save States', noun: 'save state', icon: Save, emptyTitle: 'No save states',
-        emptyText: 'Save a state with the hotkey or button, or import one.',
+        label: 'states', noun: 'save state', icon: Save, emptyTitle: 'no save states',
+        emptyText: 'Save a state with the hotkey or the save button while you play, or import one.',
     },
     save: {
-        label: 'In-Game Saves', noun: 'in-game save', icon: HardDrive, emptyTitle: 'No in-game saves',
-        emptyText: "Save from the game's own menu, or import a .sav or .srm file.",
+        label: 'in-game', noun: 'in-game save', icon: HardDrive, emptyTitle: 'no in-game saves',
+        emptyText: "Save from the game's own menu, or import a save file (.sav, .srm or .gci).",
     },
 };
 
-const StateCard = memo(({
-    s, idx, colors, gameName, fallbackAspect, coverPending, onDelete, onLoad,
-}: StateCardProps) => (
-    <article
-        className="rounded-xl border-[0.125rem] overflow-hidden flex flex-col w-full min-w-0"
-        style={{
-            backgroundColor: colors.darkBg,
-            borderColor: colors.midDark,
-            boxShadow: SHADOW_CARD,
-            animation: `fadeIn 0.4s ease-out ${idx * 0.03}s both`,
-        }}
-    >
-        <SaveStateCover
-            src={s.thumbnail}
-            fallbackAspect={fallbackAspect}
-            colors={colors}
-            showNoImage={!s.thumbnail && !coverPending}
-            onAspectKnown={aspect => {
-                if (!s.coverAspect) stampCoverAspect(s.key, aspect);
-            }}
-        />
-        <div
-            className="h-12 px-3 flex items-center gap-2 border-t-[0.125rem] shrink-0"
-            style={{ borderColor: colors.midDark }}
-        >
-            <span className="text-sm font-medium truncate flex-1 min-w-0" style={{ color: colors.softLight }}>
-                {fmtTime(s.savedAt)}
-            </span>
-            <div className="flex items-center gap-1.5 shrink-0">
-                {onLoad && <IconButton icon={Upload} label="Load" colors={colors} onClick={() => onLoad(s)} />}
-                <IconButton icon={Download} label="Download" colors={colors}
-                    onClick={() => void downloadState(gameName, s.key, s.savedAt, s.kind)} />
-                <IconButton icon={Trash2} label="Delete" colors={colors} danger
-                    onClick={() => onDelete(s)} />
+/** A save as a tile: its screenshot (click to load), the time, and download / delete along the bottom. */
+const StateCard = memo(function StateCard({
+    s, idx, gameName, fallbackAspect, onDelete, onLoad, loadLabel,
+}: StateCardProps) {
+    return (
+        <article className="group relative flex flex-col w-full min-w-0 bg-surface metro-enter" style={{ animationDelay: stagger(idx) }}>
+            <button type="button" onClick={() => onLoad(s)} aria-label={`${loadLabel} save from ${fmtTime(s.savedAt)}`} data-pad-a={loadLabel.toLowerCase()} {...tilt} className="pad-hover relative block">
+                <SaveStateCover
+                    src={s.thumbnail}
+                    fallbackAspect={fallbackAspect}
+                    showNoImage={!s.coverPending}
+                />
+                <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 group-hover:opacity-100 in-pad-focus:opacity-100 transition-opacity">
+                    <span className="w-11 h-11 rounded-full border-2 border-current flex items-center justify-center">
+                        <Play className="w-5 h-5 ml-0.5" fill="currentColor" strokeWidth={0} />
+                    </span>
+                </span>
+            </button>
+            <div className="min-h-11 pl-3 flex items-center gap-0.5 shrink-0">
+                <span className="text-sm sm:text-[15px] leading-tight whitespace-nowrap flex-1 min-w-0">{fmtTime(s.savedAt)}</span>
+                <IconButton icon={Download} label="Download" onClick={() => void downloadState(gameName, s)} />
+                <IconButton icon={Trash2} label="Delete" danger onClick={() => onDelete(s)} />
             </div>
-        </div>
-    </article>
-));
-StateCard.displayName = 'StateCard';
+        </article>
+    );
+});
 
-function IconButton({ icon: Icon, label, colors, danger, onClick }: {
-    icon: LucideIcon; label: string; colors: ThemeColors; danger?: boolean; onClick: () => void;
+function IconButton({ icon: Icon, label, danger, onClick }: {
+    icon: LucideIcon; label: string; danger?: boolean; onClick: () => void;
 }) {
     return (
-        <button onClick={onClick} aria-label={label}
-            className="w-8 h-8 rounded-lg flex items-center justify-center transition-all active:scale-95 cursor-pointer"
-            style={danger
-                ? { backgroundColor: DANGER_BG, color: DANGER_FG }
-                : { backgroundColor: colors.midDark, color: colors.softLight }}>
-            <Icon className="w-4 h-4" />
+        <button onClick={onClick} aria-label={label} title={label}
+            className={`pad-hover w-9 sm:w-10 h-11 shrink-0 flex items-center justify-center transition-colors ${danger ? 'hover:bg-danger hover:text-white pad-focus:bg-danger pad-focus:text-white' : 'hover:bg-hover pad-focus:bg-hover'}`}>
+            <Icon className="w-4 h-4" strokeWidth={1.75} />
         </button>
     );
 }

@@ -1,0 +1,7 @@
+# Build image for build.sh: Emscripten and CMake at the versions TabStationToo's own
+# CI uses (.github/workflows/pages.yml). CMake 3.x misconfigures its libzip.
+FROM docker.io/emscripten/emsdk:6.0.12
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl git ninja-build ccache patch xz-utils python3-pip ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN pip3 install --no-cache-dir --break-system-packages "cmake==4.4.4" && hash -r && cmake --version

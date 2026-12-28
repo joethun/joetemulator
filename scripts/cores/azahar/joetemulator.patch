@@ -1,0 +1,1305 @@
+diff --git a/src/citra_libretro/citra_libretro.cpp b/src/citra_libretro/citra_libretro.cpp
+index d7ef6e9dc..8c49fc74f 100644
+--- a/src/citra_libretro/citra_libretro.cpp
++++ b/src/citra_libretro/citra_libretro.cpp
+@@ -10,6 +10,10 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ 
++#ifdef __EMSCRIPTEN__
++#include <emscripten/threading.h>
++#endif
++
+ #ifdef ENABLE_OPENGL
+ #include "glad/glad.h"
+ #include "video_core/renderer_opengl/gl_vars.h"
+@@ -970,6 +974,10 @@ static bool DrainAsyncOperations(Core::System& system) {
+             emu_instance->emu_window->suppressPresentation = false;
+             return false;
+         }
++#ifdef __EMSCRIPTEN__
++        // Other threads' file operations are carried out on this one, once it gets to them.
++        emscripten_current_thread_process_queued_calls();
++#endif
+         auto result = system.RunLoop();
+         if (result != Core::System::ResultStatus::Success) {
+             emu_instance->emu_window->suppressPresentation = false;
+diff --git a/src/citra_libretro/input/mouse_tracker.cpp b/src/citra_libretro/input/mouse_tracker.cpp
+index 6829aad2d..8e9934d14 100644
+--- a/src/citra_libretro/input/mouse_tracker.cpp
++++ b/src/citra_libretro/input/mouse_tracker.cpp
+@@ -62,38 +62,6 @@ struct CursorCoordinates {
+     }
+ };
+ 
+-/// Helper function to check if coordinates are within the touchscreen area
+-/// (uses the same logic as EmuWindow::IsWithinTouchscreen)
+-static bool IsWithinTouchscreen(const Layout::FramebufferLayout& layout, unsigned framebuffer_x,
+-                                unsigned framebuffer_y) {
+-    // Note: LibRetro doesn't support SeparateWindows, so we can skip that check
+-
+-    Settings::StereoRenderOption render_3d_mode = Settings::values.render_3d.GetValue();
+-
+-    if (render_3d_mode == Settings::StereoRenderOption::SideBySide ||
+-        render_3d_mode == Settings::StereoRenderOption::SideBySideFull) {
+-        return (framebuffer_y >= layout.bottom_screen.top &&
+-                framebuffer_y < layout.bottom_screen.bottom &&
+-                ((framebuffer_x >= layout.bottom_screen.left / 2 &&
+-                  framebuffer_x < layout.bottom_screen.right / 2) ||
+-                 (framebuffer_x >= (layout.bottom_screen.left / 2) + (layout.width / 2) &&
+-                  framebuffer_x < (layout.bottom_screen.right / 2) + (layout.width / 2))));
+-    } else if (render_3d_mode == Settings::StereoRenderOption::CardboardVR) {
+-        return (framebuffer_y >= layout.bottom_screen.top &&
+-                framebuffer_y < layout.bottom_screen.bottom &&
+-                ((framebuffer_x >= layout.bottom_screen.left &&
+-                  framebuffer_x < layout.bottom_screen.right) ||
+-                 (framebuffer_x >= layout.cardboard.bottom_screen_right_eye + (layout.width / 2) &&
+-                  framebuffer_x < layout.cardboard.bottom_screen_right_eye +
+-                                      layout.bottom_screen.GetWidth() + (layout.width / 2))));
+-    } else {
+-        return (framebuffer_y >= layout.bottom_screen.top &&
+-                framebuffer_y < layout.bottom_screen.bottom &&
+-                framebuffer_x >= layout.bottom_screen.left &&
+-                framebuffer_x < layout.bottom_screen.right);
+-    }
+-}
+-
+ MouseTracker::MouseTracker() {
+     // Create renderer-specific cursor renderer based on current graphics API
+     cursor_renderer = nullptr;
+@@ -145,15 +113,10 @@ void MouseTracker::Update(int bufferWidth, int bufferHeight,
+             lastMouseX = newX;
+             lastMouseY = newY;
+ 
+-            // Use layout system to validate and map coordinates
+-            if (IsWithinTouchscreen(layout, newX, newY)) {
+-                x = std::clamp(newX, static_cast<int>(layout.bottom_screen.left),
+-                               static_cast<int>(layout.bottom_screen.right)) -
+-                    layout.bottom_screen.left;
+-                y = std::clamp(newY, static_cast<int>(layout.bottom_screen.top),
+-                               static_cast<int>(layout.bottom_screen.bottom)) -
+-                    layout.bottom_screen.top;
+-            }
++            // From outside the touch screen, the cursor goes to the edge that's nearest. Left where
++            // it was, a quick movement would have it stop short of the edge.
++            x = newX - static_cast<int>(layout.bottom_screen.left);
++            y = newY - static_cast<int>(layout.bottom_screen.top);
+         }
+     }
+ 
+@@ -172,15 +135,10 @@ void MouseTracker::Update(int bufferWidth, int bufferHeight,
+             lastMouseX = newX;
+             lastMouseY = newY;
+ 
+-            // Use layout system to validate and map coordinates
+-            if (IsWithinTouchscreen(layout, newX, newY)) {
+-                x = std::clamp(newX, static_cast<int>(layout.bottom_screen.left),
+-                               static_cast<int>(layout.bottom_screen.right)) -
+-                    layout.bottom_screen.left;
+-                y = std::clamp(newY, static_cast<int>(layout.bottom_screen.top),
+-                               static_cast<int>(layout.bottom_screen.bottom)) -
+-                    layout.bottom_screen.top;
+-            }
++            // From outside the touch screen, the cursor goes to the edge that's nearest. Left where
++            // it was, a quick movement would have it stop short of the edge.
++            x = newX - static_cast<int>(layout.bottom_screen.left);
++            y = newY - static_cast<int>(layout.bottom_screen.top);
+         }
+     }
+ 
+@@ -217,7 +175,8 @@ void MouseTracker::Update(int bufferWidth, int bufferHeight,
+                     static_cast<int>(controllerY * heightSpeed));
+     }
+ 
+-    Restrict(0, 0, layout.bottom_screen.GetWidth(), layout.bottom_screen.GetHeight());
++    // Up to the last pixel, as a press past it doesn't count.
++    Restrict(0, 0, layout.bottom_screen.GetWidth() - 1, layout.bottom_screen.GetHeight() - 1);
+ 
+     // Make the coordinates 0 -> 1
+     projectedX = (float)x / layout.bottom_screen.GetWidth();
+diff --git a/src/common/logging/backend.cpp b/src/common/logging/backend.cpp
+index e1b8621bd..e00b6a750 100644
+--- a/src/common/logging/backend.cpp
++++ b/src/common/logging/backend.cpp
+@@ -598,6 +598,14 @@ void FmtLogMessageImpl(Class log_class, Level log_level, const char* filename,
+         return;
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    // The libretro core never counts as initialized, so all it logs is printed below, whatever
++    // the filter says. Games cause a lot of it, and each line is a call to the page.
++    if (log_level < Level::Warning) {
++        return;
++    }
++#endif
++
+     if (logging_initialized) [[likely]] {
+         Impl::Instance().PushEntry(log_class, log_level, filename, line_num, function,
+                                    fmt::vformat(format, args));
+diff --git a/src/core/arm/dyncom/arm_dyncom.cpp b/src/core/arm/dyncom/arm_dyncom.cpp
+index c9bb66e38..0a8c61c5a 100644
+--- a/src/core/arm/dyncom/arm_dyncom.cpp
++++ b/src/core/arm/dyncom/arm_dyncom.cpp
+@@ -32,8 +32,8 @@ void ARM_DynCom::Step() {
+ }
+ 
+ void ARM_DynCom::ClearInstructionCache() {
+-    state->instruction_cache.clear();
+-    trans_cache_buf_top = 0;
++    // What's in the buffer stays, as the other cores have their code there too.
++    state->instruction_cache.Clear();
+ }
+ 
+ void ARM_DynCom::InvalidateCacheRange(u32, std::size_t) {
+@@ -41,7 +41,11 @@ void ARM_DynCom::InvalidateCacheRange(u32, std::size_t) {
+ }
+ 
+ void ARM_DynCom::SetPageTable(const std::shared_ptr<Memory::PageTable>& page_table) {
+-    ClearInstructionCache();
++    // This is called whenever another core gets its turn, mostly with the same one.
++    if (translated_page_table != page_table) {
++        translated_page_table = page_table;
++        ClearInstructionCache();
++    }
+ }
+ 
+ std::shared_ptr<Memory::PageTable> ARM_DynCom::GetPageTable() const {
+diff --git a/src/core/arm/dyncom/arm_dyncom.h b/src/core/arm/dyncom/arm_dyncom.h
+index 3fd37989a..70a4ffa46 100644
+--- a/src/core/arm/dyncom/arm_dyncom.h
++++ b/src/core/arm/dyncom/arm_dyncom.h
+@@ -59,6 +59,8 @@ private:
+ 
+     Core::System& system;
+     std::unique_ptr<ARMul_State> state;
++    /// The one the translated code was read through.
++    std::shared_ptr<Memory::PageTable> translated_page_table;
+ };
+ 
+ } // namespace Core
+diff --git a/src/core/arm/dyncom/arm_dyncom_interpreter.cpp b/src/core/arm/dyncom/arm_dyncom_interpreter.cpp
+index 862c422bc..d30f0ab3d 100644
+--- a/src/core/arm/dyncom/arm_dyncom_interpreter.cpp
++++ b/src/core/arm/dyncom/arm_dyncom_interpreter.cpp
+@@ -851,7 +851,6 @@ static int InterpreterTranslateBlock(ARMul_State* cpu, std::size_t& bb_start, u3
+     bb_start = trans_cache_buf_top;
+ 
+     u32 phys_addr = addr;
+-    u32 pc_start = cpu->Reg[15];
+ 
+     while (ret == TransExtData::NON_BRANCH) {
+         u32 inst_size = InterpreterTranslateInstruction(cpu, phys_addr, inst_base);
+@@ -863,7 +862,7 @@ static int InterpreterTranslateBlock(ARMul_State* cpu, std::size_t& bb_start, u3
+         ret = inst_base->br;
+     };
+ 
+-    cpu->instruction_cache[pc_start] = bb_start;
++    cpu->instruction_cache.Insert(cpu->Reg[15] | cpu->TFlag, bb_start);
+ 
+     return KEEP_GOING;
+ }
+@@ -875,7 +874,6 @@ static int InterpreterTranslateSingle(ARMul_State* cpu, std::size_t& bb_start, u
+     bb_start = trans_cache_buf_top;
+ 
+     u32 phys_addr = addr;
+-    u32 pc_start = cpu->Reg[15];
+ 
+     InterpreterTranslateInstruction(cpu, phys_addr, inst_base);
+ 
+@@ -883,7 +881,7 @@ static int InterpreterTranslateSingle(ARMul_State* cpu, std::size_t& bb_start, u
+         inst_base->br = TransExtData::SINGLE_STEP;
+     }
+ 
+-    cpu->instruction_cache[pc_start] = bb_start;
++    cpu->instruction_cache.Insert(cpu->Reg[15] | cpu->TFlag, bb_start);
+ 
+     return KEEP_GOING;
+ }
+@@ -948,7 +946,7 @@ unsigned InterpreterMainLoop(ARMul_State* cpu) {
+ #define INC_PC(l) ptr += sizeof(arm_inst) + l
+ #define INC_PC_STUB ptr += sizeof(arm_inst)
+ 
+-#ifdef ANDROID
++#if defined(ANDROID) || defined(__EMSCRIPTEN__)
+ #define GDB_BP_CHECK
+ #else
+ #define GDB_BP_CHECK                                                                               \
+@@ -1626,6 +1624,11 @@ unsigned InterpreterMainLoop(ARMul_State* cpu) {
+ 
+     std::size_t ptr;
+ 
++    if (cpu->translation_generation != trans_cache_generation) {
++        cpu->translation_generation = trans_cache_generation;
++        cpu->instruction_cache.Clear();
++    }
++
+     LOAD_NZCVT;
+ DISPATCH: {
+     if (!cpu->NirqSig) {
+@@ -1640,18 +1643,27 @@ DISPATCH: {
+         cpu->Reg[15] &= 0xfffffffc;
+ 
+     // Find the cached instruction cream, otherwise translate it...
+-    auto itr = cpu->instruction_cache.find(cpu->Reg[15]);
+-    if (itr != cpu->instruction_cache.end()) {
+-        ptr = itr->second;
+-    } else if (cpu->NumInstrsToExecute != 1) {
+-        if (InterpreterTranslateBlock(cpu, ptr, cpu->Reg[15]) == FETCH_EXCEPTION)
+-            goto END;
+-    } else {
+-        if (InterpreterTranslateSingle(cpu, ptr, cpu->Reg[15]) == FETCH_EXCEPTION)
+-            goto END;
++    ptr = cpu->instruction_cache.Find(cpu->Reg[15] | cpu->TFlag);
++    if (ptr == TranslationCache::NOT_FOUND) {
++        // A block is a page at most, which takes nowhere near this much. When it might not fit,
++        // start over. The other cores find out before they run again.
++        constexpr std::size_t ROOM_FOR_BLOCK = 1024 * 1024;
++        if (trans_cache_buf_top + ROOM_FOR_BLOCK > TRANS_CACHE_SIZE) {
++            trans_cache_buf_top = 0;
++            cpu->translation_generation = ++trans_cache_generation;
++            cpu->instruction_cache.Clear();
++        }
++        // A block stops wherever it has to, so only a debugger needs its steps on their own.
++        if (cpu->NumInstrsToExecute != 1 || !GDBStub::IsServerEnabled()) {
++            if (InterpreterTranslateBlock(cpu, ptr, cpu->Reg[15]) == FETCH_EXCEPTION)
++                goto END;
++        } else {
++            if (InterpreterTranslateSingle(cpu, ptr, cpu->Reg[15]) == FETCH_EXCEPTION)
++                goto END;
++        }
+     }
+ 
+-#ifndef ANDROID
++#if !defined(ANDROID) && !defined(__EMSCRIPTEN__)
+     // Find breakpoint if one exists within the block
+     if (GDBStub::IsConnected()) {
+         breakpoint_data =
+diff --git a/src/core/arm/dyncom/arm_dyncom_trans.cpp b/src/core/arm/dyncom/arm_dyncom_trans.cpp
+index 729c40797..e20dfd261 100644
+--- a/src/core/arm/dyncom/arm_dyncom_trans.cpp
++++ b/src/core/arm/dyncom/arm_dyncom_trans.cpp
+@@ -8,6 +8,7 @@
+ 
+ char trans_cache_buf[TRANS_CACHE_SIZE];
+ size_t trans_cache_buf_top = 0;
++unsigned trans_cache_generation = 0;
+ 
+ static void* AllocBuffer(std::size_t size) {
+     std::size_t start = trans_cache_buf_top;
+diff --git a/src/core/arm/dyncom/arm_dyncom_trans.h b/src/core/arm/dyncom/arm_dyncom_trans.h
+index e67df4249..df15e8e9d 100644
+--- a/src/core/arm/dyncom/arm_dyncom_trans.h
++++ b/src/core/arm/dyncom/arm_dyncom_trans.h
+@@ -496,3 +496,5 @@ extern const std::size_t arm_instruction_trans_len;
+ #define TRANS_CACHE_SIZE (64 * 1024 * 2000)
+ extern char trans_cache_buf[TRANS_CACHE_SIZE];
+ extern std::size_t trans_cache_buf_top;
++/// Goes up each time the buffer is started over, which leaves nothing of what was in it.
++extern unsigned trans_cache_generation;
+diff --git a/src/core/arm/skyeye_common/armstate.h b/src/core/arm/skyeye_common/armstate.h
+index f36c46c07..f464796a1 100644
+--- a/src/core/arm/skyeye_common/armstate.h
++++ b/src/core/arm/skyeye_common/armstate.h
+@@ -19,6 +19,7 @@
+ 
+ #include <array>
+ #include <unordered_map>
++#include <vector>
+ #include "common/common_types.h"
+ #include "core/arm/skyeye_common/arm_regformat.h"
+ #include "core/gdbstub/gdbstub.h"
+@@ -145,6 +146,52 @@ enum {
+     RUN = 3         // Continuous execution
+ };
+ 
++/// Where the interpreter has the translation of the code at an address.
++class TranslationCache {
++public:
++    static constexpr std::size_t NOT_FOUND = ~std::size_t{0};
++
++    /// Thumb code has an odd address, as it does for BX.
++    std::size_t Find(u32 address) {
++        Entry& entry = recent[Slot(address)];
++        if (entry.address == address) {
++            return entry.offset;
++        }
++        const auto it = all.find(address);
++        if (it == all.end()) {
++            return NOT_FOUND;
++        }
++        entry = {address, it->second};
++        return it->second;
++    }
++
++    void Insert(u32 address, std::size_t offset) {
++        all[address] = offset;
++        recent[Slot(address)] = {address, offset};
++    }
++
++    void Clear() {
++        // Linking a module asks for this once for each address it writes.
++        if (!all.empty()) {
++            all.clear();
++            recent.assign(recent.size(), {});
++        }
++    }
++
++private:
++    struct Entry {
++        u32 address = 0xFFFFFFFF;
++        std::size_t offset = 0;
++    };
++
++    std::size_t Slot(u32 address) const {
++        return (address >> 1) & (recent.size() - 1);
++    }
++
++    std::vector<Entry> recent{std::size_t{1} << 16};
++    std::unordered_map<u32, std::size_t> all;
++};
++
+ struct ARMul_State final {
+ public:
+     explicit ARMul_State(Core::System& system, Memory::MemorySystem& memory,
+@@ -254,7 +301,9 @@ public:
+ 
+     // TODO(bunnei): Move this cache to a better place - it should be per codeset (likely per
+     // process for our purposes), not per ARMul_State (which tracks CPU core state).
+-    std::unordered_map<u32, std::size_t> instruction_cache;
++    TranslationCache instruction_cache;
++    /// The trans_cache_generation it's from.
++    unsigned translation_generation = 0;
+ 
+ private:
+     void ResetMPCoreCP15Registers();
+diff --git a/src/core/frontend/applets/swkbd.cpp b/src/core/frontend/applets/swkbd.cpp
+index bb965fd1e..07b575a81 100644
+--- a/src/core/frontend/applets/swkbd.cpp
++++ b/src/core/frontend/applets/swkbd.cpp
+@@ -5,8 +5,7 @@
+ #include <algorithm>
+ #include <cctype>
+ #ifdef __EMSCRIPTEN__
+-#include <cstdlib>
+-extern "C" char* EmulatorJSShowKeyboard(const char* hint, int max_length, int password_mode);
++#include <emscripten.h>
+ #endif
+ #include "common/assert.h"
+ #include "common/logging/log.h"
+@@ -15,6 +14,32 @@ extern "C" char* EmulatorJSShowKeyboard(const char* hint, int max_length, int pa
+ #include "core/frontend/applets/swkbd.h"
+ #include "core/hle/service/cfg/cfg.h"
+ 
++#ifdef __EMSCRIPTEN__
++// The page has its own keyboard. It answers later, through joetemulator_answer_text: the game keeps
++// waiting for it as it would on the console, so nothing here has to. False if the page has none.
++EM_JS(bool, ShowPageKeyboard,
++      (const char* hint, const char* text, const char* left, const char* middle, const char* right,
++       int num_buttons, int max_length, bool numeric, bool password),
++      {
++          const show = Module["onTextRequest"];
++          if (!show) return false;
++          const labels = [left, middle, right].map(label => UTF8ToString(label));
++          show({
++              "hint": UTF8ToString(hint),
++              "text": UTF8ToString(text),
++              "buttons": num_buttons == 3 ? labels : num_buttons == 2 ? [labels[0], labels[2]] : [labels[2]],
++              "maxLength": max_length,
++              "numeric": !!numeric,
++              "password": !!password,
++          });
++          return true;
++      });
++
++// The game says what's wrong with the text. It may ask again right after.
++EM_JS(void, ShowPageKeyboardError, (const char* message),
++      { Module["onTextError"]?.(UTF8ToString(message)); });
++#endif
++
+ namespace Frontend {
+ 
+ ValidationError SoftwareKeyboard::ValidateFilters(const std::string& input) const {
+@@ -59,9 +84,10 @@ ValidationError SoftwareKeyboard::ValidateInput(const std::string& input) const
+         return ValidationError::MaxLengthExceeded;
+     }
+ 
+-    bool is_blank =
+-        std::all_of(input.begin(), input.end(), [](unsigned char c) { return std::isspace(c); });
+     bool is_empty = input.empty();
++    // Nothing at all isn't blank: NotBlank takes that.
++    bool is_blank = !is_empty && std::all_of(input.begin(), input.end(),
++                                             [](unsigned char c) { return std::isspace(c); });
+     switch (config.accept_mode) {
+     case AcceptedInput::FixedLength:
+         if (u16input.size() != config.max_text_length) {
+@@ -148,42 +174,33 @@ const KeyboardData& SoftwareKeyboard::ReceiveData() {
+     return data;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++/// The one the page has yet to answer. It lives as long as the core.
++static DefaultKeyboard* waiting_keyboard = nullptr;
++#endif
++
+ DefaultKeyboard::DefaultKeyboard(Core::System& system_) : system(system_) {}
+ 
+ void DefaultKeyboard::Execute(const Frontend::KeyboardConfig& config_) {
+     SoftwareKeyboard::Execute(config_);
+ 
+ #ifdef __EMSCRIPTEN__
+-    const char* hint = this->config.hint_text.empty()
+-                           ? "Enter text:"
+-                           : this->config.hint_text.c_str();
+-    const int max_length = static_cast<int>(this->config.max_text_length);
+-    char* js_result = EmulatorJSShowKeyboard(hint, max_length, 0);
+-
+-    const bool cancelled = js_result == nullptr;
+-    std::string text = cancelled ? std::string{} : std::string{js_result};
+-    if (js_result) {
+-        std::free(js_result);
+-    }
+-
+-    u8 ok_button;
+-    u8 cancel_button = 0;
+-    switch (this->config.button_config) {
+-    case ButtonConfig::None:
+-    case ButtonConfig::Single:
+-        ok_button = 0;
+-        break;
+-    case ButtonConfig::Dual:
+-        ok_button = 1;
+-        break;
+-    case ButtonConfig::Triple:
+-        ok_button = 2;
+-        break;
+-    default:
+-        UNREACHABLE();
++    // From before a save state was loaded over the game that asked for it.
++    data_ready = false;
++    // Empty for the usual ones, which the page has its own names for.
++    const auto label = [this](std::size_t index) {
++        return index < config.button_text.size() ? config.button_text[index].c_str() : "";
++    };
++    const int num_buttons = config.button_config == ButtonConfig::Triple ? 3
++                            : config.button_config == ButtonConfig::Dual ? 2
++                                                                         : 1;
++    if (ShowPageKeyboard(config.hint_text.c_str(), config.initial_text.c_str(),
++                         label(0), label(1), label(2), num_buttons, config.max_text_length,
++                         config.numeric, config.password)) {
++        waiting_keyboard = this;
++        return;
+     }
+-    Finalize(text, cancelled ? cancel_button : ok_button);
+-#else
++#endif
+     auto cfg = Service::CFG::GetModule(system);
+     std::string username = Common::UTF16ToUTF8(cfg->GetUsername());
+     switch (this->config.button_config) {
+@@ -200,11 +217,29 @@ void DefaultKeyboard::Execute(const Frontend::KeyboardConfig& config_) {
+     default:
+         UNREACHABLE();
+     }
+-#endif
+ }
+ 
+ void DefaultKeyboard::ShowError(const std::string& error) {
++#ifdef __EMSCRIPTEN__
++    ShowPageKeyboardError(error.c_str());
++#endif
+     LOG_ERROR(Applet_SWKBD, "Default keyboard text is unaccepted! error: {}", error);
+ }
+ 
+ } // namespace Frontend
++
++#ifdef __EMSCRIPTEN__
++/// What was entered, and which button was pressed, from the left. Returns the ValidationError: if
++/// there is one, the keyboard is still open.
++extern "C" EMSCRIPTEN_KEEPALIVE int joetemulator_answer_text(const char* text, int button) {
++    using namespace Frontend;
++    if (!waiting_keyboard) {
++        return static_cast<int>(ValidationError::None);
++    }
++    const auto error = waiting_keyboard->Finalize(text, static_cast<u8>(button));
++    if (error == ValidationError::None) {
++        waiting_keyboard = nullptr;
++    }
++    return static_cast<int>(error);
++}
++#endif
+diff --git a/src/core/frontend/applets/swkbd.h b/src/core/frontend/applets/swkbd.h
+index 82a1a2edb..f3c84abc2 100644
+--- a/src/core/frontend/applets/swkbd.h
++++ b/src/core/frontend/applets/swkbd.h
+@@ -46,6 +46,9 @@ struct KeyboardConfig {
+     u16 max_text_length;       /// Maximum number of letters allowed if its a text input
+     u16 max_digits;            /// Maximum number of numbers allowed if its a number input
+     std::string hint_text;     /// Displayed in the field as a hint before
++    std::string initial_text;  /// What the field starts out with
++    bool numeric;              /// True if the keyboard is a number pad
++    bool password;             /// True if what's typed should be concealed
+     std::vector<std::string> button_text; /// Contains the button text that the caller provides
+     struct Filters {
+         bool prevent_digit;     /// Limit maximum digit count to max_digits
+diff --git a/src/core/hle/applets/swkbd.cpp b/src/core/hle/applets/swkbd.cpp
+index c4aceb10f..022a9efdd 100644
+--- a/src/core/hle/applets/swkbd.cpp
++++ b/src/core/hle/applets/swkbd.cpp
+@@ -72,7 +72,12 @@ Result SoftwareKeyboard::ReceiveParameterImpl(Service::APT::MessageParameter con
+             // Let the frontend display error and get input again
+             // The input will be sent for validation again on next Update().
+             frontend_applet->ShowError(Common::UTF16BufferToUTF8(config.callback_msg));
+-            frontend_applet->Execute(ToFrontendConfig(config));
++            {
++                // What was entered stays there to be corrected.
++                auto frontend_config = ToFrontendConfig(config);
++                frontend_config.initial_text = ReadText(config.text_offset);
++                frontend_applet->Execute(frontend_config);
++            }
+             return ResultSuccess;
+ 
+         default:
+@@ -185,6 +190,9 @@ Frontend::KeyboardConfig SoftwareKeyboard::ToFrontendConfig(
+     frontend_config.max_text_length = config.max_text_length;
+     frontend_config.max_digits = config.max_digits;
+     frontend_config.hint_text = Common::UTF16BufferToUTF8(config.hint_text);
++    frontend_config.initial_text = ReadText(config.initial_text_offset);
++    frontend_config.numeric = config.type == SoftwareKeyboardType::NumPad;
++    frontend_config.password = config.password_mode != SoftwareKeyboardPasswordMode::None;
+     for (const auto& text : config.button_text) {
+         frontend_config.button_text.push_back(Common::UTF16BufferToUTF8(text));
+     }
+@@ -202,4 +210,20 @@ Frontend::KeyboardConfig SoftwareKeyboard::ToFrontendConfig(
+         static_cast<bool>(config.filter_flags & SoftwareKeyboardFilter::Callback);
+     return frontend_config;
+ }
++
++std::string SoftwareKeyboard::ReadText(u32 offset) const {
++    std::u16string text;
++    // The offset is out of bounds when there is no text.
++    const u64 size = text_memory->GetSize();
++    for (u64 at = offset; at + sizeof(char16_t) <= size && text.size() < config.max_text_length;
++         at += sizeof(char16_t)) {
++        char16_t unit;
++        std::memcpy(&unit, text_memory->GetPointer(static_cast<u32>(at)), sizeof(unit));
++        if (unit == 0) {
++            break;
++        }
++        text.push_back(unit);
++    }
++    return Common::UTF16ToUTF8(text);
++}
+ } // namespace HLE::Applets
+diff --git a/src/core/hle/applets/swkbd.h b/src/core/hle/applets/swkbd.h
+index f6847aaca..ce804e0be 100644
+--- a/src/core/hle/applets/swkbd.h
++++ b/src/core/hle/applets/swkbd.h
+@@ -192,6 +192,9 @@ public:
+ private:
+     Frontend::KeyboardConfig ToFrontendConfig(const SoftwareKeyboardConfig& config) const;
+ 
++    /// Reads the text at an offset in the memory shared with the application, up to where it ends.
++    std::string ReadText(u32 offset) const;
++
+     /// This SharedMemory will be created when we receive the LibAppJustStarted message.
+     /// It holds the framebuffer info retrieved by the application with
+     /// GSPGPU::ImportDisplayCaptureInfo
+diff --git a/src/core/hle/kernel/svc.cpp b/src/core/hle/kernel/svc.cpp
+index 58530f494..ead9c60cb 100644
+--- a/src/core/hle/kernel/svc.cpp
++++ b/src/core/hle/kernel/svc.cpp
+@@ -2051,12 +2051,15 @@ Result SVC::GetProcessList(s32* process_count, VAddr out_process_array,
+ }
+ 
+ Result SVC::InvalidateInstructionCacheRange(u32 addr, u32 size) {
+-    system.GetRunningCore().InvalidateCacheRange(addr, size);
++    // On all cores: they keep their translated code when they take turns.
++    system.InvalidateCacheRange(addr, size);
+     return ResultSuccess;
+ }
+ 
+ Result SVC::InvalidateEntireInstructionCache() {
+-    system.GetRunningCore().ClearInstructionCache();
++    for (u32 i = 0; i < system.GetNumCores(); i++) {
++        system.GetCore(i).ClearInstructionCache();
++    }
+     return ResultSuccess;
+ }
+ 
+diff --git a/src/video_core/renderer_opengl/gl_blit_helper.cpp b/src/video_core/renderer_opengl/gl_blit_helper.cpp
+index 326e3be5c..bf41378b9 100644
+--- a/src/video_core/renderer_opengl/gl_blit_helper.cpp
++++ b/src/video_core/renderer_opengl/gl_blit_helper.cpp
+@@ -2,6 +2,7 @@
+ // Licensed under GPLv2 or any later version
+ // Refer to the license.txt file included.
+ 
++#include <algorithm>
+ #include "common/scope_exit.h"
+ #include "common/settings.h"
+ #include "video_core/rasterizer_cache/pixel_format.h"
+@@ -43,6 +44,51 @@ OGLSampler CreateSampler(GLenum filter) {
+     return sampler;
+ }
+ 
++#if defined(__EMSCRIPTEN__)
++// WebGL can't take the shaders above, so the conversions have their own. These go by the pixel
++// that's drawn: `offset` is how far from it the one to read is.
++constexpr std::string_view CONVERT_VERT = R"(
++void main() {
++    vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
++    gl_Position = vec4(corner * 4.0 - 1.0, 0.0, 1.0);
++}
++)";
++
++/// All but the stencil, which goes in red.
++constexpr std::string_view DEPTH_TO_GBA_FRAG = R"(
++uniform highp sampler2D tex0;
++uniform ivec2 offset;
++layout(location = 0) out vec4 color;
++
++void main() {
++    float depth = texelFetch(tex0, ivec2(gl_FragCoord.xy) + offset, 0).r;
++    uint bits = uint(round(depth * 16777215.0));
++    color = vec4(uvec4(0u, bits >> 16, bits >> 8, bits) & 0xFFu) / 255.0;
++}
++)";
++
++constexpr std::string_view STENCIL_BIT_TO_R_FRAG = R"(
++uniform float value;
++layout(location = 0) out vec4 color;
++
++void main() {
++    color = vec4(value, 0.0, 0.0, 0.0);
++}
++)";
++
++constexpr std::string_view RGBA4_TO_RGB5A1_WEBGL_FRAG = R"(
++uniform highp sampler2D tex0;
++uniform ivec2 offset;
++layout(location = 0) out vec4 color;
++
++void main() {
++    uvec4 rgba4 = uvec4(round(texelFetch(tex0, ivec2(gl_FragCoord.xy) + offset, 0) * 15.0));
++    uvec3 rgb5 = ((rgba4.rgb << uvec3(1, 2, 3)) | (rgba4.gba >> uvec3(3, 2, 1))) & 0x1Fu;
++    color = vec4(vec3(rgb5) / 31.0, float(rgba4.a & 1u));
++}
++)";
++#endif
++
+ OGLProgram CreateProgram(std::string_view frag, std::string_view debug_name) {
+ #if defined(__EMSCRIPTEN__)
+     (void)frag;
+@@ -84,15 +130,92 @@ BlitHelper::BlitHelper(const Driver& driver_)
+         temp_tex.Create();
+         use_texture_view = false;
+     }
++#if defined(__EMSCRIPTEN__)
++    d24s8_to_rgba8.Create(CONVERT_VERT, DEPTH_TO_GBA_FRAG);
++    stencil_bit_to_r.Create(CONVERT_VERT, STENCIL_BIT_TO_R_FRAG);
++    rgba4_to_rgb5a1.Create(CONVERT_VERT, RGBA4_TO_RGB5A1_WEBGL_FRAG);
++    read_fbo.Create();
++#endif
+ }
+ 
+ BlitHelper::~BlitHelper() = default;
+ 
++#if defined(__EMSCRIPTEN__)
++void BlitHelper::Convert(OGLProgram& program, Surface& source, Surface& dest,
++                         const VideoCore::TextureCopy& copy) {
++    state.texture_units[0].texture_2d = source.Handle();
++    // Depth reads as 0 with any filtering.
++    state.texture_units[0].sampler = nearest_sampler.handle;
++    state.draw.shader_program = program.handle;
++    state.Apply();
++    glUniform2i(glGetUniformLocation(program.handle, "offset"),
++                static_cast<GLint>(copy.src_offset.x) - static_cast<GLint>(copy.dst_offset.x),
++                static_cast<GLint>(copy.src_offset.y) - static_cast<GLint>(copy.dst_offset.y));
++
++    const Common::Rectangle dst_rect{copy.dst_offset.x, copy.dst_offset.y + copy.extent.height,
++                                     copy.dst_offset.x + copy.extent.width, copy.dst_offset.y};
++    Draw(program, dest.Handle(), draw_fbo.handle, copy.dst_level, dst_rect);
++
++    state.texture_units[0].sampler = linear_sampler.handle;
++}
++
++void BlitHelper::AddStencil(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy) {
++    const u32 src_right = copy.src_offset.x + copy.extent.width;
++    const u32 src_top = copy.src_offset.y + copy.extent.height;
++    const u32 dst_right = copy.dst_offset.x + copy.extent.width;
++    const u32 dst_top = copy.dst_offset.y + copy.extent.height;
++
++    // WebGL only draws to textures that are all the same size.
++    const auto [full_width, full_height] = dest.RealExtent();
++    const u32 width = std::max(full_width >> copy.dst_level, 1u);
++    const u32 height = std::max(full_height >> copy.dst_level, 1u);
++    if (width != temp_extent.width || height != temp_extent.height) {
++        temp_extent = {width, height};
++        temp_tex.Release();
++        temp_tex.Create();
++        temp_tex.Allocate(GL_TEXTURE_2D, 1, GL_DEPTH24_STENCIL8, width, height);
++    }
++
++    // The test is on the stencil at the pixel that's drawn, so it has to be moved there first.
++    OpenGLState bit_state = state;
++    bit_state.draw.read_framebuffer = read_fbo.handle;
++    bit_state.draw.shader_program = stencil_bit_to_r.handle;
++    bit_state.Apply();
++    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D,
++                           source.Handle(), 0);
++    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D,
++                           temp_tex.handle, 0);
++    glBlitFramebuffer(copy.src_offset.x, copy.src_offset.y, src_right, src_top, copy.dst_offset.x,
++                      copy.dst_offset.y, dst_right, dst_top, GL_STENCIL_BUFFER_BIT, GL_NEAREST);
++
++    // Add up the bits that are set.
++    bit_state.color_mask.green_enabled = GL_FALSE;
++    bit_state.color_mask.blue_enabled = GL_FALSE;
++    bit_state.color_mask.alpha_enabled = GL_FALSE;
++    bit_state.blend.dst_rgb_func = GL_ONE;
++    bit_state.stencil.test_enabled = true;
++    bit_state.stencil.test_func = GL_EQUAL;
++    const GLint value = glGetUniformLocation(stencil_bit_to_r.handle, "value");
++    for (u32 bit = 1; bit <= 0x80; bit <<= 1) {
++        bit_state.stencil.test_ref = bit;
++        bit_state.stencil.test_mask = bit;
++        bit_state.Apply();
++        glUniform1f(value, static_cast<float>(bit) / 255.0f);
++        glDrawArrays(GL_TRIANGLES, 0, 3);
++    }
++}
++#endif
++
+ bool BlitHelper::ConvertDS24S8ToRGBA8(Surface& source, Surface& dest,
+                                       const VideoCore::TextureCopy& copy) {
+     OpenGLState prev_state = OpenGLState::GetCurState();
+     SCOPE_EXIT({ prev_state.Apply(); });
+ 
++#if defined(__EMSCRIPTEN__)
++    // WebGL can't read a texture's stencil, only test against it.
++    Convert(d24s8_to_rgba8, source, dest, copy);
++    AddStencil(source, dest, copy);
++#else
+     state.texture_units[0].texture_2d = source.Handle();
+     state.texture_units[0].sampler = 0;
+     state.texture_units[1].sampler = 0;
+@@ -141,6 +264,7 @@ bool BlitHelper::ConvertDS24S8ToRGBA8(Surface& source, Surface& dest,
+     // Restore the sampler handles
+     state.texture_units[0].sampler = linear_sampler.handle;
+     state.texture_units[1].sampler = linear_sampler.handle;
++#endif
+ 
+     return true;
+ }
+@@ -150,6 +274,9 @@ bool BlitHelper::ConvertRGBA4ToRGB5A1(Surface& source, Surface& dest,
+     OpenGLState prev_state = OpenGLState::GetCurState();
+     SCOPE_EXIT({ prev_state.Apply(); });
+ 
++#if defined(__EMSCRIPTEN__)
++    Convert(rgba4_to_rgb5a1, source, dest, copy);
++#else
+     state.texture_units[0].texture_2d = source.Handle();
+ 
+     const Common::Rectangle src_rect{copy.src_offset.x, copy.src_offset.y + copy.extent.height,
+@@ -158,11 +285,17 @@ bool BlitHelper::ConvertRGBA4ToRGB5A1(Surface& source, Surface& dest,
+                                      copy.dst_offset.x + copy.extent.width, copy.dst_offset.x};
+     SetParams(rgba4_to_rgb5a1, source.RealExtent(), src_rect);
+     Draw(rgba4_to_rgb5a1, dest.Handle(), draw_fbo.handle, 0, dst_rect);
++#endif
+ 
+     return true;
+ }
+ 
+ bool BlitHelper::Filter(Surface& surface, const VideoCore::TextureBlit& blit) {
++#if defined(__EMSCRIPTEN__)
++    // There are no shaders for these. Textures are scaled as they are without a filter.
++    return false;
++#endif
++
+     const auto filter = Settings::values.texture_filter.GetValue();
+     const bool is_depth =
+         surface.type == SurfaceType::Depth || surface.type == SurfaceType::DepthStencil;
+diff --git a/src/video_core/renderer_opengl/gl_blit_helper.h b/src/video_core/renderer_opengl/gl_blit_helper.h
+index 054fdef84..11b743cae 100644
+--- a/src/video_core/renderer_opengl/gl_blit_helper.h
++++ b/src/video_core/renderer_opengl/gl_blit_helper.h
+@@ -38,6 +38,15 @@ private:
+     void FilterXbrz(Surface& surface, const VideoCore::TextureBlit& blit);
+     void FilterMMPX(Surface& surface, const VideoCore::TextureBlit& blit);
+ 
++#if defined(__EMSCRIPTEN__)
++    /// Draws part of a texture to another, by a program that takes an offset.
++    void Convert(OGLProgram& program, Surface& source, Surface& dest,
++                 const VideoCore::TextureCopy& copy);
++
++    /// Adds the stencil of what was just converted to its red.
++    void AddStencil(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy);
++#endif
++
+     void SetParams(OGLProgram& program, const VideoCore::Extent& src_extent,
+                    Common::Rectangle<u32> src_rect);
+     void Draw(OGLProgram& program, GLuint dst_tex, GLuint dst_fbo, u32 dst_level,
+@@ -60,6 +69,10 @@ private:
+     OGLProgram refine_program;
+     OGLProgram d24s8_to_rgba8;
+     OGLProgram rgba4_to_rgb5a1;
++#if defined(__EMSCRIPTEN__)
++    OGLProgram stencil_bit_to_r;
++    OGLFramebuffer read_fbo;
++#endif
+ 
+     OGLTexture temp_tex;
+     VideoCore::Extent temp_extent{};
+diff --git a/src/video_core/renderer_opengl/gl_rasterizer.cpp b/src/video_core/renderer_opengl/gl_rasterizer.cpp
+index ac8c41a01..d2300b854 100644
+--- a/src/video_core/renderer_opengl/gl_rasterizer.cpp
++++ b/src/video_core/renderer_opengl/gl_rasterizer.cpp
+@@ -83,6 +83,55 @@ GLenum MakeAttributeType(Pica::PipelineRegs::VertexAttributeFormat format) {
+ #endif
+ }
+ 
++/// The distance between a loader's vertices in the vertex buffer.
++[[nodiscard]] constexpr u32 VertexStride(u32 byte_count) {
++#if defined(__EMSCRIPTEN__)
++    // WebGL only takes attributes that are aligned to the size of their type.
++    return Common::AlignUp(byte_count, 4);
++#else
++    return byte_count;
++#endif
++}
++
++#if defined(__EMSCRIPTEN__)
++/// WebGL has no buffer textures. The LUTs go in 2D ones instead, with this many entries to a row,
++/// which is how the fragment shaders look them up (FragmentModule::DefineBindingsGL).
++constexpr GLsizei LUT_TEXTURE_WIDTH = 256;
++
++/// What a LUT's place in its buffer has to be aligned to, for it to start a row.
++template <typename Entry>
++constexpr GLintptr LUT_ALIGNMENT = LUT_TEXTURE_WIDTH * sizeof(Entry);
++
++template <typename Entry>
++constexpr GLenum LUT_FORMAT = sizeof(Entry) == sizeof(Common::Vec4f) ? GL_RGBA : GL_RG;
++
++/// Makes a texture for all that a buffer holds.
++template <typename Entry>
++void AllocateLUTTexture(TextureUnits::TextureUnit unit, GLsizeiptr buffer_size) {
++    glActiveTexture(unit.Enum());
++    glTexStorage2D(GL_TEXTURE_2D, 1, LUT_FORMAT<Entry> == GL_RGBA ? GL_RGBA32F : GL_RG32F,
++                   LUT_TEXTURE_WIDTH, static_cast<GLsizei>(buffer_size / LUT_ALIGNMENT<Entry>));
++    // It can't be read with any filtering.
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++}
++
++/// Copies what was just written to a buffer to its texture, in whole rows.
++template <typename Entry>
++void UploadLUTs(TextureUnits::TextureUnit unit, GLuint texture, const u8* data, GLintptr offset,
++                std::size_t size) {
++    const auto rows = Common::AlignUp(size, LUT_ALIGNMENT<Entry>) / LUT_ALIGNMENT<Entry>;
++    glActiveTexture(unit.Enum());
++    glBindTexture(GL_TEXTURE_2D, texture);
++    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, static_cast<GLint>(offset / LUT_ALIGNMENT<Entry>),
++                    LUT_TEXTURE_WIDTH, static_cast<GLsizei>(rows), LUT_FORMAT<Entry>, GL_FLOAT,
++                    data);
++}
++#else
++template <typename Entry>
++constexpr GLintptr LUT_ALIGNMENT = sizeof(Common::Vec4f);
++#endif
++
+ } // Anonymous namespace
+ 
+ RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore& pica,
+@@ -155,7 +204,13 @@ RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore&
+     state.texture_buffer_lut_rg.texture_buffer = texture_buffer_lut_rg.handle;
+     state.texture_buffer_lut_rgba.texture_buffer = texture_buffer_lut_rgba.handle;
+     state.Apply();
+-#if !defined(__EMSCRIPTEN__)
++#if defined(__EMSCRIPTEN__)
++    AllocateLUTTexture<Common::Vec2f>(TextureUnits::TextureBufferLUT_LF,
++                                      texture_lf_buffer.GetSize());
++    AllocateLUTTexture<Common::Vec2f>(TextureUnits::TextureBufferLUT_RG, texture_buffer.GetSize());
++    AllocateLUTTexture<Common::Vec4f>(TextureUnits::TextureBufferLUT_RGBA,
++                                      texture_buffer.GetSize());
++#else
+     glActiveTexture(TextureUnits::TextureBufferLUT_LF.Enum());
+     glTexBuffer(GL_TEXTURE_BUFFER, GL_RG32F, texture_lf_buffer.GetHandle());
+     glActiveTexture(TextureUnits::TextureBufferLUT_RG.Enum());
+@@ -397,7 +452,7 @@ void RasterizerOpenGL::SetupVertexArray(u8* array_ptr, GLintptr buffer_offset,
+                     u32 input_reg = regs.vs.GetRegisterForAttribute(attribute_index);
+                     GLint size = vertex_attributes.GetNumElements(attribute_index);
+                     GLenum type = MakeAttributeType(vertex_attributes.GetFormat(attribute_index));
+-                    GLsizei stride = loader.byte_count;
++                    GLsizei stride = VertexStride(loader.byte_count);
+                     glVertexAttribPointer(input_reg, size, type, GL_FALSE, stride,
+                                           reinterpret_cast<GLvoid*>(buffer_offset + offset));
+                     enable_attributes[input_reg] = true;
+@@ -417,12 +472,21 @@ void RasterizerOpenGL::SetupVertexArray(u8* array_ptr, GLintptr buffer_offset,
+ 
+         const u32 vertex_num = vs_input_index_max - vs_input_index_min + 1;
+         const u32 data_size = loader.byte_count * vertex_num;
++        const u32 stride = VertexStride(loader.byte_count);
+ 
+         res_cache.FlushRegion(data_addr, data_size);
+-        std::memcpy(array_ptr, memory.GetPhysicalPointer(data_addr), data_size);
++        const u8* data = memory.GetPhysicalPointer(data_addr);
++        if (stride == loader.byte_count) {
++            std::memcpy(array_ptr, data, data_size);
++        } else {
++            for (u32 i = 0; i < vertex_num; ++i) {
++                std::memcpy(array_ptr + i * stride, data + i * loader.byte_count,
++                            loader.byte_count);
++            }
++        }
+ 
+-        array_ptr += data_size;
+-        buffer_offset += data_size;
++        array_ptr += stride * vertex_num;
++        buffer_offset += stride * vertex_num;
+     }
+ 
+     for (std::size_t i = 0; i < enable_attributes.size(); ++i) {
+@@ -462,10 +526,16 @@ bool RasterizerOpenGL::SetupGeometryShader() {
+     // Enable the quaternion fix-up geometry-shader only if we are actually doing per-fragment
+     // lighting and care about proper quaternions. Otherwise just use standard vertex+fragment
+     // shaders
+-    if (regs.lighting.disable) {
+-        curr_shader_manager->UseTrivialGeometryShader();
+-    } else {
++#if defined(__EMSCRIPTEN__)
++    // WebGL has no geometry shaders. The vertex shader takes care of the quaternions.
++    const bool use_fixed_shader = false;
++#else
++    const bool use_fixed_shader = !regs.lighting.disable;
++#endif
++    if (use_fixed_shader) {
+         curr_shader_manager->UseFixedGeometryShader(regs);
++    } else {
++        curr_shader_manager->UseTrivialGeometryShader();
+     }
+ 
+     return true;
+@@ -473,9 +543,14 @@ bool RasterizerOpenGL::SetupGeometryShader() {
+ 
+ bool RasterizerOpenGL::AccelerateDrawBatch(bool is_indexed) {
+ #if defined(__EMSCRIPTEN__)
+-    (void)is_indexed;
+-    return false;
+-#else
++    // The most WebGL allows between vertices is 255 bytes.
++    for (const auto& loader : regs.pipeline.vertex_attributes.attribute_loaders) {
++        if (loader.component_count != 0 && VertexStride(loader.byte_count) > 255) {
++            return false;
++        }
++    }
++#endif
++
+     if (regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No) {
+         if (regs.pipeline.gs_config.mode != Pica::PipelineRegs::GSMode::Point) {
+             return false;
+@@ -494,12 +569,12 @@ bool RasterizerOpenGL::AccelerateDrawBatch(bool is_indexed) {
+     }
+ 
+     return Draw(true, is_indexed);
+-#endif
+ }
+ 
+ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
+     const GLenum primitive_mode = MakePrimitiveMode(regs.pipeline.triangle_topology);
+-    auto [vs_input_index_min, vs_input_index_max, vs_input_size] = AnalyzeVertexArray(is_indexed);
++    auto [vs_input_index_min, vs_input_index_max, vs_input_size] =
++        AnalyzeVertexArray(is_indexed, VertexStride(1));
+ 
+     if (vs_input_size > VERTEX_BUFFER_SIZE) {
+         LOG_WARNING(Render_OpenGL, "Too large vertex input size {}", vs_input_size);
+@@ -520,7 +595,11 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
+ 
+     if (is_indexed) {
+         bool index_u16 = regs.pipeline.index_array.format != 0;
++#if defined(__EMSCRIPTEN__)
++        std::size_t index_buffer_size = regs.pipeline.num_vertices * sizeof(u16);
++#else
+         std::size_t index_buffer_size = regs.pipeline.num_vertices * (index_u16 ? 2 : 1);
++#endif
+ 
+         if (index_buffer_size > INDEX_BUFFER_SIZE) {
+             LOG_WARNING(Render_OpenGL, "Too large index input size {}", index_buffer_size);
+@@ -531,6 +610,25 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
+             memory.GetPhysicalPointer(regs.pipeline.vertex_attributes.GetPhysicalBaseAddress() +
+                                       regs.pipeline.index_array.offset);
+         std::tie(buffer_ptr, buffer_offset, std::ignore) = index_buffer.Map(index_buffer_size, 4);
++#if defined(__EMSCRIPTEN__)
++        // WebGL can't draw from a base vertex, so count from the first one that's uploaded.
++        // Always in 16 bits, as the highest index restarts the primitive, which 255 would.
++        const auto rebase = [&, min = vs_input_index_min](const auto* source) {
++            u16* indices = reinterpret_cast<u16*>(buffer_ptr);
++            for (u32 i = 0; i < regs.pipeline.num_vertices; ++i) {
++                indices[i] = static_cast<u16>(source[i] - min);
++            }
++        };
++        if (index_u16) {
++            rebase(reinterpret_cast<const u16*>(index_data));
++        } else {
++            rebase(index_data);
++        }
++        index_buffer.Unmap(index_buffer_size);
++
++        glDrawElements(primitive_mode, regs.pipeline.num_vertices, GL_UNSIGNED_SHORT,
++                       reinterpret_cast<const void*>(buffer_offset));
++#else
+         std::memcpy(buffer_ptr, index_data, index_buffer_size);
+         index_buffer.Unmap(index_buffer_size);
+ 
+@@ -538,6 +636,7 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
+             primitive_mode, vs_input_index_min, vs_input_index_max, regs.pipeline.num_vertices,
+             index_u16 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE,
+             reinterpret_cast<const void*>(buffer_offset), -static_cast<GLint>(vs_input_index_min));
++#endif
+     } else {
+         glDrawArrays(primitive_mode, 0, regs.pipeline.num_vertices);
+     }
+@@ -555,6 +654,18 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
+     SyncDrawState();
+ 
+     const bool shadow_rendering = regs.framebuffer.IsShadowRendering();
++#if defined(__EMSCRIPTEN__)
++    // Shadow maps are drawn with image stores, which WebGL doesn't have. Games go without.
++    if (shadow_rendering) {
++        static bool warned = false;
++        if (!warned) {
++            LOG_WARNING(Render_OpenGL, "Shadow maps aren't supported");
++            warned = true;
++        }
++        vertex_batch.clear();
++        return true;
++    }
++#endif
+     const bool has_stencil = regs.framebuffer.HasStencil();
+ 
+     const bool write_color_fb = shadow_rendering || state.color_mask.red_enabled == GL_TRUE ||
+@@ -889,9 +1000,11 @@ void RasterizerOpenGL::SyncAndUploadLUTsLF() {
+     }
+ 
+     std::size_t bytes_used = 0;
++#if !defined(__EMSCRIPTEN__)
+     glBindBuffer(GL_TEXTURE_BUFFER, texture_lf_buffer.GetHandle());
++#endif
+     const auto [buffer, offset, invalidate] =
+-        texture_lf_buffer.Map(max_size, sizeof(Common::Vec4f));
++        texture_lf_buffer.Map(max_size, LUT_ALIGNMENT<Common::Vec2f>);
+ 
+     if (invalidate) {
+         pica.lighting.lut_dirty = pica.lighting.LutAllDirty;
+@@ -927,6 +1040,10 @@ void RasterizerOpenGL::SyncAndUploadLUTsLF() {
+     }
+ 
+     texture_lf_buffer.Unmap(bytes_used);
++#if defined(__EMSCRIPTEN__)
++    UploadLUTs<Common::Vec2f>(TextureUnits::TextureBufferLUT_LF, texture_buffer_lut_lf.handle,
++                              buffer, offset, bytes_used);
++#endif
+ }
+ 
+ void RasterizerOpenGL::SyncAndUploadLUTs() {
+@@ -940,8 +1057,11 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
+     }
+ 
+     std::size_t bytes_used = 0;
++#if !defined(__EMSCRIPTEN__)
+     glBindBuffer(GL_TEXTURE_BUFFER, texture_buffer.GetHandle());
+-    const auto [buffer, offset, invalidate] = texture_buffer.Map(max_size, sizeof(Common::Vec4f));
++#endif
++    const auto [buffer, offset, invalidate] =
++        texture_buffer.Map(max_size, LUT_ALIGNMENT<Common::Vec4f>);
+ 
+     if (invalidate) {
+         pica.proctex.table_dirty = pica.proctex.TableAllDirty;
+@@ -1000,6 +1120,13 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
+     pica.proctex.table_dirty = 0;
+ 
+     texture_buffer.Unmap(bytes_used);
++#if defined(__EMSCRIPTEN__)
++    // Each kind of entry is only read from its own, but they're mixed in the buffer.
++    UploadLUTs<Common::Vec2f>(TextureUnits::TextureBufferLUT_RG, texture_buffer_lut_rg.handle,
++                              buffer, offset, bytes_used);
++    UploadLUTs<Common::Vec4f>(TextureUnits::TextureBufferLUT_RGBA, texture_buffer_lut_rgba.handle,
++                              buffer, offset, bytes_used);
++#endif
+ }
+ 
+ void RasterizerOpenGL::UploadUniforms(bool accelerate_draw) {
+diff --git a/src/video_core/renderer_opengl/gl_shader_manager.cpp b/src/video_core/renderer_opengl/gl_shader_manager.cpp
+index 786fb3fc5..b927632aa 100644
+--- a/src/video_core/renderer_opengl/gl_shader_manager.cpp
++++ b/src/video_core/renderer_opengl/gl_shader_manager.cpp
+@@ -271,7 +271,11 @@ public:
+         profile = Pica::Shader::Profile{
+             .has_separable_shaders = separable,
+             .has_clip_planes = driver.HasClipCullDistance(),
++#if defined(__EMSCRIPTEN__)
++            .has_geometry_shader = false,
++#else
+             .has_geometry_shader = true,
++#endif
+             .has_custom_border_color = true,
+             .has_fragment_shader_interlock = driver.HasArbFragmentShaderInterlock(),
+             // TODO: This extension requires GLSL 450 / OpenGL 4.5 context.
+@@ -335,7 +339,8 @@ public:
+ 
+         // Enable the geometry-shader only if we are actually doing per-fragment lighting
+         // and care about proper quaternions. Otherwise just use standard vertex+fragment shaders.
+-        const bool use_geometry_shader = !config.state.lighting_disable;
++        const bool use_geometry_shader =
++            profile.has_geometry_shader && !config.state.lighting_disable;
+ 
+         res.use_clip_planes = profile.has_clip_planes;
+         res.use_geometry_shader = use_geometry_shader;
+diff --git a/src/video_core/renderer_opengl/gl_shader_util.cpp b/src/video_core/renderer_opengl/gl_shader_util.cpp
+index ead08b762..42e6fb0a4 100644
+--- a/src/video_core/renderer_opengl/gl_shader_util.cpp
++++ b/src/video_core/renderer_opengl/gl_shader_util.cpp
+@@ -90,6 +90,13 @@ GLuint LoadShader(std::string_view source, GLenum type, const std::string& debug
+         LOG_ERROR(Render_OpenGL, "Error compiling {} shader {}:\nNo log produced.", debug_type,
+                   debug_name);
+     }
++#if defined(__EMSCRIPTEN__)
++    if (result == GL_FALSE) {
++        // Without a vertex shader, the rasterizer falls back to running it on the CPU.
++        glDeleteShader(shader_id);
++        return 0;
++    }
++#endif
+     return shader_id;
+ }
+ 
+diff --git a/src/video_core/renderer_opengl/gl_state.cpp b/src/video_core/renderer_opengl/gl_state.cpp
+index ab0659eb9..5c926f051 100644
+--- a/src/video_core/renderer_opengl/gl_state.cpp
++++ b/src/video_core/renderer_opengl/gl_state.cpp
+@@ -8,6 +8,13 @@
+ 
+ namespace OpenGL {
+ 
++#if defined(__EMSCRIPTEN__)
++// WebGL has no buffer textures.
++constexpr GLenum LUT_TEXTURE_TARGET = GL_TEXTURE_2D;
++#else
++constexpr GLenum LUT_TEXTURE_TARGET = GL_TEXTURE_BUFFER;
++#endif
++
+ OpenGLState OpenGLState::cur_state;
+ 
+ OpenGLState::OpenGLState() {
+@@ -223,20 +230,20 @@ void OpenGLState::Apply() const {
+     // Texture buffer LUTs
+     if (texture_buffer_lut_lf.texture_buffer != cur_state.texture_buffer_lut_lf.texture_buffer) {
+         glActiveTexture(TextureUnits::TextureBufferLUT_LF.Enum());
+-        glBindTexture(GL_TEXTURE_BUFFER, texture_buffer_lut_lf.texture_buffer);
++        glBindTexture(LUT_TEXTURE_TARGET, texture_buffer_lut_lf.texture_buffer);
+     }
+ 
+     // Texture buffer LUTs
+     if (texture_buffer_lut_rg.texture_buffer != cur_state.texture_buffer_lut_rg.texture_buffer) {
+         glActiveTexture(TextureUnits::TextureBufferLUT_RG.Enum());
+-        glBindTexture(GL_TEXTURE_BUFFER, texture_buffer_lut_rg.texture_buffer);
++        glBindTexture(LUT_TEXTURE_TARGET, texture_buffer_lut_rg.texture_buffer);
+     }
+ 
+     // Texture buffer LUTs
+     if (texture_buffer_lut_rgba.texture_buffer !=
+         cur_state.texture_buffer_lut_rgba.texture_buffer) {
+         glActiveTexture(TextureUnits::TextureBufferLUT_RGBA.Enum());
+-        glBindTexture(GL_TEXTURE_BUFFER, texture_buffer_lut_rgba.texture_buffer);
++        glBindTexture(LUT_TEXTURE_TARGET, texture_buffer_lut_rgba.texture_buffer);
+     }
+ 
+     // Color buffer
+diff --git a/src/video_core/renderer_opengl/gl_stream_buffer.cpp b/src/video_core/renderer_opengl/gl_stream_buffer.cpp
+index 440815e08..d0d71ced3 100644
+--- a/src/video_core/renderer_opengl/gl_stream_buffer.cpp
++++ b/src/video_core/renderer_opengl/gl_stream_buffer.cpp
+@@ -15,7 +15,8 @@ namespace OpenGL {
+ 
+ #if defined(__EMSCRIPTEN__)
+ static GLenum FixupTarget(GLenum target) {
+-    return target == GL_TEXTURE_BUFFER ? GL_ARRAY_BUFFER : target;
++    // Not one that OpenGLState keeps track of, as it wouldn't know to bind its buffer again.
++    return target == GL_TEXTURE_BUFFER ? GL_COPY_WRITE_BUFFER : target;
+ }
+ #endif
+ 
+@@ -128,7 +129,8 @@ std::tuple<u8*, GLintptr, bool> OGLStreamBuffer::Map(GLsizeiptr size, GLintptr a
+ void OGLStreamBuffer::Unmap(GLsizeiptr size) {
+     ASSERT(size <= mapped_size);
+ #if defined(__EMSCRIPTEN__)
+-    if (size > 0) {
++    // Shaders can't read from a buffer. What's for them is copied to textures from the shadow.
++    if (size > 0 && gl_target != GL_COPY_WRITE_BUFFER) {
+         glBindBuffer(gl_target, gl_buffer.handle);
+         glBufferSubData(gl_target, buffer_pos, size, shadow.data() + buffer_pos);
+     }
+diff --git a/src/video_core/shader/generator/glsl_fs_shader_gen.cpp b/src/video_core/shader/generator/glsl_fs_shader_gen.cpp
+index 4007d02cd..8df45cb87 100644
+--- a/src/video_core/shader/generator/glsl_fs_shader_gen.cpp
++++ b/src/video_core/shader/generator/glsl_fs_shader_gen.cpp
+@@ -1340,10 +1340,11 @@ void FragmentModule::DefineBindingsGL() {
+     // Uniform and texture buffers
+     out += FSUniformBlockDef;
+ #if defined(__EMSCRIPTEN__)
+-    out += "uniform sampler2D texture_buffer_lut_lf;\n";
+-    out += "uniform sampler2D texture_buffer_lut_rg;\n";
+-    out += "uniform sampler2D texture_buffer_lut_rgba;\n";
+-    out += "#define texelFetchBuf(s, i) texelFetch((s), ivec2((i), 0), 0)\n";
++    // In rows of 256 entries, as the rasterizer uploads them.
++    out += "uniform highp sampler2D texture_buffer_lut_lf;\n";
++    out += "uniform highp sampler2D texture_buffer_lut_rg;\n";
++    out += "uniform highp sampler2D texture_buffer_lut_rgba;\n";
++    out += "#define texelFetchBuf(s, i) texelFetch((s), ivec2((i) & 255, (i) >> 8), 0)\n";
+     out += "float fma(float a, float b, float c) { return a * b + c; }\n";
+     out += "vec2 fma(vec2 a, vec2 b, vec2 c) { return a * b + c; }\n";
+     out += "vec3 fma(vec3 a, vec3 b, vec3 c) { return a * b + c; }\n";
+@@ -1467,6 +1468,13 @@ bool AreQuaternionsOpposite(vec4 qa, vec4 qb) {
+ }
+ 
+ void FragmentModule::DefineShadowHelpers() {
++#if defined(__EMSCRIPTEN__)
++    // The rasterizer leaves shadow maps undrawn, so nothing is in shadow.
++    out += "vec4 shadowTexture(vec2 uv, float w) { return vec4(1.0); }\n";
++    out += "vec4 shadowTextureCube(vec2 uv, float w) { return vec4(1.0); }\n";
++    return;
++#endif
++
+     if (config.framebuffer.shadow_rendering) {
+         out += R"(
+ uint EncodeShadow(uvec2 pixel) {
+diff --git a/src/video_core/shader/generator/glsl_shader_decompiler.cpp b/src/video_core/shader/generator/glsl_shader_decompiler.cpp
+index eca35131b..808ed4305 100644
+--- a/src/video_core/shader/generator/glsl_shader_decompiler.cpp
++++ b/src/video_core/shader/generator/glsl_shader_decompiler.cpp
+@@ -860,6 +860,8 @@ private:
+         shader.AddLine("bool exec_shader() {{");
+         ++shader.scope;
+         CallSubroutine(GetSubroutine(main_offset, PROGRAM_END));
++        // Not every program ends in a way that returns, which GLSL ES insists on.
++        shader.AddLine("return true;");
+         --shader.scope;
+         shader.AddLine("}}\n");
+ 
+diff --git a/src/video_core/shader/generator/glsl_shader_gen.cpp b/src/video_core/shader/generator/glsl_shader_gen.cpp
+index a73b2c821..482843a37 100644
+--- a/src/video_core/shader/generator/glsl_shader_gen.cpp
++++ b/src/video_core/shader/generator/glsl_shader_gen.cpp
+@@ -260,6 +260,14 @@ std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& c
+         }
+ 
+         out += "    normquat = GetVertexQuaternion();\n";
++#if defined(__EMSCRIPTEN__)
++        // Q and -Q are the same rotation, but between them lies another. The console has a
++        // triangle's match, which takes a geometry shader. Picking the same one of the two for
++        // every vertex does too, but for rotations of about half a turn.
++        out += "    if (normquat.w < 0.0) {\n";
++        out += "        normquat = -normquat;\n";
++        out += "    }\n";
++#endif
+         out += "    vec4 vtx_color = vec4(" + semantic(VSOutputAttributes::COLOR_R) + ", " +
+                semantic(VSOutputAttributes::COLOR_G) + ", " +
+                semantic(VSOutputAttributes::COLOR_B) + ", " +

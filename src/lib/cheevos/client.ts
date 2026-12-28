@@ -1,11 +1,13 @@
-import { loadRcheevos, takeJSON, takeString, withStrings, type RcModule } from '@/lib/cheevos/module';
 import {
-    CoreMemory, flattenDescriptors, parseCoreMemoryMap, syntheticMemoryMap, type MemoryInfoFn,
+    CoreMemory, flattenDescriptors, parseCoreMemoryMap, syntheticMemoryMap, type MemoryInfoFn, type MemoryReadFn,
 } from '@/lib/cheevos/memory';
+import { loadRcheevos, takeJSON, takeString, withStrings, type RcModule } from '@/lib/cheevos/module';
 import {
     RA_BUCKET, RA_CATEGORY_CORE, RA_GROUPING_LOCK_STATE, RC_EXPIRED_TOKEN, RC_INVALID_CREDENTIALS,
     isWarningAchievement, type RAAchievementBucket, type RAEvent, type RAGame, type RAUser,
 } from '@/lib/cheevos/types';
+import type { FileContents, GameFile } from '@/lib/discs/disc-set';
+import { once } from '@/lib/utils';
 
 /** Same-origin pass-through to retroachievements.org/dorequest.php (see
  *  src/app/api/retroachievements/route.ts) — the Connect API sends no CORS
@@ -21,10 +23,11 @@ interface CompletionResult { result: number; error: string | null }
 /** Where rcheevos gets the running game's memory from. */
 export interface MemorySource {
     heap: () => Uint8Array;
+    /** Tried before `heap`, where the core keeps a steadier copy of its memory. */
+    read?: MemoryReadFn;
     info: MemoryInfoFn;
-    /** The core's registered memory map (raw export string), or null when
-     *  the core wasn't built with the export. */
-    memoryMap: () => string | null;
+    /** The memory map the core registered (raw export string), or "" when it didn't. */
+    memoryMap: () => string;
     libretroName: string;
     consoleId: number;
     bootName: string;
@@ -39,12 +42,13 @@ type ReadMode = 'uninitialized' | 'dummy' | 'real' | 'unavailable';
  */
 class CheevosClient {
     private mod: RcModule | null = null;
-    private initPromise: Promise<RcModule> | null = null;
     private completions = new Map<number, (r: CompletionResult) => void>();
     private nextReqId = 1;
 
-    private files = new Map<string, Uint8Array>();
-    private handles = new Map<number, { data: Uint8Array; pos: number }>();
+    /** Files the hasher may open, keyed by the path rcheevos will ask for. See withFiles. */
+    private files = new Map<string, FileContents>();
+    private filesFree: Promise<unknown> = Promise.resolve();
+    private handles = new Map<number, { data: FileContents; pos: number }>();
     private nextHandle = 1;
 
     private memorySource: MemorySource | null = null;
@@ -56,16 +60,14 @@ class CheevosClient {
     private userAgentClause = '';
 
     /** Load and initialise the wasm module (idempotent). */
-    init(): Promise<RcModule> {
-        this.initPromise ??= loadRcheevos().then(mod => {
-            this.installHooks(mod);
-            if (!mod._rcw_init(LOG_LEVEL_INFO)) throw new Error('rc_client_create failed');
-            this.userAgentClause = takeString(mod, mod._rcw_user_agent_clause()) ?? '';
-            this.mod = mod;
-            return mod;
-        }).catch(e => { this.initPromise = null; throw e; });
-        return this.initPromise;
-    }
+    readonly init = once(async (): Promise<RcModule> => {
+        const mod = await loadRcheevos();
+        this.installHooks(mod);
+        if (!mod._rcw_init(LOG_LEVEL_INFO)) throw new Error('rc_client_create failed');
+        this.userAgentClause = takeString(mod, mod._rcw_user_agent_clause()) ?? '';
+        this.mod = mod;
+        return mod;
+    });
 
     get ready(): boolean { return this.mod !== null; }
 
@@ -104,24 +106,22 @@ class CheevosClient {
 
     setHardcore(enabled: boolean): void { this.mod?._rcw_set_hardcore(enabled ? 1 : 0); }
 
-    /** Files the hasher may open, keyed by the path rcheevos will ask for. */
-    setFiles(files: Array<{ name: string; bytes: Uint8Array }>): void {
-        this.files = new Map(files.map(f => ['/' + f.name, f.bytes]));
-    }
-
     /**
      * Identify the game from its files and start a session. Resolves with the
      * rc_client result; RC_NO_GAME_LOADED means RA doesn't know the hash.
      */
-    async loadGame(consoleId: number, bootPath: string, source: MemorySource): Promise<CompletionResult> {
+    async loadGame(
+        consoleId: number, bootPath: string, files: GameFile[], source: MemorySource,
+    ): Promise<CompletionResult> {
         const mod = await this.init();
         this.memorySource = source;
-        this.memory = new CoreMemory(source.heap);
+        this.memory = new CoreMemory(source.heap, source.read);
         this.readMode = 'uninitialized';
-        this.loading = true;
         try {
-            const res = await this.request(id => withStrings(mod, [bootPath],
-                p => mod._rcw_identify_and_load_game(consoleId, p, id)));
+            const res = await this.identify(consoleId, bootPath, files, (path, id) => {
+                this.loading = true;
+                mod._rcw_identify_and_load_game(consoleId, path, id);
+            });
             // readMode is advanced by readMemory() during the load; TS can't see that.
             if (res.result === 0 && (this.readMode as ReadMode) !== 'real') {
                 // Mirrors RetroArch: cores like mupen64plus expose memory only
@@ -138,15 +138,52 @@ class CheevosClient {
         }
     }
 
-    async changeMedia(path: string): Promise<CompletionResult> {
+    async changeMedia(consoleId: number, path: string, files: GameFile[]): Promise<CompletionResult> {
         const mod = await this.init();
-        return this.request(id => withStrings(mod, [path], p => mod._rcw_change_media(p, id)));
+        return this.identify(consoleId, path, files, (p, id) => mod._rcw_change_media(p, id));
     }
 
-    /** Hash files (registered with setFiles) the way RetroArch identifies them. */
-    async generateHash(consoleId: number, path: string): Promise<string | null> {
+    /** Hash a game's files the way RetroArch identifies them. */
+    generateHash(consoleId: number, path: string, files: GameFile[]): Promise<string | null> {
+        return this.withFiles(files, () => this.hash(consoleId, path));
+    }
+
+    /** Start an rc_client request that hashes `path` itself, there and then, and wait for its result. */
+    private async identify(
+        consoleId: number, path: string, files: GameFile[], start: (path: number, id: number) => void,
+    ): Promise<CompletionResult> {
+        const { result } = await this.withFiles(files, async () => {
+            const mod = await this.init();
+            // It can't wait for a big disc to be read, so have what it will read in memory.
+            if (files.some(f => f.bytes.load)) await this.hash(consoleId, path);
+            return { result: this.request(id => withStrings(mod, [path], p => start(p, id))) };
+        });
+        return result;
+    }
+
+    /** Let the hasher open `files` during `run`. One set at a time: the others wait their turn. */
+    private withFiles<T>(files: GameFile[], run: () => Promise<T>): Promise<T> {
+        const turn = this.filesFree.then(async () => {
+            this.files = new Map(files.map(f => ['/' + f.name, f.bytes]));
+            try {
+                return await run();
+            } finally {
+                this.files.clear();
+                for (const { bytes } of files) bytes.release?.();
+            }
+        });
+        this.filesFree = turn.catch(() => { /* its caller's to handle */ });
+        return turn;
+    }
+
+    private async hash(consoleId: number, path: string): Promise<string | null> {
         const mod = await this.init();
-        return takeString(mod, withStrings(mod, [path], p => mod._rcw_generate_hash(consoleId, p)));
+        for (;;) {
+            const hash = takeString(mod, withStrings(mod, [path], p => mod._rcw_generate_hash(consoleId, p)));
+            // Little of a big disc is in memory. When this needed more, it's a hash of the gaps: go again with them filled.
+            const loaded = await Promise.all([...this.files.values()].map(f => f.load?.()));
+            if (!loaded.includes(true)) return hash;
+        }
     }
 
     unloadGame(): void {
@@ -154,8 +191,6 @@ class CheevosClient {
         this.memorySource = null;
         this.memory = null;
         this.readMode = 'uninitialized';
-        this.files.clear();
-        this.handles.clear();
     }
 
     isGameLoaded(): boolean { return !!this.mod?._rcw_is_game_loaded(); }
@@ -275,9 +310,9 @@ class CheevosClient {
         if (!mod || !src || !this.memory) return false;
 
         // Prefer the map the core itself registered — exactly what RetroArch's
-        // own achievements code uses. Cores built before the export (or that
-        // register no map) fall back to per-core maps / plain RAM blocks.
-        const coreMap = parseCoreMemoryMap(src.memoryMap() ?? '');
+        // own achievements code uses. Cores that register none fall back to
+        // per-core maps / plain RAM blocks.
+        const coreMap = parseCoreMemoryMap(src.memoryMap());
         const descriptors = coreMap.length
             ? coreMap
             : syntheticMemoryMap(src.libretroName, src.bootName, src.info);
@@ -356,7 +391,7 @@ class CheevosClient {
         } finally { mod._free(ptr); }
     }
 
-    private resolvePath(path: string): Uint8Array | undefined {
+    private resolvePath(path: string): FileContents | undefined {
         const direct = this.files.get(path);
         if (direct) return direct;
         // cue/m3u entries can differ in case or use a directory prefix.

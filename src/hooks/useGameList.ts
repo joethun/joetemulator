@@ -1,39 +1,43 @@
-import { useMemo } from 'react';
-import { Game } from '@/types';
-import { getSystemCategory } from '@/lib/constants';
+import { gameSaveName } from '@/lib/library/game';
+import { getSystemCategory } from '@/lib/systems';
+import { groupBy } from '@/lib/utils';
+import type { Game } from '@/types';
 
-export function useGameList(
-    games: Game[],
-    uploads: Record<number, Game>,
-    searchQuery: string
-) {
-    return useMemo(() => {
-        const ids = new Set(games.map(g => g.id));
-        const all = [
-            ...games,
-            ...Object.values(uploads).filter(u => !ids.has(u.id)),
-        ].map(g => ({ g, cat: getSystemCategory(g.core) }));
+export interface GameList {
+    /** Games in the library, including in-flight uploads. */
+    total: number;
+    /** Games matching the search. */
+    count: number;
+    groups: { title: string; games: Game[] }[];
+}
 
-        const q = searchQuery.trim().toLowerCase();
-        const filtered = q
-            ? all.filter(({ g, cat }) =>
-                g.title.toLowerCase().includes(q) ||
-                g.genre.toLowerCase().includes(q) ||
-                cat.toLowerCase().includes(q))
-            : all;
-
-        filtered.sort((a, b) =>
-            a.cat.localeCompare(b.cat) ||
-            a.g.genre.localeCompare(b.g.genre) ||
-            a.g.title.localeCompare(b.g.title)
+/** The library with each game's category, sorted. */
+function sortGames(games: Game[], uploads: Record<number, Game>) {
+    const ids = new Set(games.map(g => g.id));
+    return [...games, ...Object.values(uploads).filter(u => !ids.has(u.id))]
+        .map(game => ({ game, category: getSystemCategory(game.core) }))
+        .sort((a, b) =>
+            a.category.localeCompare(b.category) ||
+            a.game.genre.localeCompare(b.game.genre) ||
+            a.game.title.localeCompare(b.game.title)
         );
+}
 
-        const groups: Record<string, Game[]> = {};
-        for (const { g, cat } of filtered) {
-            const key = cat === 'Other' ? g.genre : `${cat} ${g.genre}`;
-            (groups[key] ??= []).push(g);
-        }
+/** The library grouped by system, sorted, and narrowed to the search. */
+export function useGameList(games: Game[], uploads: Record<number, Game>, searchQuery: string): GameList {
+    // Apart from the search, so typing only filters.
+    const sorted = sortGames(games, uploads);
 
-        return { total: all.length, count: filtered.length, groupedGames: groups };
-    }, [games, uploads, searchQuery]);
+    const q = searchQuery.trim().toLowerCase();
+    const matches = q
+        ? sorted.filter(({ game, category }) =>
+            [game.title, gameSaveName(game), game.genre, category].some(text => text.toLowerCase().includes(q)))
+        : sorted;
+    const groups = groupBy(matches, ({ game, category }) => (category === 'Other' ? game.genre : `${category} ${game.genre}`));
+
+    return {
+        total: sorted.length,
+        count: matches.length,
+        groups: Array.from(groups, ([title, items]) => ({ title, games: items.map(m => m.game) })),
+    };
 }

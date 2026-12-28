@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from 'react';
+import type { RAAchievement, RAGame, RATracker, RAUser } from '@/lib/cheevos/types';
 import {
     getStringRecordEntry, isObject, loadJSON, removeKey, saveJSON, setStringRecordEntry,
-} from '@/lib/local-storage';
-import type { RAAchievement, RAGame, RATracker, RAUser } from '@/lib/cheevos/types';
+} from '@/lib/storage/local-storage';
+import { createListeners } from '@/lib/utils';
 
 // ─── Credentials ─────────────────────────────────────────────────────────────
 // Only the username + API token rc_client returns on login are kept, the same
@@ -69,7 +70,7 @@ export interface CheevosToast {
     achievementId?: number;
 }
 
-export interface CheevosState {
+interface CheevosState {
     user: RAUser | null;
     status: CheevosStatus;
     message: string | null;
@@ -90,7 +91,7 @@ const INITIAL: CheevosState = {
 };
 
 let state: CheevosState = INITIAL;
-const listeners = new Set<() => void>();
+const { subscribe, emit } = createListeners();
 let nextToastId = 1;
 
 export const getCheevosState = (): CheevosState => state;
@@ -98,7 +99,7 @@ export const getCheevosState = (): CheevosState => state;
 export function patchCheevosState(patch: Partial<CheevosState> | ((s: CheevosState) => Partial<CheevosState>)): void {
     const p = typeof patch === 'function' ? patch(state) : patch;
     state = { ...state, ...p };
-    listeners.forEach(l => l());
+    emit();
 }
 
 /** Hardcore restrictions apply: requested and the game has (or may have)
@@ -123,17 +124,12 @@ export const pushHardcoreToast = (description: string): void =>
 export const dismissCheevosToast = (id: number): void =>
     patchCheevosState(s => ({ toasts: s.toasts.filter(t => t.id !== id) }));
 
-const subscribe = (cb: () => void) => {
-    listeners.add(cb);
-    return () => { listeners.delete(cb); };
-};
-
 export function useCheevos(): CheevosState {
-    return useSyncExternalStore(subscribe, getCheevosState, () => INITIAL);
+    return useSyncExternalStore(subscribe, getCheevosState);
 }
 
 /** Subscribe to one derived value, re-rendering only when it changes — the
  *  store also updates on every tracker tick, toast and progress change. */
 export function useCheevosSelector<T>(select: (s: CheevosState) => T): T {
-    return useSyncExternalStore(subscribe, () => select(state), () => select(INITIAL));
+    return useSyncExternalStore(subscribe, () => select(state));
 }
