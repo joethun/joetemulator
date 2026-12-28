@@ -117,6 +117,16 @@ const WIDE_SPINE = 0.11;
 /** A scan of a spine, once it's loaded: its width over its length, and whether it lies on its side. */
 interface Scan { src: string; ratio: number; lying: boolean }
 
+/** About how long scans of spines get, in pixels. Only a few have more. */
+const SPINE_LENGTH = 2160;
+
+/**
+ * How wide to ask for the scan of a spine in the viewer, with all it has to see. That goes by its shape: Netlify,
+ * which sizes the images, refuses one that would come out at over 67 million pixels, even though it never makes one
+ * bigger than it is. At FULL_SIZE's width, one that stands up would be 50,000 pixels tall.
+ */
+const sharpSpine = ({ ratio, lying }: Scan) => `${Math.ceil(SPINE_LENGTH * (lying ? 1 : ratio))}px`;
+
 /** How much of a jewel case's side its spine takes up. Others are covered from edge to edge. */
 const JEWEL_SPINE = 0.86;
 const spineWidth = (kind: BoxKind) => (kind.hinge ? JEWEL_SPINE : 1);
@@ -230,12 +240,14 @@ function SolidBox({ ref: outerRef, game, cover, sizes, raised, place = 'tile', o
                                     src={spineSrc}
                                     alt=""
                                     fill
-                                    // Its length, as it may be lying on its side.
-                                    sizes={place === 'view' ? FULL_SIZE : '320px'}
+                                    // Its length, as it may be lying on its side. In the viewer, a sharper one takes its place.
+                                    sizes={place === 'view' && loaded ? sharpSpine(loaded) : '320px'}
                                     fetchPriority="low"
                                     draggable={false}
-                                    onLoad={({ currentTarget: { naturalWidth: w, naturalHeight: h } }) =>
-                                        setScan({ src: spineSrc, ratio: Math.min(w, h) / Math.max(w, h), lying: w > h })}
+                                    onLoad={({ currentTarget: { naturalWidth: w, naturalHeight: h } }) => {
+                                        // Not again for the sharper one, whose size goes by this.
+                                        if (!loaded) setScan({ src: spineSrc, ratio: Math.min(w, h) / Math.max(w, h), lying: w > h });
+                                    }}
                                     onError={ownSpine.src ? ownSpine.onError : () => fail(spineSrc)}
                                     style={{ objectFit: ownSpine.src && isOff(stretch) ? 'cover' : 'fill' }}
                                 />
