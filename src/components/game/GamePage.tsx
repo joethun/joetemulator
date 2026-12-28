@@ -121,14 +121,14 @@ export function GamePage({ game, tab, onTab, onBack, onPlay, onEdit, onDelete }:
 
                         {active === 'achievements' && (
                             // Rows light up a little wider than their text; the margin leaves them room.
-                            <div className="md:overflow-y-auto min-h-0 pb-2 -mx-2 px-2">
+                            <div className="md:scroll-y min-h-0 pb-2 -mx-2 px-2">
                                 <GameAchievementsPanel key={game.id} game={game} />
                             </div>
                         )}
 
                         {active === 'details' && (
                             // Padded so the ring Tab draws isn't cut off at the edges.
-                            <div className="md:overflow-y-auto min-h-0 max-w-2xl -mx-1 px-1 pb-1">
+                            <div className="md:scroll-y min-h-0 max-w-2xl -mx-1 px-1 pb-1">
                                 <dl className="grid grid-cols-[auto_1fr] gap-x-8 gap-y-3 mb-8 text-[15px]">
                                     <dt className="text-subtle">System</dt>
                                     <dd>{game.genre}</dd>

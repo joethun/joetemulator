@@ -73,7 +73,7 @@ export function SaveStatesPanel({ gameName, onLoad, loadLabel = 'Load', initialT
                 <Button onClick={() => void handleImport()} data-pad-nodefault className="shrink-0">import</Button>
             </div>
 
-            <div className="flex-1 overflow-y-auto min-h-0">
+            <div className="flex-1 scroll-y min-h-0">
                 <div className="flex flex-col min-w-0 h-full" style={{ minHeight: '240px' }}>
                     {!shown ? null : shown.length === 0 ? (
                         <EmptyState icon={KIND_UI[tab].icon} title={KIND_UI[tab].emptyTitle} text={KIND_UI[tab].emptyText} />

@@ -129,7 +129,7 @@ export function GameMenu({
         ),
         achievements: () => (
             // Rows light up a little wider than their text; the margin leaves them room.
-            <div className="min-h-0 overflow-y-auto -mx-2 px-2 pb-5 md:pb-7">
+            <div className="min-h-0 scroll-y -mx-2 px-2 pb-5 md:pb-7">
                 <AchievementsPanel focusId={focusAchievementId} />
             </div>
         ),

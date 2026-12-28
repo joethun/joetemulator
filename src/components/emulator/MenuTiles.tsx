@@ -31,7 +31,7 @@ export function MenuTiles({ gameName, system, statesEnabled, canLoadState, onRes
 
     return (
         // Room for the ring around the one with the focus, which would be cut off at the edges.
-        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2 -m-1 px-1 pt-1 pb-6 md:pb-8">
+        <div className="flex-1 min-h-0 scroll-y flex flex-col gap-2 -m-1 px-1 pt-1 pb-6 md:pb-8">
             <div className="flex-[2] min-h-24 flex gap-2">
                 <Tile big icon={Play} label="resume" onClick={onResume} main />
                 {statesEnabled && canLoadState && (

@@ -113,7 +113,7 @@ export function ModalHeader({ title, eyebrow, subtitle, id }: ModalHeaderProps) 
 
 /** The scrolling middle of a panel. It starts a little above its content, so the ring around a focused first item isn't cut off. */
 export function ModalBody({ children }: { children: React.ReactNode }) {
-    return <div className="flex-1 min-h-0 overflow-y-auto -mt-2 pt-2 px-6 sm:px-8 pb-6">{children}</div>;
+    return <div className="flex-1 min-h-0 scroll-y -mt-2 pt-2 px-6 sm:px-8 pb-6">{children}</div>;
 }
 
 interface ModalFooterProps {

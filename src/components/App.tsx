@@ -116,7 +116,8 @@ export function App() {
 
             <div
                 // The library scrolls with the window; a game's page fits the screen on desktop.
-                className={`min-h-dvh flex flex-col bg-page text-fg ${openGame ? 'md:h-dvh md:overflow-hidden' : ''}`}
+                // Clipped, or what slides in would make the page wider than a phone's screen.
+                className={`min-h-dvh flex flex-col overflow-x-clip bg-page text-fg ${openGame ? 'md:h-dvh md:overflow-hidden' : ''}`}
                 {...drop.props}
             >
                 {openGame ? (
@@ -153,9 +154,10 @@ export function App() {
                                 ? <LibraryHub {...list} games={games} searchQuery={search} onOpen={openTile} onPlay={play} onAddGame={chooseFiles} />
                                 : <SettingsPage section={hub.section} onSection={hub.showSettings} />}
                         </main>
-                        {hub.view === 'library' && <AppBar onAddGame={chooseFiles} />}
                     </div>
                 )}
+                {/* Not in the screen that slides in: while it moves, the bar would be fixed to it instead of the window. */}
+                {inLibrary && <AppBar onAddGame={chooseFiles} />}
             </div>
 
             {openGame && openGame.id === duck.picked && <DuckVisit onDone={duck.done} />}

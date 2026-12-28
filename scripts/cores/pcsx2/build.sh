@@ -11,8 +11,9 @@
 # Money, get their VU code compiled too, only where it's worth it, and VU0 runs a
 # program in one go while VIF0 waits for it. Waits for the clock are skipped. A save
 # state is compressed while the game goes on. A VU register minus itself is 0, as on
-# the console, where Hitman's picture stood still. No BIOS is included: the app asks
-# for the user's own.
+# the console, where Hitman's picture stood still. A target cleared while it's being
+# drawn to is cleared before the next draw, not after it, which left Dark Cloud's intro
+# black. No BIOS is included: the app asks for the user's own.
 #
 # Usage: scripts/cores/pcsx2/build.sh
 #
@@ -21,7 +22,7 @@
 set -euo pipefail
 
 TST_REPO=https://github.com/TabStationToo/TabStationToo.git
-TST_REF=d76ba9ff3e94093e6982408f08329b40cb553141
+TST_REF=f68725cc22bdac6b56483e756e1bc527b6b0d17e
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WORK="${WORK:-$HERE/.build}"

@@ -1,8 +1,8 @@
 diff --git a/pcsx2-headless/Main.cpp b/pcsx2-headless/Main.cpp
-index 853f8c0..6185fab 100644
+index eca3945..b0093d5 100644
 --- a/pcsx2-headless/Main.cpp
 +++ b/pcsx2-headless/Main.cpp
-@@ -364,11 +364,19 @@ static bool ParseCommandLineArgs(int argc, char* argv[])
+@@ -365,11 +365,19 @@ static bool ParseCommandLineArgs(int argc, char* argv[])
  			VU1Jit::SetLockstep(true);
  			s_vu1jit_report = true;
  		}
@@ -22,7 +22,7 @@ index 853f8c0..6185fab 100644
  		else if (arg == "-vu0jit-slices" && has_value)
  			VU1Jit::g_vu0_slices = StringUtil::FromChars<int>(argv[++i]).value_or(1) != 0;
  		else if (arg == "-vu1jit-stats" && has_value)
-@@ -502,8 +510,8 @@ static bool ParseCommandLineArgs(int argc, char* argv[])
+@@ -511,8 +519,8 @@ static bool ParseCommandLineArgs(int argc, char* argv[])
  								 "  -jit-compile-stats prints, every VSYNCS vsyncs and at the end, the JITs' compile time: the total and\n"
  								 "         the largest in one vsync, for the EE and IOP JITs (EE thread) and for all JITs.\n");
  #ifdef __EMSCRIPTEN__
@@ -33,7 +33,7 @@ index 853f8c0..6185fab 100644
  #endif
  			std::fprintf(stderr, "  With no disc image the BIOS boots to its menu. -frames 0 runs until stopped.\n");
  			std::fprintf(stderr, "  -elf boots a PS2 executable (always fast boot), with the disc image in the drive if one is given.\n");
-@@ -532,7 +540,11 @@ static bool ParseCommandLineArgs(int argc, char* argv[])
+@@ -541,7 +549,11 @@ static bool ParseCommandLineArgs(int argc, char* argv[])
  								 "  -vu1jit-oracle checks the timing model at every VU1 instruction the JIT's dispatcher runs.\n"
  								 "  -vu1jit-lockstep runs every VU1 program on the JIT and on the interpreter and compares them.\n"
  								 "  -vu0jit-lockstep does the same for VU0 micro programs (the VU0 JIT is on by default, off with EnableVU0=false).\n"
@@ -45,7 +45,7 @@ index 853f8c0..6185fab 100644
  								 "  -vu1jit-stats writes per-vsync VU1 statistics (runs, cycles, execute time, PATH1 hash) as CSV.\n"
  								 "  -mtvu-sync makes the EE wait for the VU thread at each check, so whole runs repeat exactly.\n");
  #endif
-@@ -712,8 +724,10 @@ void Host::OnPerformanceMetricsUpdated()
+@@ -721,8 +733,10 @@ void Host::OnPerformanceMetricsUpdated()
  		threads = "thread usage n/a";
  	}
  
@@ -59,10 +59,10 @@ index 853f8c0..6185fab 100644
  
  void Host::OnSaveStateLoading(const std::string_view filename)
 diff --git a/pcsx2-wasm/CMakeLists.txt b/pcsx2-wasm/CMakeLists.txt
-index 266fc14..f1e4ef7 100644
+index 472181e..c2c4776 100644
 --- a/pcsx2-wasm/CMakeLists.txt
 +++ b/pcsx2-wasm/CMakeLists.txt
-@@ -102,6 +102,15 @@ list(APPEND PCSX2_WASM_EXPORTS
+@@ -109,6 +109,15 @@ list(APPEND PCSX2_WASM_EXPORTS
  	_pcsx2web_ee_code_log
  	_pcsx2web_ee_code_list
  )
@@ -78,7 +78,7 @@ index 266fc14..f1e4ef7 100644
  # Audio (Main.cpp, "Audio").
  list(APPEND PCSX2_WASM_EXPORTS
  	_pcsx2web_audio_start
-@@ -130,7 +139,11 @@ target_link_options(pcsx2-wasm PRIVATE
+@@ -137,7 +146,11 @@ target_link_options(pcsx2-wasm PRIVATE
  	"-sDEFAULT_PTHREAD_STACK_SIZE=2MB"
  	"-sFORCE_FILESYSTEM=1"
  	"-sEXPORTED_FUNCTIONS=${PCSX2_WASM_EXPORTS}"
@@ -92,7 +92,7 @@ index 266fc14..f1e4ef7 100644
  	# (docs/web-port/WEBGPU-DESIGN.md §3.2). It only wraps main() and thread entry points; the
  	# pcsx2web_* exports stay synchronous. jspi-fallback.js lets the module start in browsers
 diff --git a/pcsx2-wasm/Main.cpp b/pcsx2-wasm/Main.cpp
-index 3c9ff78..ff4b17c 100644
+index 0d4c343..8760795 100644
 --- a/pcsx2-wasm/Main.cpp
 +++ b/pcsx2-wasm/Main.cpp
 @@ -67,6 +67,7 @@
@@ -103,7 +103,7 @@ index 3c9ff78..ff4b17c 100644
  #include "pcsx2/PerformanceMetrics.h"
  #include "pcsx2/SIO/Pad/Pad.h"
  #include "pcsx2/SIO/Pad/PadBase.h"
-@@ -600,32 +601,44 @@ EMSCRIPTEN_KEEPALIVE int pcsx2web_set_boot_state(const char* path)
+@@ -675,32 +676,44 @@ EMSCRIPTEN_KEEPALIVE int pcsx2web_set_boot_state(const char* path)
  	return 0;
  }
  
@@ -159,7 +159,7 @@ index 3c9ff78..ff4b17c 100644
  	});
  	return 0;
  }
-@@ -2140,6 +2153,108 @@ EMSCRIPTEN_KEEPALIVE void pcsx2web_stop(void)
+@@ -2264,6 +2277,108 @@ EMSCRIPTEN_KEEPALIVE void pcsx2web_stop(void)
  	}
  }
  
@@ -268,7 +268,7 @@ index 3c9ff78..ff4b17c 100644
  EMSCRIPTEN_KEEPALIVE int pcsx2web_state(void)
  {
  	return s_state.load(std::memory_order_acquire);
-@@ -2436,6 +2551,8 @@ void Host::PumpMessagesOnCPUThread()
+@@ -2602,6 +2717,8 @@ void Host::PumpMessagesOnCPUThread()
  	RecordPerfVsync(vsync);
  	ProcessKeyEvents();
  	RunCPUThreadQueue();
@@ -276,7 +276,34 @@ index 3c9ff78..ff4b17c 100644
 +	s_memory_watch.Publish();
  	CheckStopRequest();
  	CheckCrispRequest(true);
- 	CheckUpscaleRequest(true);
+ 	CheckWheelRequest(true);
+diff --git a/pcsx2/GS/Renderers/WebGPU/GSDeviceWebGPUHW.cpp b/pcsx2/GS/Renderers/WebGPU/GSDeviceWebGPUHW.cpp
+index ad56564..561291c 100644
+--- a/pcsx2/GS/Renderers/WebGPU/GSDeviceWebGPUHW.cpp
++++ b/pcsx2/GS/Renderers/WebGPU/GSDeviceWebGPUHW.cpp
+@@ -1291,11 +1291,21 @@ void GSDeviceWebGPU::SendHWDraw(GSHWDrawConfig& config, WGPURenderPipeline pipel
+ 	}
+ 
+ 	auto ensure_pass = [&]() {
+-		if (!m_pass || m_pass_is_present || m_pass_rt != draw_rt || m_pass_ds != draw_ds)
++		// A target of the open pass may have been cleared since the pass began. The clear is only recorded
++		// (§6.2), so a new pass has to do it before this draw: left to a later pass, it would wipe the draw.
++		auto clear_pending = [](const GSTextureWebGPU* t) { return t && t->GetState() == GSTexture::State::Cleared; };
++		if (!m_pass || m_pass_is_present || m_pass_rt != draw_rt || m_pass_ds != draw_ds || clear_pending(draw_rt) ||
++			clear_pending(draw_ds))
+ 		{
+ 			BeginAttachmentPass(draw_rt, draw_ds, stencil_clear);
+ 			stencil_clear = -1; // passes resumed after a copy keep the stencil
++			return;
+ 		}
++		// Invalidated during the pass: nothing to clear, but what is drawn now must be kept.
++		if (draw_rt)
++			draw_rt->SetState(GSTexture::State::Dirty);
++		if (draw_ds)
++			draw_ds->SetState(GSTexture::State::Dirty);
+ 	};
+ 
+ 	if (full_barrier && config.drawlist && !config.drawlist->empty())
 diff --git a/pcsx2/SaveState.cpp b/pcsx2/SaveState.cpp
 index 239737c..3ad0515 100644
 --- a/pcsx2/SaveState.cpp
@@ -326,10 +353,10 @@ index 239737c..3ad0515 100644
  }
  
 diff --git a/pcsx2/VMManager.cpp b/pcsx2/VMManager.cpp
-index 1c41b05..1228eaf 100644
+index 7f38f6b..34bf2b7 100644
 --- a/pcsx2/VMManager.cpp
 +++ b/pcsx2/VMManager.cpp
-@@ -2800,12 +2800,13 @@ void VMManager::UpdateCPUImplementations()
+@@ -2816,12 +2816,13 @@ void VMManager::UpdateCPUImplementations()
  	// VU0 micro mode on the same JIT (pcsx2/wasm/VU0Jit.h), on the EE thread.
  	if (EmuConfig.Cpu.Recompiler.EnableVU0)
  		CpuVU0 = &CpuWasmVU0;
@@ -348,7 +375,7 @@ index 1c41b05..1228eaf 100644
  	CpuVU1 = &CpuIntVU1;
  #endif
 diff --git a/pcsx2/VU0.cpp b/pcsx2/VU0.cpp
-index eed821b..43995ba 100644
+index 1627da0..4c8f16b 100644
 --- a/pcsx2/VU0.cpp
 +++ b/pcsx2/VU0.cpp
 @@ -48,6 +48,11 @@ __fi void _vu0run(bool breakOnMbit, bool addCycles, bool sync_only) {
@@ -363,7 +390,7 @@ index eed821b..43995ba 100644
  	//VU0 is ahead of the EE and M-Bit is already encountered, so no need to wait for it, just catch up the EE
  	if ((VU0.flags & VUFLAG_MFLAGSET) && breakOnMbit && (s64)(cpuRegs.cycle - VU0.cycle) <= 0)
  	{
-@@ -94,6 +99,7 @@ void vu0Sync()		   { _vu0run(0, 0, 1); } // Runs VU0 until it catches up
+@@ -96,6 +101,7 @@ void vu0Sync()		   { _vu0run(0, 0, 1); } // Runs VU0 until it catches up
  static __fi void _vu0SyncFinish(bool interlocked)
  {
  #ifdef ARCH_WASM
@@ -426,7 +453,7 @@ index 800f0ad..c5ef3fd 100644
  	if (!FreezeTag("vuMicroRegs"))
  		return false;
 diff --git a/pcsx2/VUops.cpp b/pcsx2/VUops.cpp
-index cb0a236..96ce27b 100644
+index 9330273..5129ba4 100644
 --- a/pcsx2/VUops.cpp
 +++ b/pcsx2/VUops.cpp
 @@ -7,6 +7,7 @@
@@ -437,7 +464,7 @@ index cb0a236..96ce27b 100644
  #include "wasm/VU1JitHooks.h"
  #endif
  
-@@ -608,9 +609,20 @@ static __fi float _vuOpSUB(u32 fs, u32 ft)
+@@ -612,9 +613,20 @@ static __fi float _vuOpSUB(u32 fs, u32 ft)
  	return vuDouble(fs) - vuDouble(ft);
  }
  
@@ -459,7 +486,7 @@ index cb0a236..96ce27b 100644
  }
  
  static __fi void vuSUBbc(VURegs* VU, u32 bc)
-@@ -627,7 +639,10 @@ static __fi void _vuSUBw(VURegs* VU) { vuSUBbc(VU, VU->VF[_Ft_].i.w); }
+@@ -631,7 +643,10 @@ static __fi void _vuSUBw(VURegs* VU) { vuSUBbc(VU, VU->VF[_Ft_].i.w); }
  
  static __fi void _vuSUBA(VURegs* VU)
  {
@@ -471,7 +498,7 @@ index cb0a236..96ce27b 100644
  }
  
  static __fi void vuSUBAbc(VURegs* VU, u32 bc)
-@@ -1142,6 +1157,8 @@ __fi u32* GET_VU_MEM(VURegs* VU, u32 addr) // non-static, also used by sVU for n
+@@ -1146,6 +1161,8 @@ __fi u32* GET_VU_MEM(VURegs* VU, u32 addr) // non-static, also used by sVU for n
  	else if (addr & 0x4000)
  	{
  #ifdef ARCH_WASM
@@ -480,7 +507,7 @@ index cb0a236..96ce27b 100644
  		// With MTVU this interpreter runs VU1 on the VU thread: let it finish before VU0 (micro or macro mode, on the
  		// EE thread) touches VU1's registers, as microVU0 does with waitMTVU.
  		if (THREAD_VU1)
-@@ -1890,6 +1907,11 @@ void _vuXGKICKTransfer(s32 cycles, bool flush)
+@@ -1894,6 +1911,11 @@ void _vuXGKICKTransfer(s32 cycles, bool flush)
  		}
  		else
  		{
@@ -634,7 +661,7 @@ index eeaeaaf..34e6898 100644
  		CPU_SET_DMASTALL(DMAC_MFIFO_VIF, true);
  		return;
 diff --git a/pcsx2/Vif_Dma.h b/pcsx2/Vif_Dma.h
-index 0363bc6..72dcc6a 100644
+index 4bd1306..894d90a 100644
 --- a/pcsx2/Vif_Dma.h
 +++ b/pcsx2/Vif_Dma.h
 @@ -122,6 +122,9 @@ extern void vif0Reset();
@@ -648,38 +675,10 @@ index 0363bc6..72dcc6a 100644
  
  typedef int FnType_VifCmdHandler(int pass, const u32 *data);
 diff --git a/pcsx2/wasm/EEJit.cpp b/pcsx2/wasm/EEJit.cpp
-index fe97ee5..5c8ece6 100644
+index 0202040..49a8741 100644
 --- a/pcsx2/wasm/EEJit.cpp
 +++ b/pcsx2/wasm/EEJit.cpp
-@@ -54,6 +54,8 @@
- #include "common/Threading.h"
- #include "common/Timer.h"
- 
-+#include <wasm_simd128.h>
-+
- #include <algorithm>
- #include <array>
- #include <cstdio>
-@@ -212,7 +214,17 @@ namespace
- 	void CompareCode(u32* desc)
- 	{
- 		const u32* host = reinterpret_cast<const u32*>(static_cast<uptr>(desc[0]));
--		desc[2] = std::memcmp(host, &desc[3], desc[1] * 4) != 0;
-+		// (musl's memcmp() goes byte by byte.)
-+		const u32* const code = &desc[3];
-+		const u32 n = desc[1];
-+		u32 i = 0;
-+		v128_t diff = wasm_i32x4_const_splat(0);
-+		for (; i + 4 <= n; i += 4)
-+			diff = wasm_v128_or(diff, wasm_v128_xor(wasm_v128_load(host + i), wasm_v128_load(code + i)));
-+		u32 rest = 0;
-+		for (; i < n; i++)
-+			rest |= host[i] ^ code[i];
-+		desc[2] = rest != 0 || wasm_v128_any_true(diff);
- 	}
- 
- 	template <typename F>
-@@ -250,6 +262,7 @@ namespace
+@@ -600,6 +600,7 @@ namespace
  		J, JAL, JR, JALR, BEQ, BNE, BLEZ, BGTZ, BEQL, BNEL, BLEZL, BGTZL,
  		BLTZ, BGEZ, BLTZL, BGEZL, BLTZAL, BGEZAL, BLTZALL, BGEZALL,
  		BC1F, BC1T, BC1FL, BC1TL,
@@ -687,7 +686,7 @@ index fe97ee5..5c8ece6 100644
  	};
  
  	struct Decoded
-@@ -349,6 +362,7 @@ namespace
+@@ -699,6 +700,7 @@ namespace
  			{COP1::C_EQ, Kind::C_EQ}, {COP1::C_LT, Kind::C_LT}, {COP1::C_LE, Kind::C_LE}, {COP1::CVT_S, Kind::CVT_S},
  			{COP1::CVT_W, Kind::CVT_W}, {COP1::DIV_S, Kind::DIV_S},
  			{COP1::BC1F, Kind::BC1F}, {COP1::BC1T, Kind::BC1T}, {COP1::BC1FL, Kind::BC1FL}, {COP1::BC1TL, Kind::BC1TL},
@@ -695,7 +694,7 @@ index fe97ee5..5c8ece6 100644
  			{SYNC, Kind::Nop}, {PREF, Kind::Nop},
  			{J, Kind::J}, {JAL, Kind::JAL}, {JR, Kind::JR}, {JALR, Kind::JALR}, {BEQ, Kind::BEQ}, {BNE, Kind::BNE},
  			{BLEZ, Kind::BLEZ}, {BGTZ, Kind::BGTZ}, {BEQL, Kind::BEQL}, {BNEL, Kind::BNEL}, {BLEZL, Kind::BLEZL},
-@@ -366,7 +380,7 @@ namespace
+@@ -716,7 +718,7 @@ namespace
  	}
  
  	bool IsNativeBranch(Kind k) { return k >= Kind::J; }
@@ -704,7 +703,7 @@ index fe97ee5..5c8ece6 100644
  	// flagged; as calls they still behave (the PC moves when taken).
  	bool IsBranch(const Decoded& d) { return IsNativeBranch(d.kind) || (d.op->flags & IS_BRANCH); }
  
-@@ -394,6 +408,10 @@ namespace
+@@ -744,6 +746,10 @@ namespace
  	// would add (SpinSkip()), and the iteration whose branch test runs the event runs normally. Nothing else changes:
  	// the state at every branch test is the one the loop would have had (-eejit-trace hashes each of them).
  	//
@@ -715,10 +714,10 @@ index fe97ee5..5c8ece6 100644
  	// A site is a taken backward branch whose loop [target, branch + 4] has at most 32 words of register ALU ops,
  	// loads, branches and jumps (BlockCompiler::AddSpinSite()). At the site, SpinTry() runs one iteration on the
  	// interpreter (intJitExecOne()), checked instruction by instruction: ALU ops, conditional branches on GPRs and
-@@ -409,6 +427,12 @@ namespace
- 	// iteration takes the same path and leaves the same registers, and n of them only add cycles and apply that affine
- 	// map n times to each word: one write per word (by powers, SpinPower()). With -eejit-trace the n iterations run on
- 	// the interpreter instead and must end on the same words.
+@@ -762,6 +768,12 @@ namespace
+ 	//
+ 	// Waits for a DMA channel with a timeout (SpinDmaWait()): Sony's library polls D_CHCR's STR bit and counts a register
+ 	// down. Only a DMA event or a store changes D_CHCR, so n iterations take n from the counter and add their cycles.
 +	//
 +	// Loops that watch the clock (SpinClockLoop()): the iteration reads COP0 Count once, as games do that wait for a time
 +	// to pass (Hitman: Blood Money between its frames, through a function that keeps a 64-bit time in memory). What an
@@ -728,7 +727,7 @@ index fe97ee5..5c8ece6 100644
  
  	struct SpinWord
  	{
-@@ -476,6 +500,16 @@ namespace
+@@ -829,6 +841,16 @@ namespace
  		u32 code;
  	};
  
@@ -745,7 +744,7 @@ index fe97ee5..5c8ece6 100644
  	struct SpinSite
  	{
  		u32 target = 0;
-@@ -492,8 +526,16 @@ namespace
+@@ -845,10 +867,18 @@ namespace
  		std::vector<SpinSnap> snaps;
  		std::vector<SpinLoad> loads; // of words the iteration does not store
  		std::vector<SpinOutside> outside;
@@ -753,6 +752,8 @@ index fe97ee5..5c8ece6 100644
 +		bool dma_cond = false;
  		bool stores = false; // a store loop (SpinStoreLoop())
  		std::vector<SpinUpdate32> updates;
+ 		u32 dma_lw = 0; // a wait for a DMA channel (SpinDmaWait()): the index of its LW in words
+ 		u32 dma_factor = 0; // the Config factor of delta and next_bc then, 0 before they are made
 +		bool clock = false; // a clock loop (SpinClockLoop()): the Count the tried iteration read, and how far it may
 +		u32 clock_count = 0; // move for an iteration still to be the same
 +		u32 clock_max = 0;
@@ -762,7 +763,7 @@ index fe97ee5..5c8ece6 100644
  		// For each value of cpuBlockCycles (below 8) at the loop's start: the cycles one iteration adds, and
  		// cpuBlockCycles after it.
  		u32 delta[8];
-@@ -524,7 +566,7 @@ namespace
+@@ -879,7 +909,7 @@ namespace
  	std::unordered_map<u32, u32> s_spin_index; // branch PC -> s_spin_sites index
  	bool s_spin_off = false;
  	u64 s_spin_tries = 0, s_spin_hits = 0, s_spin_skips = 0, s_spin_iters = 0, s_spin_cycles = 0, s_spin_why[8] = {};
@@ -771,7 +772,7 @@ index fe97ee5..5c8ece6 100644
  
  	enum class SpinClass : u8
  	{
-@@ -534,6 +576,7 @@ namespace
+@@ -889,6 +919,7 @@ namespace
  		Store,
  		Branch, // conditional, no link
  		Jump,
@@ -779,7 +780,7 @@ index fe97ee5..5c8ece6 100644
  	};
  
  	SpinClass SpinClassOf(Kind k)
-@@ -558,9 +601,12 @@ namespace
+@@ -913,9 +944,12 @@ namespace
  				return SpinClass::Store;
  			case Kind::BEQ: case Kind::BNE: case Kind::BLEZ: case Kind::BGTZ: case Kind::BEQL: case Kind::BNEL:
  			case Kind::BLEZL: case Kind::BGTZL: case Kind::BLTZ: case Kind::BGEZ: case Kind::BLTZL: case Kind::BGEZL:
@@ -792,7 +793,7 @@ index fe97ee5..5c8ece6 100644
  			default:
  				return SpinClass::Other;
  		}
-@@ -628,6 +674,9 @@ namespace
+@@ -983,6 +1017,9 @@ namespace
  		return v == l.value;
  	}
  
@@ -802,7 +803,7 @@ index fe97ee5..5c8ece6 100644
  	bool SpinCond(Kind k, u32 code)
  	{
  		const s64 rs = cpuRegs.GPR.r[(code >> 21) & 31].SD[0], rt = cpuRegs.GPR.r[(code >> 16) & 31].SD[0];
-@@ -638,6 +687,8 @@ namespace
+@@ -993,6 +1030,8 @@ namespace
  			case Kind::BLEZ: case Kind::BLEZL: return rs <= 0;
  			case Kind::BGTZ: case Kind::BGTZL: return rs > 0;
  			case Kind::BLTZ: case Kind::BLTZL: return rs < 0;
@@ -811,7 +812,7 @@ index fe97ee5..5c8ece6 100644
  			default: return rs >= 0;
  		}
  	}
-@@ -662,11 +713,12 @@ namespace
+@@ -1017,11 +1056,12 @@ namespace
  
  	bool SpinDue(u64 cycle) { return static_cast<s64>(cycle - cpuRegs.nextEventCycle) >= 0; }
  
@@ -827,7 +828,7 @@ index fe97ee5..5c8ece6 100644
  			bc += t.add;
  			if (t.end)
  			{
-@@ -934,6 +986,8 @@ namespace
+@@ -1289,6 +1329,8 @@ namespace
  					set(31, SpinVal{});
  					break;
  				case Kind::J:
@@ -836,7 +837,7 @@ index fe97ee5..5c8ece6 100644
  					break;
  				default:
  					return false; // not a SpinClass the try runs
-@@ -982,27 +1036,33 @@ namespace
+@@ -1337,27 +1379,33 @@ namespace
  		return mul * w + add;
  	}
  
@@ -887,7 +888,7 @@ index fe97ee5..5c8ece6 100644
  			return true;
  		};
  		// cpuBlockCycles' low bits after each iteration are a function of their value before it, so after 7
-@@ -1013,25 +1073,42 @@ namespace
+@@ -1368,25 +1416,42 @@ namespace
  			more = step();
  		if (more)
  		{
@@ -938,8 +939,8 @@ index fe97ee5..5c8ece6 100644
  		if (!n)
  			return;
  
-@@ -1128,6 +1205,535 @@ namespace
- 		site.iters += n;
+@@ -1584,6 +1649,535 @@ namespace
+ 		*bcp = bc;
  	}
  
 +	// What the MFC0 of a clock loop's next iteration reads (COP0.cpp: Count moves by one at least, even where no cycle has
@@ -1474,7 +1475,7 @@ index fe97ee5..5c8ece6 100644
  	// Called by generated code after the end of a taken branch that is a site (index `index`).
  	void SpinTry(u32 index)
  	{
-@@ -1137,33 +1743,74 @@ namespace
+@@ -1593,20 +2187,26 @@ namespace
  		SpinSite& site = *s_spin_sites[index];
  		site.calls++;
  		const u32 L = site.target;
@@ -1510,8 +1511,9 @@ index fe97ee5..5c8ece6 100644
 -				return;
 -		}
  
- 		// The remembered iteration: same registers, same loaded values, the same code where it left the loop's words.
- 		const auto same_outside = [](const SpinOutside& o) {
+ 		if (site.dma_lw)
+ 		{
+@@ -1619,13 +2219,48 @@ namespace
  			const u32* word = SpinWordPtr(o.pc);
  			return word && *word == o.code;
  		};
@@ -1564,7 +1566,7 @@ index fe97ee5..5c8ece6 100644
  			return;
  		}
  		s_spin_tries++;
-@@ -1187,7 +1834,17 @@ namespace
+@@ -1649,7 +2284,17 @@ namespace
  		site.loads.clear();
  		site.outside.clear();
  		site.updates.clear();
@@ -1582,7 +1584,7 @@ index fe97ee5..5c8ece6 100644
  
  		// The instruction at pc: the loop's words, or (a function it calls) memory, recorded for the memo.
  		const auto fetch = [&](u32 pc, SpinWord* w) {
-@@ -1225,9 +1882,14 @@ namespace
+@@ -1687,9 +2332,14 @@ namespace
  			if (steps >= 64 || (pc & 3) || !fetch(pc, &w))
  				return fail(0);
  			const SpinClass cls = SpinClassOf(w.kind);
@@ -1599,7 +1601,7 @@ index fe97ee5..5c8ece6 100644
  				{
  					SpinLoad l;
  					if (!SpinRead(w, &l))
-@@ -1248,6 +1910,11 @@ namespace
+@@ -1710,6 +2360,11 @@ namespace
  			const bool likely = w.kind == Kind::BEQL || w.kind == Kind::BNEL || w.kind == Kind::BLEZL ||
  								w.kind == Kind::BGTZL || w.kind == Kind::BLTZL || w.kind == Kind::BGEZL;
  			const bool taken = cls == SpinClass::Jump || SpinCond(w.kind, w.code);
@@ -1611,7 +1613,7 @@ index fe97ee5..5c8ece6 100644
  			u32 target;
  			if (w.kind == Kind::J || w.kind == Kind::JAL)
  				target = ((w.code & 0x03ffffff) << 2) | ((pc + 4) & 0xf0000000);
-@@ -1278,7 +1945,7 @@ namespace
+@@ -1740,7 +2395,7 @@ namespace
  						site.loads.push_back(l);
  					site.stores |= dcls == SpinClass::Store;
  				}
@@ -1620,7 +1622,7 @@ index fe97ee5..5c8ece6 100644
  					return fail(3);
  				record(pc + 4, ds);
  				if (w.kind == Kind::JAL || w.kind == Kind::JALR)
-@@ -1340,10 +2007,26 @@ namespace
+@@ -1802,10 +2457,26 @@ namespace
  			if (taken && target == L)
  				break;
  		}
@@ -1650,7 +1652,7 @@ index fe97ee5..5c8ece6 100644
  			return fail(7);
  		site.fails = 0;
  		for (u32 b = 0; b < 8; b++)
-@@ -1353,11 +2036,21 @@ namespace
+@@ -1815,11 +2486,21 @@ namespace
  			SpinIterate(site, c, b2);
  			site.delta[b] = static_cast<u32>(c);
  			site.next_bc[b] = static_cast<u8>(b2);
@@ -1673,7 +1675,7 @@ index fe97ee5..5c8ece6 100644
  	}
  
  	// ------------------------------------------------------------------------------------------------------------
-@@ -1432,6 +2125,8 @@ namespace
+@@ -1977,6 +2658,8 @@ namespace
  						case Kind::BGEZALL:
  						case Kind::BC1FL:
  						case Kind::BC1TL:
@@ -1682,7 +1684,7 @@ index fe97ee5..5c8ece6 100644
  							pc += 8; // the delay slot is read by the taken path
  							continue;
  						default:
-@@ -2684,12 +3379,28 @@ namespace
+@@ -3564,12 +4247,28 @@ namespace
  		static constexpr u32 EXP = 0x7f800000u;
  		static constexpr u32 SIGN = 0x80000000u;
  
@@ -1712,7 +1714,7 @@ index fe97ee5..5c8ece6 100644
  			f.local_get(v);
  			Splat(EXP);
  			SimdOp(S::V128And);
-@@ -2899,9 +3610,6 @@ namespace
+@@ -3779,9 +4478,6 @@ namespace
  					}
  					break;
  			}
@@ -1722,7 +1724,7 @@ index fe97ee5..5c8ece6 100644
  			return o;
  		}
  
-@@ -3043,6 +3751,16 @@ namespace
+@@ -3923,6 +4619,16 @@ namespace
  					StoreVU0Code(code);
  					const int bc = o.bc;
  					const u32 a = VLocal(0), b = VLocal(1), c = VLocal(2), r = VLocal(3);
@@ -1739,7 +1741,7 @@ index fe97ee5..5c8ece6 100644
  					LdV(Addr(&VU0.VF[fs]));
  					f.local_set(a);
  					Clamp(a);
-@@ -3750,15 +4468,33 @@ namespace
+@@ -5303,15 +6009,33 @@ namespace
  			const bool likely = d.kind == Kind::BEQL || d.kind == Kind::BNEL || d.kind == Kind::BLEZL ||
  								d.kind == Kind::BGTZL || d.kind == Kind::BLTZL || d.kind == Kind::BGEZL ||
  								d.kind == Kind::BLTZALL || d.kind == Kind::BGEZALL || d.kind == Kind::BC1FL ||
@@ -1776,7 +1778,7 @@ index fe97ee5..5c8ece6 100644
  			{
  				f.i32_const(0);
  				f.i32_load(Addr(&fpuRegs.fprc[31]));
-@@ -3786,8 +4522,8 @@ namespace
+@@ -5339,8 +6063,8 @@ namespace
  			if (in_page(btarget))
  				next->push_back(btarget);
  
@@ -1785,9 +1787,9 @@ index fe97ee5..5c8ece6 100644
 +			// BC1FL/BC1TL not taken skip the delay slot without the branch test (FPU.cpp, BC1L), and so do BC0FL/BC0TL.
 +			const bool tests = (likely && !fpu && !dma) || d.kind == Kind::BEQ || d.kind == Kind::BNE;
  			const u32 resume = likely ? pc + 8 : pc + 4;
- 			if (tests)
- 			{
-@@ -4962,8 +5698,19 @@ void EEJit::TraceStep()
+ 			if (tests && LeanTests())
+ 				EmitLeanTest(resume, code);
+@@ -7576,8 +8300,19 @@ void EEJit::TraceStep()
  			static_cast<unsigned long long>(cpuRegs.cycle), static_cast<unsigned long long>(h));
  		for (int i = 0; i < 32; i++)
  			std::printf(" %llx", static_cast<unsigned long long>(cpuRegs.GPR.r[i].UD[0]));
@@ -2388,7 +2390,7 @@ index f9aec8a..50804a1 100644
 +	void* AheadOutside(u32 addr); // VU0 accesses VU1's registers: where to instead while it runs ahead, else null
  } // namespace VU0Jit
 diff --git a/pcsx2/wasm/VU1Jit.cpp b/pcsx2/wasm/VU1Jit.cpp
-index e23badf..3ca281d 100644
+index f8e7594..53b0051 100644
 --- a/pcsx2/wasm/VU1Jit.cpp
 +++ b/pcsx2/wasm/VU1Jit.cpp
 @@ -42,6 +42,15 @@ extern "C" EMSCRIPTEN_KEEPALIVE int vu1jit_selftest_helper(int x)
@@ -2714,7 +2716,7 @@ index d9ad978..d096c4d 100644
  	void SetLockstep(bool enabled); // -vu1jit-lockstep: every program runs on the JIT and on the interpreter
  	void SetOracle(bool enabled); // -vu1jit-oracle: the timing model is checked at every VU1 instruction
 diff --git a/pcsx2/wasm/VU1JitEmit.cpp b/pcsx2/wasm/VU1JitEmit.cpp
-index 6f5c046..3b96290 100644
+index 1780342..574b699 100644
 --- a/pcsx2/wasm/VU1JitEmit.cpp
 +++ b/pcsx2/wasm/VU1JitEmit.cpp
 @@ -5,6 +5,8 @@
@@ -3462,10 +3464,10 @@ index 3f63afb..de72bd6 100644
  		else
  			gifUnit.TransferGSPacketData(GIF_TRANS_XGKICK, data, size, true);
 diff --git a/pcsx2/wasm/VU1JitLockstep.cpp b/pcsx2/wasm/VU1JitLockstep.cpp
-index 0870162..241e2f0 100644
+index 883ba5f..78ec310 100644
 --- a/pcsx2/wasm/VU1JitLockstep.cpp
 +++ b/pcsx2/wasm/VU1JitLockstep.cpp
-@@ -98,14 +98,22 @@ namespace VU1Jit
+@@ -101,14 +101,22 @@ namespace VU1Jit
  	{
  		std::memcpy(static_cast<void*>(&s->regs), &VU1, sizeof(VURegs));
  		std::memcpy(s->mem, VU1.Mem, VU1_MEMSIZE);
@@ -3490,7 +3492,7 @@ index 0870162..241e2f0 100644
  	}
  
  	//////////////////////////////////////////////////////////////////////////
-@@ -274,6 +282,8 @@ namespace VU1Jit
+@@ -277,6 +285,8 @@ namespace VU1Jit
  		}
  
  		VU1JIT_CMP("running", a.running, b.running);
@@ -3512,7 +3514,7 @@ index b4b68ae..a3cca93 100644
  		u32 interrupts; // E- and T-bit interrupt flags published (VU_Thread::InterruptFlag*)
  	};
 diff --git a/pcsx2/wasm/WasmEmitter.h b/pcsx2/wasm/WasmEmitter.h
-index d476cd7..f139c10 100644
+index d09f322..cf3d873 100644
 --- a/pcsx2/wasm/WasmEmitter.h
 +++ b/pcsx2/wasm/WasmEmitter.h
 @@ -52,6 +52,7 @@ namespace WasmJit

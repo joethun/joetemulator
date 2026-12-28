@@ -142,6 +142,13 @@ input::placeholder {
   padding-top: 3px;
 }
 
+/* ---------- Scrolling ----------
+   A box that scrolls up and down, and only that. With overflow-y-auto it could
+   be dragged sideways as well while something slides in from the right in it. */
+@utility scroll-y {
+  overflow: hidden auto;
+}
+
 /* ---------- Motion ----------
    Metro motion is quick and directional: content slides in from the right
    along one easing curve, panels dock in from the edge, nothing bounces. */

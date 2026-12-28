@@ -49,7 +49,7 @@ export function MenuSettings({ session, section, onSection }: MenuSettingsProps)
                 {reset && <Button onClick={reset} data-pad-nodefault>reset</Button>}
             </div>
             {/* Room for the ring around what's focused, which would be cut off at the edges. */}
-            <div className="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 pt-1 pb-5 md:pb-7">
+            <div className="flex-1 min-h-0 scroll-y -mx-1 px-1 pt-1 pb-5 md:pb-7">
                 {section === 'discs' && <DiscsPanel getDiscInfo={actions.getDiscInfo} onSetDisc={actions.setDisc} />}
                 {section === 'controls' && (
                     <ControlsPanel
@@ -94,7 +94,7 @@ function SectionList({ session: { status, actions }, from, onPick }: {
         { key: 'license', subtitle: 'Source for the emulation core, RetroArch, EmulatorJS and more.' },
     ];
     return (
-        <div className="flex-1 min-h-0 overflow-y-auto -m-1 px-1 pt-1 pb-5 md:pb-7">
+        <div className="flex-1 min-h-0 scroll-y -m-1 px-1 pt-1 pb-5 md:pb-7">
             {items.map(({ key, subtitle }, i) => (
                 <NavCard
                     key={key}
