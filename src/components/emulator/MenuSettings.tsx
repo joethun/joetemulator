@@ -10,7 +10,6 @@ import { BackButton, Button } from '@/components/ui/Button';
 import { NavCard } from '@/components/ui/lists';
 import type { EmulatorSession } from '@/hooks/useEmulator';
 import { getCoreDisplayName } from '@/lib/ra/cores';
-import { getStoredShader, SHADER_OPTIONS } from '@/lib/ra/video/shaders';
 
 export type MenuSection = 'discs' | 'controls' | 'options' | 'shader' | 'license';
 
@@ -85,13 +84,12 @@ function SectionList({ session: { status, actions }, from, onPick }: {
     // Read once, when the list opens: it's a call into the running core.
     const [disc] = useState(actions.getDiscInfo);
     const core = status.libretroCore;
-    const shader = core && SHADER_OPTIONS.find(o => o.key === getStoredShader(core))?.label;
     const items: { key: MenuSection; subtitle: string }[] = [
-        ...(disc.count > 1 ? [{ key: 'discs' as const, subtitle: `Disc ${disc.current + 1} of ${disc.count} is in the drive.` }] : []),
-        { key: 'controls', subtitle: 'What each key and controller button does.' },
-        { key: 'options', subtitle: core ? `Settings for ${getCoreDisplayName(core)}, which runs this game.` : 'Settings for what runs this game.' },
-        { key: 'shader', subtitle: shader ? `A filter over the picture: ${shader}.` : 'A filter over the picture. None right now.' },
-        { key: 'license', subtitle: 'Source for the emulation core, RetroArch, EmulatorJS and more.' },
+        ...(disc.count > 1 ? [{ key: 'discs' as const, subtitle: `Playing disc ${disc.current + 1} of ${disc.count}.` }] : []),
+        { key: 'controls', subtitle: 'Keyboard, controller and hotkey bindings.' },
+        { key: 'options', subtitle: `Settings for ${core ? getCoreDisplayName(core) : 'the core'}.` },
+        { key: 'shader', subtitle: 'Screen filter.' },
+        { key: 'license', subtitle: 'Source code for the core, RetroArch, EmulatorJS and more.' },
     ];
     return (
         <div className="flex-1 min-h-0 scroll-y -m-1 px-1 pt-1 pb-5 md:pb-7">

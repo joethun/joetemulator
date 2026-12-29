@@ -110,6 +110,6 @@ export async function openN3DSRom(file: File, name: string): Promise<N3DSRom> {
     const addOn = rom.titleId && ADD_ONS[rom.titleId.slice(0, 8)];
     if (addOn) throw new Error(`This file is ${addOn} for a game, not the game itself.`);
     if (rom.titleId === MII_DATA_ID) throw new Error("This is the 3DS's Mii data, not a game. Import it in Settings, under bios.");
-    if (rom.encrypted) throw new Error('This game is encrypted, so it can\'t be played. Add a decrypted copy of it instead.');
+    if (rom.encrypted) throw new Error('This game is encrypted. Add a decrypted copy instead.');
     return { name: rom.unwrapped ? `${stripExt(name)}.cxi` : name, contents: rom.contents, titleId: rom.titleId };
 }

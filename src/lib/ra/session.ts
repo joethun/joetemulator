@@ -156,7 +156,7 @@ export class GameSession {
         if (game.saveFiles && gc.hasSaveRAM()) this.saveWatch = new SaveWatch(gc, () => void this.captureSaveFile());
 
         if (runtime.saveLoaded) announceSaveEvent({ type: 'load', source: 'manual' });
-        else if (bootSave) pushCheevosToast({ kind: 'info', title: 'In-Game Saves', description: "This save couldn't be loaded. It may be another game's." });
+        else if (bootSave) pushCheevosToast({ kind: 'info', title: 'In-Game Saves', description: "This save couldn't be loaded. It might be from another game." });
         else if (game.loadSlot) void this.loadState(game.loadSlot);
         else if (game.autoLoad) void this.loadState(undefined, 'auto');
 
@@ -227,7 +227,7 @@ export class GameSession {
         if (source === 'auto' && paused) return;
         // The state would leave out the keyboard, which the game would then wait for forever.
         if (textRequest) {
-            if (source === 'manual') pushCheevosToast({ kind: 'info', title: 'State not saved', description: 'Type what the game is asking for first.' });
+            if (source === 'manual') pushCheevosToast({ kind: 'info', title: 'State not saved', description: 'Enter the text the game is asking for first.' });
             return;
         }
         try {
@@ -244,7 +244,7 @@ export class GameSession {
             if (slot && source !== 'exit') announceSaveEvent({ type: 'save', source });
         } catch (e) {
             console.error('save state failed:', e);
-            if (source === 'manual') pushCheevosToast({ kind: 'error', title: 'State not saved', description: "The state couldn't be stored. This browser may be out of space." });
+            if (source === 'manual') pushCheevosToast({ kind: 'error', title: 'State not saved', description: 'Your browser might be out of storage space.' });
         }
     }
 
@@ -296,7 +296,7 @@ export class GameSession {
         // Identification may still lift the lock (a game without achievements).
         if (cheevos?.hardcoreLocked) await cheevos.ready;
         if (cheevos?.hardcoreLocked) {
-            if (source === 'manual') pushHardcoreToast('Loading save states is disabled while hardcore is on.');
+            if (source === 'manual') pushHardcoreToast("You can't load save states in hardcore mode.");
             return false;
         }
         const keys = getSlotKeys(this.game.gameBaseName);
@@ -306,7 +306,7 @@ export class GameSession {
         if (foreign) {
             if (source === 'manual') {
                 const made = getCoreDisplayName(foreign);
-                pushCheevosToast({ kind: 'info', title: `Made with ${made}`, description: `To load this state, switch to ${made} in the game's core options.` });
+                pushCheevosToast({ kind: 'info', title: `Made with ${made}`, description: `Switch to ${made} in core options to load this state.` });
             }
             return false;
         }
@@ -325,7 +325,7 @@ export class GameSession {
         const gc = this.runtime.controller;
         if (!bytes || !gc) return false;
         if (!await gc.writeSaveRAM(bytes)) {
-            pushCheevosToast({ kind: 'info', title: 'In-Game Saves', description: "This game doesn't save in-game." });
+            pushCheevosToast({ kind: 'info', title: 'In-Game Saves', description: "This game doesn't have in-game saves." });
             return false;
         }
         gc.flushSRAM();

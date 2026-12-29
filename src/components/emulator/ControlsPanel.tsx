@@ -25,19 +25,19 @@ type Mode = 'keyboard' | 'controller' | 'hotkeys';
 const MODES = (['keyboard', 'controller', 'hotkeys'] as const).map(key => ({ key, label: key }));
 
 const HELP = {
-    keyboard: 'Click a button, then press what you want for it. Right-click to clear it.',
-    controller: 'Click a button, then press what you want for it. Right-click to clear it.',
-    hotkeys: 'Shortcuts that work in any game. Click one to change it; right-click to clear it. Holding Select and Start together also opens the menu.',
+    keyboard: 'Click a button to change it. Right-click to clear it.',
+    controller: 'Click a button to change it. Right-click to clear it.',
+    hotkeys: 'These work in every game. Click one to change it. Right-click to clear it. Holding Select and Start also opens the menu.',
 } satisfies Record<Mode, string>;
 
 /** What to do now, for the press that's waited for. */
 function prompt(target: CaptureTarget, buttons: readonly PadButton[]): string {
-    if (target.kind === 'assign') return 'Press any button on the controller to use. Esc goes back to automatic.';
-    if (target.kind === 'hotkey-key' || target.kind === 'hotkey-pad') return 'Press the key or button to use. Esc cancels.';
+    if (target.kind === 'assign') return 'Press a button on the controller you want to use. Esc sets it back to automatic.';
+    if (target.kind === 'hotkey-key' || target.kind === 'hotkey-pad') return 'Press a key or button. Esc cancels.';
     const name = buttons.find(b => b.id === target.button)?.label ?? 'that button';
     return target.kind === 'key'
-        ? `Press the key for ${name}. Esc cancels.`
-        : `Press the controller button for ${name}, or move a stick. Esc cancels.`;
+        ? `Press a key for ${name}. Esc cancels.`
+        : `Press a button or move a stick for ${name}. Esc cancels.`;
 }
 
 const subscribeGamepads = (cb: () => void) => {

@@ -50,11 +50,11 @@ export type CheevosStatus =
 
 /** Explanations shared by play sessions and the library view. */
 export const CHEEVOS_MESSAGE = {
-    unsupportedSystem: 'RetroAchievements does not support this system.',
-    unknownGame: 'This game is not recognized by RetroAchievements.',
+    unsupportedSystem: "RetroAchievements doesn't support this system.",
+    unknownGame: "RetroAchievements doesn't recognize this game.",
     noAchievements: 'RetroAchievements has no achievements for this game.',
-    loginExpired: 'Your RetroAchievements login expired. Log in again from Settings.',
-    identifying: 'Identifying this game with RetroAchievements.',
+    loginExpired: 'Your RetroAchievements login expired. Log in again in Settings.',
+    identifying: 'Checking if this game has achievements.',
 } as const;
 
 export type ToastKind = 'achievement' | 'mastery' | 'leaderboard' | 'info' | 'error';

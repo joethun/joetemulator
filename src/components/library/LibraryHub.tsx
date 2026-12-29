@@ -51,10 +51,10 @@ export function LibraryHub({ games, total, count, groups, searchQuery, onOpen, o
         return (
             <div className="px-5 md:px-12 max-w-3xl py-4 md:py-10">
                 <p className="text-5xl md:text-7xl font-light lowercase tracking-tight leading-[1.05] metro-enter">
-                    nothing here yet
+                    no games yet
                 </p>
                 <p className="text-lg text-subtle mt-5 max-w-xl metro-enter" style={{ animationDelay: '0.06s' }}>
-                    Drop game files anywhere on this page, or pick them from your computer.
+                    Drop game files here or click add games.
                 </p>
                 <div className="mt-10 metro-enter" style={{ animationDelay: '0.12s' }}>
                     <Button variant="primary" onClick={onAddGame}>
@@ -68,7 +68,7 @@ export function LibraryHub({ games, total, count, groups, searchQuery, onOpen, o
     if (!count)
         return (
             <div className="px-5 md:px-12">
-                <EmptyState icon={SearchX} title="no results" text={`Nothing in your library matches "${searchQuery}".`} />
+                <EmptyState icon={SearchX} title="no results" text={`No games match "${searchQuery}".`} />
             </div>
         );
 

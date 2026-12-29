@@ -51,17 +51,17 @@ export function keyboardConfig(ask: (request: TextRequest) => void, notify: (mes
 
 /** Azahar's Frontend::ValidationError, from 1 (0 is none): what's wrong with a text. */
 const REFUSALS = [
-    "That button isn't there.",
-    'That has too many digits.',
-    "The @ sign can't be used here.",
-    "The % sign can't be used here.",
-    "The \\ sign can't be used here.",
-    "That can't be used here.",
-    "That can't be used here.",
-    "That's too short.",
-    "That's too long.",
-    "Spaces alone won't do.",
-    'Type something first.',
+    'Invalid button.',
+    'Too many digits.',
+    "You can't use @ here.",
+    "You can't use % here.",
+    "You can't use \\ here.",
+    "You can't use that here.",
+    "You can't use that here.",
+    'Too short.',
+    'Too long.',
+    "It can't be all spaces.",
+    "It can't be empty.",
 ];
 
-export const refusal = (code: number): string | null => code ? REFUSALS[code - 1] ?? "That can't be used here." : null;
+export const refusal = (code: number): string | null => code ? REFUSALS[code - 1] ?? "You can't use that here." : null;

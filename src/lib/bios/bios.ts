@@ -54,7 +54,7 @@ export interface BiosSystem {
 
 /** A dump of a chip, so always of the same size. `others` are sizes it's also found in. */
 const dump = (kb: number, ...others: number[]) => ({
-    expected: `a file of ${kb < 1024 ? `${kb} KB` : `${kb / 1024} MB`}`,
+    expected: kb < 1024 ? `${kb} KB` : `${kb / 1024} MB`,
     accepts: (file: Blob) => [kb, ...others].some(size => file.size === size * 1024),
 });
 
@@ -79,7 +79,7 @@ export const BIOS_SYSTEMS: readonly BiosSystem[] = [
     },
     {
         title: 'Sega CD', cores: ['segaCD'],
-        description: 'Needed for every game. Each one uses the BIOS of its own region.',
+        description: "Needed for every game. The BIOS has to match the game's region.",
         needed: always,
         files: [
             { name: 'bios_CD_U.bin', label: 'USA', ...dump(128) },
@@ -89,13 +89,13 @@ export const BIOS_SYSTEMS: readonly BiosSystem[] = [
     },
     {
         title: 'Saturn', cores: ['segaSaturn'],
-        description: 'Games run better with one, and those with several discs need it.',
+        description: 'Games run better with it. Multi-disc games need it.',
         needed: game => game.discs > 1,
         files: [{ name: 'saturn_bios.bin', label: 'BIOS', ...dump(512) }],
     },
     {
         title: 'Dreamcast', cores: ['dreamcast'],
-        description: 'Most games run without one, but some only start with it.',
+        description: "Most games don't need it, but a few won't start without it.",
         dir: FLYCAST_SYSTEM_DIR,
         files: [
             { name: 'dc_boot.bin', label: 'BIOS', ...dump(2048) },
@@ -106,7 +106,7 @@ export const BIOS_SYSTEMS: readonly BiosSystem[] = [
         // Not `needed` for the one core that can't do without: a game that won't start has no
         // menu to go back to the other core from.
         title: 'PlayStation', cores: ['psx'],
-        description: 'Games run better with one, and the Mednafen PSX HW core needs it.',
+        description: 'Games run better with it. The Mednafen PSX HW core needs it.',
         files: [
             { name: 'scph5501.bin', label: 'USA', ...dump(512) },
             { name: 'scph5502.bin', label: 'Europe', ...dump(512) },
@@ -115,7 +115,7 @@ export const BIOS_SYSTEMS: readonly BiosSystem[] = [
     },
     {
         title: 'Nintendo 3DS', cores: ['n3ds'],
-        description: "Without its Mii data, every Mii's head is a “no entry” sign. Save states made before you import it keep the sign.",
+        description: 'Needed for Miis to show up correctly. Save states made before importing it will still have broken Miis.',
         files: [{
             name: 'n3ds-mii-data.app', label: 'Mii data', title: "Nintendo 3DS's Mii data",
             hint: `title ${MII_DATA_ID}`, expected: `the title ${MII_DATA_ID}, decrypted, as a .cia or .app file`,
@@ -128,7 +128,7 @@ export const BIOS_SYSTEMS: readonly BiosSystem[] = [
         description: 'Needed for every game.',
         needed: always,
         files: [{
-            name: 'ps2-bios.bin', label: 'BIOS', hint: 'a .bin file of 4 MB', expected: 'a .bin file of 4 MB',
+            name: 'ps2-bios.bin', label: 'BIOS', hint: 'a 4 MB .bin file', expected: 'a 4 MB .bin file',
             accepts: async file => !!await readBiosVersion(file),
             describe: async file => {
                 const version = await readBiosVersion(file);
@@ -138,7 +138,7 @@ export const BIOS_SYSTEMS: readonly BiosSystem[] = [
     },
     {
         title: 'Amiga', cores: ['amiga'],
-        description: 'Many games need the Kickstart of the model they were made for.',
+        description: 'Many games need the Kickstart ROM for their Amiga model.',
         files: [
             { name: 'kick34005.A500', label: 'Amiga 500', ...dump(256, 512) },
             { name: 'kick40068.A1200', label: 'Amiga 1200', ...dump(512) },
@@ -148,7 +148,7 @@ export const BIOS_SYSTEMS: readonly BiosSystem[] = [
     },
     {
         title: 'Arcade', cores: ['arcade', 'mame2003_plus'],
-        description: 'Needed for games made for these boards.',
+        description: 'Needed for Neo Geo and PolyGame Master games.',
         dir: '',
         files: [
             { name: 'neogeo.zip', label: 'Neo Geo', ...romset },
@@ -170,7 +170,7 @@ export const BIOS_SYSTEMS: readonly BiosSystem[] = [
     },
     {
         title: '3DO', cores: ['opera'],
-        description: 'Needed for every game. One from any model will do.',
+        description: "Needed for every game. Any 3DO model's BIOS works.",
         needed: always,
         files: [{ name: 'panafz1.bin', label: 'BIOS', ...dump(1024) }],
     },
@@ -182,7 +182,7 @@ export const BIOS_SYSTEMS: readonly BiosSystem[] = [
     },
     {
         title: 'Intellivision', cores: ['intellivision'],
-        description: 'Needed for every game. It takes both files.',
+        description: 'Needed for every game. You need both files.',
         needed: always,
         needsAll: true,
         files: [
@@ -250,7 +250,7 @@ export async function requireBios(core: string, startFile: string, discs: number
     const found = files.filter(f => f !== null);
     const enough = system.needsAll ? found.length === files.length : found.length > 0;
     if (!enough && system.needed?.({ ext: fileExt(startFile), discs })) {
-        throw new Error(`This game needs the ${system.title} BIOS. Import yours in Settings, under bios.`);
+        throw new Error(`This game needs the ${system.title} BIOS. Import it in Settings, under bios.`);
     }
     return found.map(file => ({
         path: system.files.find(f => f.name === file.name)?.path ?? `${system.dir ?? SYSTEM_DIR}/${file.name}`,

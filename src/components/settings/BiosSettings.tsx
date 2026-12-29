@@ -23,8 +23,8 @@ export function BiosSettings() {
     return (
         <div>
             <p className="text-sm text-subtle pt-0.5 pb-3">
-                Some games need the BIOS of the machine they were made for, or other files from it, which aren&apos;t included.
-                Import the ones you dumped from your own. They stay in this browser.
+                Some systems need BIOS files, which aren&apos;t included. You&apos;ll have to dump them from your own console.
+                Imported files are only stored in this browser.
             </p>
             {BIOS_SYSTEMS.map((system, i) => (
                 <SettingsCard
@@ -54,7 +54,7 @@ function BiosRow({ system, file, imported }: { system: BiosSystem; file: BiosFil
             setProblem(await action());
         } catch (e) {
             console.error('BIOS change failed:', e);
-            setProblem("The BIOS couldn't be changed in this browser.");
+            setProblem("Couldn't update the BIOS file.");
         }
     };
 

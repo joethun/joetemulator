@@ -172,7 +172,7 @@ export function EmulatorView({ session, game }: EmulatorViewProps) {
                 />
             )}
 
-            {error && <GameError title={phase === 'crashed' ? 'this game stopped' : "this game couldn't start"} message={error} onExit={handleExit} />}
+            {error && <GameError title={phase === 'crashed' ? 'this game crashed' : "this game couldn't start"} message={error} onExit={handleExit} />}
 
             {canOpenMenu && <MenuButton ref={menuButtonRef} visible={showMenuButton} hotkey={menuKey} onClick={() => openMenu()} />}
 

@@ -21,10 +21,13 @@ const SAVE_INTERVALS = [
     { value: '600', label: 'Every 10 minutes' },
 ];
 
+const REPO = 'https://github.com/joethun/joetemulator';
+
 const LINKS = [
-    { title: 'source code', subtitle: 'Joe T Emulator on GitHub.', href: 'https://github.com/joethun/joetemulator' },
-    { title: 'changelog', subtitle: "What's new in each release.", href: 'https://github.com/joethun/joetemulator/wiki/Changelog' },
-    { title: 'EmulatorJS', subtitle: 'The emulation project this builds on.', href: 'https://github.com/EmulatorJS/EmulatorJS' },
+    { title: 'source code', subtitle: 'Joe T Emulator GitHub.', href: REPO },
+    { title: 'changelog', subtitle: 'Recent changes.', href: `${REPO}/commits/main/` },
+    { title: 'report an issue', subtitle: 'Found a bug? Report it here.', href: `${REPO}/issues/new?template=bug_report.yml` },
+    { title: 'EmulatorJS', subtitle: 'The project this is based on.', href: 'https://github.com/EmulatorJS/EmulatorJS' },
 ];
 
 const SECTIONS = SETTINGS_SECTIONS.map(key => ({ key, label: key }));
@@ -56,7 +59,7 @@ function AppearanceSettings() {
         <>
             <SettingsCard
                 title="3D boxes"
-                description="Show games in their boxes, which turn as you move over them. Turn this off for flat covers."
+                description="Show games as 3D boxes instead of flat covers."
                 checked={boxes3d} onToggle={() => updateSettings({ boxes3d: !boxes3d })}
             />
             <ThemeGrid />
@@ -76,7 +79,7 @@ function SaveSettings() {
         <div>
             <SettingsCard
                 title="save states"
-                description="Snapshots of a game at any moment, to come back to that exact spot."
+                description="Save and load anywhere in a game."
                 checked={saveStatesEnabled} onToggle={() => updateSettings({ saveStatesEnabled: !saveStatesEnabled })}
                 isExpanded={saveStatesEnabled}
             >
@@ -100,7 +103,7 @@ function SaveSettings() {
 
             <SettingsCard
                 title="in-game saves"
-                description="Keep a copy each time you save from a game's own menu. Its latest save is always kept."
+                description="Keep a copy every time you save in a game. The newest is always kept."
                 animationDelay="0.04s"
                 checked={saveFilesEnabled} onToggle={() => updateSettings({ saveFilesEnabled: !saveFilesEnabled })}
             />
@@ -111,8 +114,12 @@ function SaveSettings() {
 function About() {
     return (
         <div>
+            <div className="pb-6 metro-enter">
+                <p className="text-2xl font-light">Joe T Emulator</p>
+                <p className="text-sm text-subtle">Joe T Emulator stands for JavaScript Operated Emulator Tool Emulator.</p>
+            </div>
             {LINKS.map((link, i) => (
-                <NavCard key={link.href} idx={i} title={link.title} subtitle={link.subtitle} href={link.href} trailingIcon={ExternalLink} />
+                <NavCard key={link.href} idx={i + 1} title={link.title} subtitle={link.subtitle} href={link.href} trailingIcon={ExternalLink} />
             ))}
         </div>
     );

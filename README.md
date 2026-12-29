@@ -6,7 +6,7 @@
 
 <a href="https://joetemulator.netlify.app">joetemulator.netlify.app</a>
 
-[![Changelog](https://img.shields.io/badge/Changelog-4CAF50?style=for-the-badge)](https://github.com/joethun/joetemulator/wiki/Changelog)
+[![Changelog](https://img.shields.io/badge/Changelog-4CAF50?style=for-the-badge)](https://github.com/joethun/joetemulator/commits/main/)
 [![EmulatorJS](https://img.shields.io/badge/EmulatorJS-00BFFF?style=for-the-badge)](https://github.com/EmulatorJS/EmulatorJS)
 
 </div>

@@ -119,7 +119,7 @@ function toAchievement(a: SetAchievement, unlocked: boolean): RAAchievement {
 
 export async function fetchLibraryAchievements(game: Game, hardcore: boolean): Promise<LibraryAchievementsResult> {
     const creds = loadCredentials();
-    if (!creds) return { kind: 'logged-out', message: 'Log in to RetroAchievements from Settings to see achievements.' };
+    if (!creds) return { kind: 'logged-out', message: 'Log in to RetroAchievements in Settings to see achievements.' };
 
     const consoleId = game.core ? consoleIdFor(game.core, game.fileName ?? '') : null;
     if (consoleId == null) return { kind: 'unsupported', message: CHEEVOS_MESSAGE.unsupportedSystem };
@@ -127,12 +127,12 @@ export async function fetchLibraryAchievements(game: Game, hardcore: boolean): P
     // Only the core can read inside an RVZ, say; a play session remembers the hash.
     if (isDolphinSystem(game.core) && !PLAIN_DISC_EXTS.has(fileExt(game.fileName ?? ''))
         && !getCachedHash(game.core, game.fileName!)) {
-        return { kind: 'unsupported', message: 'Start this game once with RetroAchievements on, and its achievements will show here.' };
+        return { kind: 'unsupported', message: 'Play this game once with RetroAchievements on to see its achievements.' };
     }
 
     try {
         const hash = await hashGame(game, consoleId);
-        if (!hash) return { kind: 'unsupported', message: "This game's files couldn't be identified for achievements." };
+        if (!hash) return { kind: 'unsupported', message: "Couldn't identify this game's files." };
 
         const key = progressKey(game.core!, game.fileName ?? '');
         const auth = { u: creds.username, t: creds.token };

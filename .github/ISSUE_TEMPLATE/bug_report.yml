@@ -1,0 +1,48 @@
+name: Bug report
+description: Something isn't working the way it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please don't attach or link to games or BIOS files.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What went wrong, and what you expected to happen. Screenshots and videos help.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Add a game
+        2. Start it
+        3. ...
+    validations:
+      required: true
+
+  - type: input
+    id: game
+    attributes:
+      label: System and game
+      description: If it happens in a game.
+      placeholder: PlayStation 2, Parappa The Rapper 2
+
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      placeholder: Chrome 143 on Windows 11
+    validations:
+      required: true
+
+  - type: textarea
+    id: console
+    attributes:
+      label: Console errors
+      description: Press F12, open the Console tab, and paste anything in red.
+      render: text

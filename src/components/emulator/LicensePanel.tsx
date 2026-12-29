@@ -26,12 +26,12 @@ export function LicensePanel({ libretroCore, coreRepo }: LicensePanelProps) {
         },
         {
             label: 'RetroArch',
-            description: 'The libretro frontend the cores run in.',
+            description: 'The libretro frontend that runs the cores.',
             href: RETROARCH_SOURCE,
         },
         {
             label: 'EmulatorJS',
-            description: 'The web builds of RetroArch and its cores.',
+            description: 'Web builds of RetroArch and its cores.',
             href: EMULATORJS_SOURCE,
         },
         {

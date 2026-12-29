@@ -245,7 +245,7 @@ const rawDisc = (mod: DolphinModule, path: string, closed: () => boolean): PartR
     // The disc's size as a double, the result, and the bytes.
     const HEADER = 16;
     const ptr = mod._malloc(HEADER + length) >>> 0;
-    if (!ptr) throw new Error('Out of memory for reading the disc.');
+    if (!ptr) throw new Error('Ran out of memory reading the disc.');
     mod.cwrap('DolphinWeb_ReadRaw', 'null', ['string', 'number', 'number', 'number', 'number', 'number'])(
         path, offset, length, ptr + HEADER, ptr, ptr + 8);
     let result = 0;

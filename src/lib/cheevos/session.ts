@@ -166,7 +166,7 @@ export class CheevosSession {
         this.consoleId = consoleId;
 
         const blocked = files.map(f => fileExt(f.name)).find(e => isUnhashable(e, consoleId));
-        if (blocked) return this.fail('unsupported', `.${blocked} images can't be identified for achievements. Use .chd, .cue/.bin or .iso.`);
+        if (blocked) return this.fail('unsupported', `.${blocked} files don't work with achievements. Use .chd, .cue/.bin or .iso.`);
 
         cheevos.setHardcore(opts.hardcore);
         this.unsubscribe = cheevos.onEvent(e => this.handleEvent(e));
@@ -387,10 +387,10 @@ export class CheevosSession {
                 });
                 return;
             case RA_EVENT.DISCONNECTED:
-                pushCheevosToast({ kind: 'error', title: 'RetroAchievements offline', description: 'Unlocks will be sent when the connection returns.' });
+                pushCheevosToast({ kind: 'error', title: 'RetroAchievements offline', description: "Your unlocks will be sent when you're back online." });
                 return;
             case RA_EVENT.RECONNECTED:
-                pushCheevosToast({ kind: 'info', title: 'RetroAchievements reconnected', description: 'Pending unlocks were submitted.' });
+                pushCheevosToast({ kind: 'info', title: 'RetroAchievements reconnected', description: 'Your unlocks were sent.' });
                 return;
         }
     }

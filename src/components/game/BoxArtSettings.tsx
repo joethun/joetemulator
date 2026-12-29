@@ -37,8 +37,8 @@ export function BoxArtSettings({ game }: { game: Game }) {
         />
     );
     const found = (yes: boolean) => (yes ? 'found automatically' : 'none found');
-    // Without a cover, the box is left plain (see GameBox.tsx).
-    const sideFound = (art: BoxArt | undefined) => (game.coverArt ? art && found(art.scans.length > 0) : 'plain, without a cover');
+    // Without a cover, the other sides aren't looked up (see GameBox.tsx).
+    const sideFound = (art: BoxArt | undefined) => (game.coverArt ? art && found(art.scans.length > 0) : found(false));
 
     return (
         <section className="mb-8">

@@ -43,7 +43,7 @@ export function SystemPickerModal({ isClosing, request, onClose, onPick }: Syste
             <ModalHeader
                 eyebrow={eyebrow}
                 title={edit ? 'change system' : 'choose system'}
-                subtitle={edit ? undefined : "We couldn't tell which system this is for from the file."}
+                subtitle={edit ? undefined : "Couldn't detect the system from this file."}
                 id="system-picker-title"
             />
 
@@ -53,7 +53,7 @@ export function SystemPickerModal({ isClosing, request, onClose, onPick }: Syste
 
             <ModalBody>
                 {matches.length === 0 ? (
-                    <EmptyState icon={SearchX} title="no systems" text={`Nothing matches "${searchQuery}".`} />
+                    <EmptyState icon={SearchX} title="no results" text={`No systems match "${searchQuery}".`} />
                 ) : (
                     <div className="flex flex-col gap-8">
                         {matches.map(({ category, systems }) => (

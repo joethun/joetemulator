@@ -13,7 +13,7 @@ interface AchievementsTileProps {
     className: string;
 }
 
-/** Achievements in a game: how far along, the last one unlocked, and one to go for. */
+/** Achievements in a game: how far along, the last one unlocked, and the next one up. */
 export function AchievementsTile({ progress, idx, onOpen, className }: AchievementsTileProps) {
     const { title, badgeUrl, unlocked, total, pointsUnlocked, latest, next } = progress;
     const faces: ReactNode[] = [
@@ -31,7 +31,7 @@ export function AchievementsTile({ progress, idx, onOpen, className }: Achieveme
         </Face>,
     ];
     if (latest) faces.push(<Face key="latest" label="last unlocked"><HighlightRow {...latest} /></Face>);
-    if (next) faces.push(<Face key="next" label="one to go for"><HighlightRow {...next} locked /></Face>);
+    if (next) faces.push(<Face key="next" label="next up"><HighlightRow {...next} locked /></Face>);
 
     return (
         <button

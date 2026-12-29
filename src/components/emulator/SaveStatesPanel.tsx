@@ -37,7 +37,7 @@ export function SaveStatesPanel({ gameName, onLoad, loadLabel = 'Load', initialT
     const handleDelete = async (s: SaveState) => {
         const ok = await confirmAction({
             title: `delete ${KIND_UI[s.kind].noun}?`,
-            message: `The ${KIND_UI[s.kind].noun} from ${fmtTime(s.savedAt)} will be gone for good.`,
+            message: `This permanently deletes the ${KIND_UI[s.kind].noun} from ${fmtTime(s.savedAt)}.`,
             confirmLabel: 'delete',
             danger: true,
         });
@@ -122,11 +122,11 @@ const KINDS: SaveKind[] = ['state', 'save'];
 const KIND_UI: Record<SaveKind, { label: string; noun: string; icon: LucideIcon; emptyTitle: string; emptyText: string }> = {
     state: {
         label: 'states', noun: 'save state', icon: Save, emptyTitle: 'no save states',
-        emptyText: 'Save a state with the hotkey or the save button while you play, or import one.',
+        emptyText: 'Make one from the menu or with the hotkey while you play, or import a file.',
     },
     save: {
         label: 'in-game', noun: 'in-game save', icon: HardDrive, emptyTitle: 'no in-game saves',
-        emptyText: "Save from the game's own menu, or import a save file (.sav, .srm or .gci).",
+        emptyText: 'Save inside the game, or import a .sav, .srm or .gci file.',
     },
 };
 

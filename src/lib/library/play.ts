@@ -12,7 +12,7 @@ import type { Game } from '@/types';
 export async function toGameSpec(game: Game, loadSlot?: SlotRef): Promise<GameSpec> {
     const { core } = game;
     const roms = core ? await getGameDiscs(game.id, game.discNames ?? [game.fileName ?? ''], hasBigDiscs(core)) : [];
-    if (!core || !roms.length) throw new Error("This game's file is missing from this browser. Add it again to play it.");
+    if (!core || !roms.length) throw new Error("This game's file is missing. Add the game again to play it.");
     markPlayed(game.id);
     const settings = getSettings();
     return {

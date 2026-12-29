@@ -47,7 +47,7 @@ export function TextPrompt({ request, isClosing, onAnswer }: Props) {
             backLabel={ok > 0 ? buttons[0] : ''}
         >
             <ModalHeader
-                title={hint || 'type something'}
+                title={hint || 'enter text'}
                 subtitle={`Up to ${maxLength} ${numeric ? 'digits' : 'characters'}.`}
                 id="text-prompt-title"
             />

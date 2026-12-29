@@ -53,7 +53,7 @@ export function RetroAchievementsSettings() {
         <>
             <SettingsCard
                 title="RetroAchievements"
-                description="Earn achievements while you play, with your RetroAchievements account."
+                description="Earn achievements in supported games."
                 checked={enabled} onToggle={() => updateSettings({ raEnabled: !enabled })}
                 isExpanded={enabled}
             >
@@ -65,7 +65,7 @@ export function RetroAchievementsSettings() {
                 {error && <p className="text-sm text-danger">{error}</p>}
                 <SettingItem label="Hardcore mode" checked={hardcore} onToggle={() => updateSettings({ raHardcore: !hardcore })} />
                 <p className="text-sm text-subtle -mt-2">
-                    No save states, limited pausing and some core options locked, for a tougher challenge.
+                    You can&apos;t load save states, pausing is limited, and some core options are locked.
                 </p>
             </SettingsCard>
 

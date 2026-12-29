@@ -52,7 +52,7 @@ export function RetroAchievementsLoginModal({ isClosing, onClose, onLoggedIn }: 
 
     return (
         <Modal isClosing={isClosing} onClose={onClose} labelledBy="ra-login-title" variant="band" backLabel="cancel">
-            <ModalHeader title="log in" subtitle="Use your RetroAchievements account. Only a login token is kept, never your password." id="ra-login-title" />
+            <ModalHeader title="log in" subtitle="Use your RetroAchievements account. Your password isn't saved." id="ra-login-title" />
 
             <div className="px-6 sm:px-8 pb-6 flex flex-col gap-2">
                 <TextInput

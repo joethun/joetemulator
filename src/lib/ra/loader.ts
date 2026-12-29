@@ -19,18 +19,18 @@ const hasWebGL2 = (): boolean => {
 /** Throws, saying what to do about it, when the browser can't run a core. Every core is built with threads. */
 function assertCanRun(libretroName: string): void {
     if (!window.isSecureContext) {
-        throw new Error('Games only run over a secure connection. Open this page at its https:// address, or on localhost.');
+        throw new Error('Games only work over https:// or on localhost.');
     }
     // Threads need the page to be isolated, which takes the COOP and COEP headers (see next.config.ts).
     if (!window.crossOriginIsolated) {
-        throw new Error('Games need a newer browser, such as an up-to-date Chrome or Edge. If you host this site yourself, check that it sends the COOP and COEP headers.');
+        throw new Error("Your browser can't run games. Update it, or try Chrome or Edge. If you're hosting this site yourself, make sure it sends the COOP and COEP headers.");
     }
     // PCSX2 doesn't use WebGL: it draws with WebGPU, or slowly without.
     if (libretroName !== 'pcsx2' && !hasWebGL2()) {
         throw new Error("Games need WebGL 2. Turn on graphics acceleration in your browser's settings, or try another browser.");
     }
     if (CORES_REQUIRING_JSPI.has(libretroName) && !('Suspending' in WebAssembly)) {
-        throw new Error('This system needs a newer browser, such as an up-to-date Chrome or Edge.');
+        throw new Error("Your browser can't run this system. Try the latest version of Chrome or Edge.");
     }
 }
 

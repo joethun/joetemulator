@@ -95,7 +95,7 @@ export function App() {
         const ok = await confirmAction({
             eyebrow: game.title,
             title: 'delete this game?',
-            message: 'The game and its saves will be removed from this browser.',
+            message: 'This deletes its saves too.',
             confirmLabel: 'delete',
             danger: true,
         });

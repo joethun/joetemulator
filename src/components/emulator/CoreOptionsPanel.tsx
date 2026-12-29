@@ -77,7 +77,7 @@ export function CoreOptionsPanel({ getOptions, onChange, system, libretroCore, o
             )}
 
             {options.length === 0 ? (
-                <p className="text-subtle">This core has no options to change.</p>
+                <p className="text-subtle">This core has no options.</p>
             ) : (
                 <section>
                     <h4 className={HEADING}>

@@ -140,7 +140,7 @@ export function GamePage({ game, tab, onTab, onBack, onPlay, onEdit, onDelete }:
                                 <BoxArtSettings game={game} />
                                 <SectionHeader title="Manage" />
                                 <NavCard idx={0} title="change system" subtitle="Run this game on a different system." onClick={() => onEdit(game)} />
-                                <NavCard idx={1} title="delete" subtitle="Remove the game and its saves from this browser." onClick={() => onDelete(game)} danger />
+                                <NavCard idx={1} title="delete" subtitle="Remove the game and its saves." onClick={() => onDelete(game)} danger />
                             </div>
                         )}
                     </div>

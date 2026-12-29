@@ -21,7 +21,7 @@ const EMPTY_KIND: Partial<Record<CheevosStatus, AchievementsEmptyKind>> = {
 };
 
 const EMPTY_TEXT: Partial<Record<CheevosStatus, string>> = {
-    idle: 'Log in to RetroAchievements from Settings to earn achievements.',
+    idle: 'Log in to RetroAchievements in Settings to earn achievements.',
     loading: CHEEVOS_MESSAGE.identifying,
     'no-achievements': CHEEVOS_MESSAGE.noAchievements,
 };
