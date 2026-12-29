@@ -92,11 +92,24 @@ function sample(image: HTMLImageElement, columns = SAMPLE): Uint8ClampedArray | 
     } catch { return null; }
 }
 
-/** How different two images look, from 0 to 1. The same cover from another scanner comes to a tenth at most. */
-export function difference(a: HTMLImageElement, b: HTMLImageElement): number {
+/**
+ * Whether two images are of the same cover. From another scanner, it's off by a tenth on average at most, and by
+ * about as much all over. Another edition's, or one that was drawn again, can be as close as that on average, but
+ * has parts in other colours, however light or dark: a shirt, say. So the most different 5% has to be close too.
+ */
+export function isSameCover(a: HTMLImageElement, b: HTMLImageElement): boolean {
     const [p, q] = [sample(a), sample(b)];
-    if (!p || !q) return 1;
-    return p.reduce((sum, v, i) => sum + Math.abs(v - q[i]), 0) / ((p.length * 3) / 4) / 255;
+    if (!p || !q) return false;
+    let sum = 0;
+    const colors: number[] = [];
+    for (let i = 0; i < p.length; i += 4) {
+        const off = [0, 1, 2].map(c => (p[i + c] - q[i + c]) / 255);
+        const mean = (off[0] + off[1] + off[2]) / 3;
+        sum += (Math.abs(off[0]) + Math.abs(off[1]) + Math.abs(off[2])) / 3;
+        colors.push(Math.max(...off.map(v => Math.abs(v - mean))));
+    }
+    colors.sort((x, y) => y - x);
+    return sum / colors.length < 0.12 && colors[Math.floor(colors.length * 0.05)] < 0.15;
 }
 
 /**

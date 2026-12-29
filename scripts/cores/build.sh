@@ -25,6 +25,14 @@
 # file, for the page to find, keeps the console's memory in place when it's
 # reset, and tells the page how much time has passed in the game.
 #
+# mednafen_psx_hw's turns pixels into a format GLES has as they're loaded, rather
+# than as they're used, which left the colors of videos wrong.
+#
+# ppsspp's puts back its CHD reader, which web builds do without, and crashed for
+# lack of.
+#
+# puae's lets it wait for the threads that read a CD, which crashed it.
+#
 # Usage:
 #   scripts/cores/build.sh                 # all cores listed below
 #   scripts/cores/build.sh fceumm gambatte # just these
@@ -132,6 +140,13 @@ if [ "${1:-}" = "--inside" ]; then
   git -C "$RA" checkout --quiet -f "$RETROARCH_REF"
   git -C "$RA" clean -fdxq
   git -C "$RA" apply /patches/retroarch-memory-map.patch
+  # RetroArch's CHD reader takes the place of a core's own when both are linked,
+  # and refuses discs that may have FLAC in them, which is most of them. The patch
+  # leaves it out, but for opera, which has none to fall back on: that gets FLAC.
+  # ppsspp's also needs its own version of LZMA.
+  # A CD takes puae three threads, and it can start one again before the page has
+  # taken back the last. Out of them, it'd hang, so the patch gives it more.
+  git -C "$RA" apply /patches/retroarch-cores.patch
   # Azahar is linked without Asyncify, which would make every call slower. So it
   # can't wait for the page: with its patch the keyboard, which did, no longer has to.
   sed -i '/^needsAsync=/s/ "azahar"//' "$RA/emulatorjs/build-emulatorjs.sh"

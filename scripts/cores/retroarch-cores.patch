@@ -1,0 +1,39 @@
+diff --git a/Makefile.emulatorjs b/Makefile.emulatorjs
+index b5862b3..7cfb8eb 100644
+--- a/Makefile.emulatorjs
++++ b/Makefile.emulatorjs
+@@ -275,6 +275,10 @@ else ifeq ($(MIN_ASYNC), 1)
+    endif
+ endif
+ 
++ifneq (,$(findstring opera,$(TARGET)))
++   HAVE_BUILTINFLAC = 1
++endif
++
+ include Makefile.common
+ 
+ CFLAGS += $(DEF_FLAGS) -Ideps -Ideps/stb
+diff --git a/emulatorjs/build-emulatorjs.sh b/emulatorjs/build-emulatorjs.sh
+index 3c05ecf..a275efd 100755
+--- a/emulatorjs/build-emulatorjs.sh
++++ b/emulatorjs/build-emulatorjs.sh
+@@ -67,7 +67,7 @@ largeHeap=("mupen64plus_next" "picodrive" "pcsx_rearmed" "genesis_plus_gx" "gene
+ needsGles3=("ppsspp" "azahar")
+ needsThreads=("ppsspp" "azahar")
+ largeThreads=("ppsspp" "azahar")
+-noCHD=("mame2003" "mame2003_plus" "pcsx_rearmed" "genesis_plus_gx" "genesis_plus_gx_wide" "azahar")
++noCHD=("mame2003" "mame2003_plus" "pcsx_rearmed" "genesis_plus_gx" "genesis_plus_gx_wide" "azahar" "mednafen_pce" "mednafen_pcfx" "mednafen_psx_hw" "picodrive" "ppsspp" "puae" "yabause")
+-no7Zip=("bsnes")
++no7Zip=("bsnes" "ppsspp")
+ needsAsync=("mupen64plus_next" "dosbox_pure" "ppsspp" "azahar" "bsnes" "bluemsx" "scummvm")
+ 
+@@ -92,6 +92,9 @@ for f in $(ls -v *_emscripten.bc); do
+   if [[ "$PTHREADS" = "YES" ]]; then
+     threads=1
+     pthread=4
++    if [ "$name" = "puae" ]; then
++      pthread=8
++    fi
+   fi
+ 
+   if [[ $(containsElement $name "${largeStack[@]}") = 1 ]]; then

@@ -3,7 +3,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type ReactNode, type Ref, type SyntheticEvent } from 'react';
 import Image from 'next/image';
 import { useBoxArt } from '@/lib/boxes/art';
-import { asBlock, difference, edgeColors, getSystemBox, type BoxKind } from '@/lib/boxes/kinds';
+import { asBlock, edgeColors, getSystemBox, isSameCover, type BoxKind } from '@/lib/boxes/kinds';
 import { boxDrag, boxPointer, dropBox, holdBox, STANDING, wasDragged } from '@/lib/boxes/motion';
 import { useCover, type Cover } from '@/lib/library/custom-art';
 import { hasCustomCover } from '@/lib/library/game';
@@ -101,14 +101,11 @@ function Front({ game, cover, place, children, onLoad, ...rest }: Pick<GameBoxPr
     );
 }
 
-/** Looking more different than this, a scan is of another edition's cover. */
-const SAME_COVER = 0.12;
-
 /** Whether a scan is of the same cover, and has more to see. */
 const isSharper = (scan: HTMLImageElement, cover: HTMLImageElement) =>
     scan.naturalWidth > cover.naturalWidth * 1.2
     && !isOff((scan.naturalWidth / scan.naturalHeight) / (cover.naturalWidth / cover.naturalHeight))
-    && difference(scan, cover) < SAME_COVER;
+    && isSameCover(scan, cover);
 
 /** The thinnest spine with room for a logo, and for the console's name on two lines.
  *  Thinner ones have the title in type, as many real ones do. */

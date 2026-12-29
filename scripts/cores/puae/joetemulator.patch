@@ -1,0 +1,14 @@
+diff --git a/libretro-common/include/retro_timers.h b/libretro-common/include/retro_timers.h
+index 9604125..c4da099 100644
+--- a/libretro-common/include/retro_timers.h
++++ b/libretro-common/include/retro_timers.h
+@@ -101,7 +101,8 @@ static int nanosleepDOS(const struct timespec *rqtp, struct timespec *rmtp)
+ #elif defined(WIIU)
+ #define retro_sleep(msec) (OSSleepTicks(ms_to_ticks((msec))))
+ #elif defined(EMSCRIPTEN)
+-#define retro_sleep(msec) (emscripten_sleep(msec))
++/* defined in frontend, as in later versions. emscripten_sleep takes Asyncify, which this is built without. */
++void retro_sleep(unsigned msec);
+ #else
+ static INLINE void retro_sleep(unsigned msec)
+ {

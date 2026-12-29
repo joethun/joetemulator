@@ -1,0 +1,142 @@
+diff --git a/rsx/rsx_lib_gl.cpp b/rsx/rsx_lib_gl.cpp
+index 2ce617a..5b59e10 100644
+--- a/rsx/rsx_lib_gl.cpp
++++ b/rsx/rsx_lib_gl.cpp
+@@ -957,6 +957,18 @@ static void Texture_set_sub_image_window(
+    /* TODO - Am I indexing data out of bounds? */
+    uint16_t* sub_data = &( data[index] );
+ 
++#ifdef HAVE_OPENGLES3
++   /* The PlayStation's pixels are 1555 REV, which GLES doesn't have. As 5551, all else is as with desktop GL. */
++   std::vector<uint16_t> pixels((size_t) resolution[0] * resolution[1]);
++   for (size_t i = 0; i < pixels.size(); i++)
++   {
++      uint16_t abgr = sub_data[i / resolution[0] * row_len + i % resolution[0]];
++      pixels[i]     = (abgr << 11) | ((abgr & 0x3e0) << 1) | ((abgr & 0x7c00) >> 9) | (abgr >> 15);
++   }
++   sub_data = pixels.data();
++   row_len  = resolution[0];
++#endif
++
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint) row_len);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glBindTexture(GL_TEXTURE_2D, tex->id);
+@@ -1136,29 +1148,18 @@ static void GlRenderer_upload_textures(
+    if (!DRAWBUFFER_IS_EMPTY(renderer->command_buffer))
+       GlRenderer_draw(renderer);
+ 
+-   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+-   glBindTexture(GL_TEXTURE_2D, renderer->fb_texture.id);
+-   glTexSubImage2D(  GL_TEXTURE_2D,
+-         0,
+-         (GLint) top_left[0],
+-         (GLint) top_left[1],
+-         (GLsizei) dimensions[0],
+-         (GLsizei) dimensions[1],
++   Texture_set_sub_image_window(
++         &renderer->fb_texture,
++         top_left,
++         dimensions,
++         (size_t) VRAM_WIDTH_PIXELS,
+          GL_RGBA,
+ #ifdef HAVE_OPENGLES3
+          GL_UNSIGNED_SHORT_5_5_5_1,
+-         // bits are always in the order that they show
+-         // REV indicates the channels are in reversed order
+-         // RGBA
+-         // 16 bit unsigned short: R5 G5 B5 A1
+-         // RRRRRGGGGGBBBBBA
+ #else
+          GL_UNSIGNED_SHORT_1_5_5_5_REV,
+-         // ABGR
+-         // 16 bit unsigned short: A1 B5 G5 R5
+-         // ABBBBBGGGGGRRRRR
+ #endif
+-         (void*)pixel_buffer);
++         pixel_buffer);
+ 
+    uint16_t x_start    = top_left[0];
+    uint16_t x_end      = x_start + dimensions[0];
+diff --git a/rsx/shaders_gl/command_fragment.glsl.h b/rsx/shaders_gl/command_fragment.glsl.h
+index ab05bcd..6293b0d 100644
+--- a/rsx/shaders_gl/command_fragment.glsl.h
++++ b/rsx/shaders_gl/command_fragment.glsl.h
+@@ -73,17 +73,7 @@ uint rebuild_psx_color(vec4 color) {
+   uint g = uint(floor(color.g * 31. + 0.5));
+   uint b = uint(floor(color.b * 31. + 0.5));
+ 
+-)
+-#ifdef HAVE_OPENGLES3
+-STRINGIZE(
+-  return (r << 11) | (g << 6) | (b << 1) | a;
+-)
+-#else
+-STRINGIZE(
+   return (a << 15) | (b << 10) | (g << 5) | r;
+-)
+-#endif
+-STRINGIZE(
+ }
+ 
+ // Texture color 0x0000 is special in the Playstation GPU, it denotes
+@@ -94,20 +84,6 @@ bool is_transparent(vec4 texel) {
+   return rebuild_psx_color(texel) == 0U;
+ }
+ 
+-// reinterpret 5551 color for GLES (doesn't support 1555 REV)
+-vec4 reinterpret_color(vec4 color) {
+-  // rebuild as 5551
+-  uint pre_bits = rebuild_psx_color(color);
+-
+-  // interpret as 1555
+-  float a = float((pre_bits & 0x8000U) >> 15) / 31.;
+-  float b = float((pre_bits & 0x7C00U) >> 10) / 31.;
+-  float g = float((pre_bits & 0x3E0U) >> 5) / 31.;
+-  float r = float(pre_bits & 0x1FU) / 31.;
+-
+-  return vec4(r, g, b, a);
+-}
+-
+ // PlayStation dithering pattern. The offset is selected based on the
+ // pixel position in VRAM, by blocks of 4x4 pixels. The value is added
+ // to the 8bit color components before they're truncated to 5 bits.
+@@ -182,17 +158,7 @@ vec4 sample_texel(vec2 coords) {
+       texel = vram_get_pixel(clut_x, clut_y);
+    }
+ 
+-)
+-#ifdef HAVE_OPENGLES3
+-STRINGIZE(
+-   return reinterpret_color(texel);
+-)
+-#else
+-STRINGIZE(
+    return texel;
+-)
+-#endif
+-STRINGIZE(
+ }
+ )
+ 
+diff --git a/rsx/shaders_gl/output_fragment.glsl.h b/rsx/shaders_gl/output_fragment.glsl.h
+index 1a41ff6..09aa9e3 100644
+--- a/rsx/shaders_gl/output_fragment.glsl.h
++++ b/rsx/shaders_gl/output_fragment.glsl.h
+@@ -24,17 +24,7 @@ static const char *output_fragment = GLSL_FRAGMENT(
+       uint g = uint(floor(color.g * 31. + 0.5));
+       uint b = uint(floor(color.b * 31. + 0.5));
+ 
+-)
+-#ifdef HAVE_OPENGLES3
+-STRINGIZE(
+-      return (r << 11) | (g << 6) | (b << 1) | a;
+-)
+-#else
+-STRINGIZE(
+       return (a << 15) | (b << 10) | (g << 5) | r;
+-)
+-#endif
+-STRINGIZE(
+    }
+ 
+    void main() {
