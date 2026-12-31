@@ -7,7 +7,10 @@
 # like the other cores' and exports pause, fast-forward, reset, PCSX2's settings and
 # memory reads for achievements. The patch also speeds up the games PCSX2 runs without MTVU, such as
 # PaRappa the Rapper 2: it compiles their VU1 code, which was interpreted, and skips
-# their waits for DMA. Games PCSX2 runs without clamping, such as Hitman: Blood
+# their waits for DMA. While only VU1's or the GIF's transfers are due, the I/O
+# processor runs in larger slices. The VU1 status flag's sticky bits, a tenth of the
+# time VU1 code took, are only kept once a program reads the flag (PCSX2's flag speed
+# hack, on by default). Games PCSX2 runs without clamping, such as Hitman: Blood
 # Money, get their VU code compiled too, only where it's worth it, and VU0 runs a
 # program in one go while VIF0 waits for it. Waits for the clock are skipped. A save
 # state is compressed while the game goes on. A VU register minus itself is 0, as on
