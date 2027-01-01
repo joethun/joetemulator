@@ -1,3 +1,4 @@
+import { text, view } from '@/lib/discs/bytes';
 import { fileExt, stripExt } from '@/lib/files/names';
 
 /** What a Dreamcast disc says it is. */
@@ -53,15 +54,14 @@ const GDROM_TAGS = new Set(['CHGD', 'CHGT']);
 /** Whether a .chd holds a GD-ROM, which only the Dreamcast took. */
 async function isGDROMImage(chd: Blob): Promise<boolean> {
     const HEADER_BYTES = 124;
-    const header = new DataView(await chd.slice(0, HEADER_BYTES).arrayBuffer());
-    const ascii = (view: DataView, at: number, length: number) => new TextDecoder('ascii').decode(new Uint8Array(view.buffer, at, length));
-    if (header.byteLength < HEADER_BYTES || ascii(header, 0, 8) !== CHD_MAGIC || header.getUint32(12) !== CHD_VERSION) return false;
+    const header = await view(chd, 0, HEADER_BYTES);
+    if (header.byteLength < HEADER_BYTES || text(header, 0, 8) !== CHD_MAGIC || header.getUint32(12) !== CHD_VERSION) return false;
     // A chain of records, each with its tag, its length and where the next one is.
     const RECORD_BYTES = 16;
     for (let at = Number(header.getBigUint64(48)), left = 200; at && left; left--) {
-        const record = new DataView(await chd.slice(at, at + RECORD_BYTES).arrayBuffer());
+        const record = await view(chd, at, RECORD_BYTES);
         if (record.byteLength < RECORD_BYTES) return false;
-        if (GDROM_TAGS.has(ascii(record, 0, 4))) return true;
+        if (GDROM_TAGS.has(text(record, 0, 4))) return true;
         at = Number(record.getBigUint64(8));
     }
     return false;

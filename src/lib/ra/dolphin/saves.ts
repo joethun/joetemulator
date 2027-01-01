@@ -12,8 +12,14 @@ export const USER_DIR = '/dolphin-user';
 
 /** GameCube memory cards, one file per save: `<region>/Card A/<maker>-<game>-<name>.gci`. */
 const CARDS_DIR = `${SAVES_DIR}/GameCube`;
-/** The Wii's own storage, where each game saves under `title/00010000/<its code in hex>/`. */
+/** The Wii's own storage, where each game saves under `title/00010000/<its code in hex>/`, or `00010001` if it came as a WAD. */
 const NAND_DIR = `${SAVES_DIR}/Wii`;
+
+/**
+ * What Dolphin unpacks from a WAD each time it boots one, and the folders that passes through.
+ * Never stored: it's some 40 MB, which every other game would load as well.
+ */
+export const UNPACKED = new RegExp(`^${NAND_DIR}/(?:title/00010001/[^/]+/content|import|tmp)/`);
 
 /** What Dolphin calls them in its user folder. */
 const FOLDERS = [['GC', CARDS_DIR], ['Wii', NAND_DIR]] as const;
@@ -31,13 +37,13 @@ const toHex = (s: string) => Array.from(s, c => c.charCodeAt(0).toString(16).pad
 
 /**
  * Matches the paths of what a disc's game saved: its files on the cards, or in
- * its folder on the Wii. That folder also has a part of the disc, in `content`.
+ * its folder on the Wii. That folder also has a part of the disc, or all of a WAD, in `content`.
  */
 function savesOf({ id, system }: NintendoDisc, wiiFolder = '/data/.'): RegExp {
     const game = id.slice(0, 4);
     const maker = id.slice(4, 6);
     return system === 'wii'
-        ? new RegExp(`^${NAND_DIR}/title/0001000[04]/${toHex(game)}${wiiFolder}`)
+        ? new RegExp(`^${NAND_DIR}/title/0001000[014]/${toHex(game)}${wiiFolder}`)
         : new RegExp(`^${CARDS_DIR}/[^/]+/Card [AB]/${escapeRegExp(`${maker}-${game}-`)}[^/]*\\.gci$`);
 }
 

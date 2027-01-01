@@ -9,7 +9,7 @@ import { normalizeTitle } from '@/lib/titles';
 import { oncePerKey } from '@/lib/utils';
 
 /** What a big disc's DAT lists it by: a PlayStation 2 or Dreamcast game's serial, or the first
- *  four characters of a GameCube or Wii game's code. */
+ *  four characters of a GameCube or Wii game's code, which WiiWare has too. */
 const readDiscKey = async (disc: File, core: string): Promise<string | null | undefined> => {
     if (isPS2(core)) return (await readPS2Disc(disc))?.serial;
     if (isDreamcast(core)) return (await readDreamcastTrack(disc))?.serial;

@@ -143,7 +143,7 @@ export class Runtime {
             // they must be in the config — assigning them later has no effect.
             ...(this.crashes?.wrap(hooks) ?? hooks),
         });
-        await mountSaveFS(mod);
+        await mountSaveFS(mod, setup.unstored);
 
         const gc = this.gc = setup.control(mod);
         await gc.configure(info, bios);

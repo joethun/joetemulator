@@ -64,8 +64,8 @@ async function raRequest<T>(params: Record<string, string>): Promise<T> {
     return json;
 }
 
-/** Formats that hold a GameCube or Wii disc as it is. Only the core can read the others. */
-const PLAIN_DISC_EXTS = new Set(['iso', 'gcm']);
+/** Formats of GameCube and Wii games that achievements know as they are. Only the core can read the others. */
+const HASHABLE_EXTS = new Set(['iso', 'gcm', 'wad']);
 
 /** A game of big discs, to be read a part at a time, and the disc it's identified by. That can be a list of others among the files. */
 function firstDisc(roms: RomFile[], system: string): { files: GameFile[]; path: string } {
@@ -125,7 +125,7 @@ export async function fetchLibraryAchievements(game: Game, hardcore: boolean): P
     if (consoleId == null) return { kind: 'unsupported', message: CHEEVOS_MESSAGE.unsupportedSystem };
 
     // Only the core can read inside an RVZ, say; a play session remembers the hash.
-    if (isDolphinSystem(game.core) && !PLAIN_DISC_EXTS.has(fileExt(game.fileName ?? ''))
+    if (isDolphinSystem(game.core) && !HASHABLE_EXTS.has(fileExt(game.fileName ?? ''))
         && !getCachedHash(game.core, game.fileName!)) {
         return { kind: 'unsupported', message: 'Play this game once with RetroAchievements on to see its achievements.' };
     }

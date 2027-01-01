@@ -1,3 +1,4 @@
+import { align64, text, view } from '@/lib/discs/bytes';
 import { stripExt } from '@/lib/files/names';
 
 /**
@@ -29,13 +30,6 @@ const NCCH_HEADER_BYTES = 0x200;
 /** Set in the last byte of the NCCH's flags when nothing in it is encrypted. */
 const NO_CRYPTO = 0x4;
 
-const view = async (blob: Blob, offset: number, length: number): Promise<DataView> =>
-    new DataView(await blob.slice(offset, offset + length).arrayBuffer());
-
-/** The characters at an offset, or '' past the end. */
-const text = (data: DataView, offset: number, length: number): string =>
-    data.byteLength < offset + length ? '' : String.fromCharCode(...new Uint8Array(data.buffer, offset, length));
-
 /** Read the header of an NCCH, the container each program is in. */
 async function readNCCH(file: Blob, offset: number): Promise<Omit<Headers, 'contents' | 'unwrapped'> | null> {
     const header = await view(file, offset, NCCH_HEADER_BYTES);
@@ -53,9 +47,7 @@ const SIGNATURE_BYTES: Record<number, number> = { 0x10003: 0x240, 0x10004: 0x140
 /** Find the game in a CIA, the format of what's installed on the console. The core doesn't read those itself. */
 async function openCIA(file: Blob): Promise<Headers | null> {
     const header = await view(file, 0, 0x20);
-    // Every section starts at a multiple of 64.
-    const align = (n: number) => Math.ceil(n / 64) * 64;
-    const metadataAt = align(CIA_HEADER_BYTES) + align(header.getUint32(0x08, true)) + align(header.getUint32(0x0c, true));
+    const metadataAt = align64(CIA_HEADER_BYTES) + align64(header.getUint32(0x08, true)) + align64(header.getUint32(0x0c, true));
     const metadataBytes = header.getUint32(0x10, true);
     const metadata = await view(file, metadataAt, metadataBytes);
     if (metadata.byteLength < 4) return null;
@@ -63,7 +55,7 @@ async function openCIA(file: Blob): Promise<Headers | null> {
     // The first of the contents, at the end of the metadata, is the game. Others are its manual and such.
     const record = signature + 0x9c4;
     if (!signature || metadata.byteLength < record + 0x10) return null;
-    const start = metadataAt + align(metadataBytes);
+    const start = metadataAt + align64(metadataBytes);
     const contents = file.slice(start, start + Number(metadata.getBigUint64(record + 0x08)));
     const installEncrypted = (metadata.getUint16(record + 0x06) & 1) !== 0;
     const ncch = installEncrypted ? null : await readNCCH(contents, 0);

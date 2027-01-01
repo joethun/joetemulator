@@ -15,7 +15,8 @@ import type { PendingFile } from '@/types';
  * Deliberately excludes disc/disk-image extensions shared across systems
  * (iso, bin, cue, chd, img, pbp, …) and Commodore disk formats (d64, prg, tap):
  * those are ambiguous, so they fall through to the picker. GameCube, Wii,
- * PlayStation 2 and Dreamcast discs are the exception: they say what they are.
+ * PlayStation 2 and Dreamcast games are the exception, as they say what they
+ * are. That goes for WiiWare's .wad too, which Doom's levels also come as.
  */
 const EXT_TO_CORE: Record<string, string> = {
     // Nintendo

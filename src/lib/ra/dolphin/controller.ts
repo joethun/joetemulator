@@ -11,7 +11,7 @@ import {
     DolphinDrive, WIDESCREEN, discReaders, dolphinSettings, openDolphinVideo, showWide, streamDiscs, watchDolphinMemory,
     type DolphinVideo,
 } from '@/lib/ra/dolphin/core';
-import { DiscSaves, linkSaves } from '@/lib/ra/dolphin/saves';
+import { DiscSaves, UNPACKED, linkSaves } from '@/lib/ra/dolphin/saves';
 import { WiiRemotes, plugGameCubePad } from '@/lib/ra/dolphin/wii-remote';
 import { GameController, type CoreContext, type CoreSetup } from '@/lib/ra/game';
 import type { MemoryWatch } from '@/lib/ra/memory-watch';
@@ -20,11 +20,12 @@ import { CanvasShader } from '@/lib/ra/video/canvas-shader';
 
 export async function openDolphin(context: CoreContext): Promise<CoreSetup> {
     const disc = await readNintendoDisc(context.roms[0].file!);
-    if (!disc) throw new Error("This isn't a GameCube or Wii disc image. Use an .iso, .rvz or .wbfs file.");
+    if (!disc) throw new Error("This isn't a GameCube or Wii game. Use an .iso, .rvz, .wbfs or .wad file.");
     const video = await openDolphinVideo(context.canvas);
     return {
         canvas: video?.placeholder,
         reportsCrashes: true,
+        unstored: UNPACKED,
         control: mod => new DolphinController(mod as DolphinModule, context, disc, video),
         dispose: () => video?.dispose(),
     };

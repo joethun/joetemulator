@@ -6,7 +6,7 @@ import { openZipEntry, readZipDirectory } from '@/lib/files/zip';
 import { normalizeTitle } from '@/lib/titles';
 import type { ZipDiscRef } from '@/types';
 
-/** File extensions that can be part of a disc set, and those of 3DS games, which are as big and unpacked from zips alike. */
+/** File extensions that can be part of a disc set, and those of 3DS and WiiWare games, which are as big and unpacked from zips alike. */
 export const DISC_EXTS = new Set([
     'cue', 'ccd', 'toc', 'mdf', 'gdi', 'cdi', 'chd', 'pbp', 'iso', 'img', 'bin', 'raw', 'sub', ...NINTENDO_DISC_EXTS, ...N3DS_ROM_EXTS,
 ]);

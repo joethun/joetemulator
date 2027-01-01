@@ -76,6 +76,8 @@ export interface CoreSetup {
     config?: Record<string, unknown> & Pick<LoopHooks, 'preMainLoop'>;
     /** It calls onCrash itself. The runtime does for the others. */
     reportsCrashes?: boolean;
+    /** Matches the files in the saves directory that are never stored, as the core makes them again each time. */
+    unstored?: RegExp;
     /** Make what drives the core. Call once the saves directory is mounted. */
     control(mod: LibretroModule): GameController;
     /** Let go of the above. Call once the core has stopped. */

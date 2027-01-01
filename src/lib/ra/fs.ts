@@ -50,8 +50,9 @@ export function writeFile(mod: LibretroModule, path: string, data: Uint8Array | 
  * Have a core store only the files it changed itself, and delete only those it deleted.
  * IDBFS makes the store the same as what the core has, for every game at once: that would
  * delete or undo whatever a game in another tab has saved since this one started.
+ * Files that match `unstored` it never stores.
  */
-function storeOwnChanges({ FS }: LibretroModule): void {
+function storeOwnChanges({ FS }: LibretroModule, unstored?: RegExp): void {
     const { IDBFS } = FS.filesystems;
     const { reconcile } = IDBFS;
     /** The date of each file as this core last loaded or stored it. */
@@ -64,7 +65,8 @@ function storeOwnChanges({ FS }: LibretroModule): void {
     IDBFS.reconcile = (from, to, done) => {
         const changed = (path: string): boolean => {
             const file = from.entries[path];
-            return file ? file.timestamp.getTime() !== known.get(path) : isDeleted(path);
+            if (!file) return isDeleted(path);
+            return file.timestamp.getTime() !== known.get(path) && !unstored?.test(path);
         };
         // Loading takes everything that's stored.
         const pick = (set: typeof from) => from.type === 'remote' ? set : {
@@ -82,9 +84,9 @@ function storeOwnChanges({ FS }: LibretroModule): void {
 }
 
 /** Never unmounted: what's written last is only stored a moment later, which can be after the game is closed. */
-export async function mountSaveFS(mod: LibretroModule): Promise<void> {
+export async function mountSaveFS(mod: LibretroModule, unstored?: RegExp): Promise<void> {
     mkdirP(mod, SAVES_DIR);
-    storeOwnChanges(mod);
+    storeOwnChanges(mod, unstored);
     mod.FS.mount(mod.FS.filesystems.IDBFS, { autoPersist: true }, SAVES_DIR);
     await new Promise<void>((resolve, reject) => mod.FS.syncfs(true, err => err ? reject(err) : resolve()));
 }

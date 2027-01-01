@@ -1126,6 +1126,25 @@ index 139e040..2b848de 100644
  const ENTRIES: u32 = 512 * 1024;
  const SESSION_BYTES: u32 = 192 << 20;
  const JOB_BYTES: u32 = 16 << 20;
+diff --git a/emulatorjs/mounted-regions.js b/emulatorjs/mounted-regions.js
+index f7c728e..640eb4e 100644
+--- a/emulatorjs/mounted-regions.js
++++ b/emulatorjs/mounted-regions.js
+@@ -6,7 +6,13 @@ import {planMountedDisc} from './region-volume.js';
+ // RetroArch synchronously. No command can interleave a translation slice.
+ // Dolphin owns CPU-side installation and re-verification after a restore.
+ export function beginMountedRegions(core) {
+-  const session = beginRegionPlan(core, () => false, signal => planMountedDisc(core, signal));
++  const session = beginRegionPlan(core, () => false, async signal => {
++    // The program in a WAD, as WiiWare comes in, is encrypted, and mostly
++    // started by a small loader: it's compiled as it runs.
++    if (core.UTF8ToString(core._GetPlatform()) === 'Wii WAD')
++      return {discKey:`wad-${core.UTF8ToString(core._GetGameId())}-${core._GetRevision()}`, plan:null};
++    return planMountedDisc(core, signal);
++  });
+   // The first successful restore may predate the asynchronous planner import.
+   const replay = core.presentation;
+   if (replay?.stats.epoch) session.stopWarmup();
 diff --git a/emulatorjs/patches/CachedInterpreter.cpp.patch b/emulatorjs/patches/CachedInterpreter.cpp.patch
 index b8685c5..074601c 100644
 --- a/emulatorjs/patches/CachedInterpreter.cpp.patch
@@ -6607,6 +6626,41 @@ index 0000000..8aecc05
 +       destination_offset > std::numeric_limits<u32>::max() - packet_bytes ||
 +       (vertex_bytes != 0 && vertices == nullptr) || (index_bytes != 0 && indices == nullptr) ||
 +       vertex_bytes > packet_bytes || index_bytes > packet_bytes - vertex_bytes)
+diff --git a/emulatorjs/patches/dolphin_web_discio.cpp.patch b/emulatorjs/patches/dolphin_web_discio.cpp.patch
+index e470408..82bc0b6 100644
+--- a/emulatorjs/patches/dolphin_web_discio.cpp.patch
++++ b/emulatorjs/patches/dolphin_web_discio.cpp.patch
+@@ -1,8 +1,16 @@
+ # wasm-dolphin/core/upstream/dolphin_web_discio.cpp
+ # SHA256 3840d0126a482a3a09bdc877639512d897f5ccded5345c9afcf488cb2577e275
+ # The regular worker excludes the upstream test bindings and guest profiling hooks.
++# A WAD, as WiiWare comes in, can be mounted like a disc.
+ --- a/dolphin_web_discio.cpp
+ +++ b/dolphin_web_discio.cpp
++@@ -102,5 +102,5 @@
++ };
++
++-std::unique_ptr<DiscIO::VolumeDisc> s_disc;
+++std::unique_ptr<DiscIO::Volume> s_disc;
++ std::string s_game_id;
++ std::string s_game_title;
+ @@ -721,4 +721,7 @@
+  }  // namespace
+ 
+@@ -11,6 +19,13 @@
+ +#endif
+  extern "C"
+  {
++@@ -818,5 +821,5 @@
++     return 0;
++
++-  s_disc = DiscIO::CreateDisc(std::string(path));
+++  s_disc = DiscIO::CreateVolume(std::string(path));
++   if (!s_disc)
++   {
+ @@ -1012,4 +1015,7 @@
+  void DolphinWeb_HarnessOnStateLoaded()
+  {
 diff --git a/emulatorjs/platform/loop.c b/emulatorjs/platform/loop.c
 index c34fe5f..b3fd3c4 100644
 --- a/emulatorjs/platform/loop.c
@@ -6760,7 +6814,7 @@ index 3681c41..38004bb 100644
    message(FATAL_ERROR "Unexpected upstream JIT setup")
  endif()
 diff --git a/engine/dolphin.cpp b/engine/dolphin.cpp
-index 22284b1..44484b7 100644
+index 22284b1..76e92cf 100644
 --- a/engine/dolphin.cpp
 +++ b/engine/dolphin.cpp
 @@ -3,17 +3,32 @@
@@ -6842,7 +6896,7 @@ index 22284b1..44484b7 100644
 +  }
 +} memory_watch;
 +
-+bool wii_disc;
++bool wii_game;
 +unsigned wii_remotes = 1;  // a bit per player
 +
 +// Controllers Dolphin's own input system can map onto its emulated Wii Remotes,
@@ -6902,7 +6956,7 @@ index 22284b1..44484b7 100644
 +// A Wii's second memory, 64 MB. Null on a GameCube.
 +EMSCRIPTEN_KEEPALIVE std::uint8_t* DolphinWeb_ExRam() { return Core::System::GetInstance().GetMemory().GetEXRAM(); }
 +
-+EMSCRIPTEN_KEEPALIVE int DolphinWeb_IsWii() { return wii_disc; }
++EMSCRIPTEN_KEEPALIVE int DolphinWeb_IsWii() { return wii_game; }
 +
 +// How often the console refreshes, which games change: many European ones run
 +// at 60 Hz after booting at 50.
@@ -6919,7 +6973,7 @@ index 22284b1..44484b7 100644
 +// WiimoteNew.ini now says. Works before a game boots too.
 +EMSCRIPTEN_KEEPALIVE int DolphinWeb_SetWiiRemotes(unsigned remotes) {
 +  wii_remotes = remotes;
-+  if (!wii_disc) return 1;
++  if (!wii_game) return 1;
 +  if (dolphin_engine_drain() != DOLPHIN_OK) return 0;
 +  Wiimote::LoadConfig();
 +  apply_wii_remotes();
@@ -6984,22 +7038,23 @@ index 22284b1..44484b7 100644
    [[maybe_unused]] const bool continued = fields.end_field([] {
      Core::System::GetInstance().GetCPU().Break();
  #ifdef DOLPHIN_GUEST_PROFILE
-@@ -118,7 +300,9 @@ bool initialize(bool webgpu) {
+@@ -118,7 +300,10 @@ bool initialize(bool webgpu) {
  }
  
  bool mount(const char* path, dolphin_game& game) {
 -  if (!MountDisc(path) || std::strcmp(GetPlatform(), "GameCube") != 0) return false;
 +  if (!MountDisc(path)) return false;
-+  wii_disc = std::strcmp(GetPlatform(), "Wii") == 0;
-+  if (!wii_disc && std::strcmp(GetPlatform(), "GameCube") != 0) return false;
++  const std::string platform = GetPlatform();
++  wii_game = platform == "Wii" || platform == "Wii WAD";
++  if (!wii_game && platform != "GameCube") return false;
    game.pal = std::strcmp(GetRegion(), "PAL") == 0;
    std::strncpy(game.id, GetGameId(), sizeof(game.id) - 1);
    game.initial_frame = GetFrame(); // Exclude the pre-boot metadata image.
-@@ -131,7 +315,12 @@ bool boot(const char* path, FieldControl& fields) {
+@@ -131,7 +316,12 @@ bool boot(const char* path, FieldControl& fields) {
    // on the same browser thread that is synchronously stopping the core.
    // Apply this per boot. Never change the user's persistent configuration.
    Config::SetCurrent(Config::MAIN_TIME_TRACKING, false);
-+  if (wii_disc) start_wii_remotes();
++  if (wii_game) start_wii_remotes();
    SetPpcWasmJitWarmup(1, 60);
 +  // The video thread waits for work by checking for it over and over. Let it
 +  // sleep once there's been none for this many microseconds: spinning on slows
@@ -7100,10 +7155,10 @@ index 7ee38e3..4f0044c 100644
    const auto* payload = static_cast<const uint8_t*>(data) + sizeof(header);
    if (!accepted(dolphin_engine_load(payload, header.length))) return false;
 diff --git a/libretro/target.cmake b/libretro/target.cmake
-index 211ad30..3302651 100644
+index 211ad30..11c3c6f 100644
 --- a/libretro/target.cmake
 +++ b/libretro/target.cmake
-@@ -36,11 +36,19 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+@@ -36,11 +36,25 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
      # The plain Libretro and direct hosts use the compiler from the archive.
      # Share FIFO semantics with the worker without its region or probe flags.
      replace_guest_source(core "^PowerPC/CachedInterpreter/CachedInterpreter[.]cpp$")
@@ -7120,19 +7175,38 @@ index 211ad30..3302651 100644
      replace_guest_source(videowebgpu "^WebGPUCommandStream[.]cpp$")
 +    replace_guest_source(videowebgpu "^WebGPUTexture[.]cpp$")
 +    replace_guest_source(videowebgpu "^WebGPUVertexManager[.]cpp$")
++    # A console has two fonts built in, which some games write with. Without
++    # these stand-ins of Dolphin's, their text is blank.
++    foreach(file font_western.bin font_japanese.bin font-licenses.txt)
++      target_link_options(dolphin_web_core PRIVATE
++        "SHELL:--embed-file ${CMAKE_SOURCE_DIR}/Data/Sys/GC/${file}@/dolphin-sys/GC/${file}")
++    endforeach()
      get_target_property(standalone_options dolphin_web_core LINK_OPTIONS)
      target_sources(dolphin_web_core PRIVATE
        "${RETRO_ROOT}/engine/dolphin.cpp"
+diff --git a/scripts/build-emulatorjs.py b/scripts/build-emulatorjs.py
+index 3e76e7a..34f00a0 100644
+--- a/scripts/build-emulatorjs.py
++++ b/scripts/build-emulatorjs.py
+@@ -122,7 +122,7 @@ functions += ['_GetVideoStats', '_GetCoreStatus', '_DolphinWeb_ResetPressed', '_
+               '_GetLastLoadedCoreTicksHigh', '_GetLastLoadedCoreTicksLow', '_GetPpcWasmBlockRunCount']
+ if not options.guest_profile:
+     # Read only through the separate metadata volume mounted by the engine.
+-    functions += ['_GetDataSize', '_ReadDisc']
++    functions += ['_GetDataSize', '_ReadDisc', '_GetPlatform', '_GetGameId', '_GetRevision']
+ methods = (out / 'runtime.txt').read_text().strip().split(',')
+ methods += ['HEAP32', 'HEAPF32', 'HEAPU32', 'ccall', 'PThread']
+ args += ['-sEXPORT_NAME=EJS_Runtime', '-sENVIRONMENT=web,worker',
 diff --git a/scripts/game-settings.mjs b/scripts/game-settings.mjs
-index 89516a7..8a745fe 100644
+index 89516a7..08b8418 100644
 --- a/scripts/game-settings.mjs
 +++ b/scripts/game-settings.mjs
 @@ -16,6 +16,9 @@ export function playerPolicy(policy) {
    return {...policy, keys};
  }
  
-+// The port links GameCube discs only. Wii ones start with R or S.
-+const discIds = '^[GDPURS]';
++// The port links GameCube discs only. This is every game: all but the Wii's own menu.
++const discIds = '^[A-Z]';
 +
  const option = '-DDOLPHIN_WEB_GAMESETTINGS_DIR=';
  
@@ -7192,10 +7266,10 @@ index c6e2d2b..945ce2c 100644
              target.parent.mkdir(parents=True, exist_ok=True)
              data = (scratch / name).read_bytes()
 diff --git a/test/emulatorjs-build.mjs b/test/emulatorjs-build.mjs
-index b8cebce..81705fc 100644
+index b8cebce..6cefbf1 100644
 --- a/test/emulatorjs-build.mjs
 +++ b/test/emulatorjs-build.mjs
-@@ -174,33 +174,223 @@ test('the staged module worker discovers code through logical mounted volume rea
+@@ -174,41 +174,231 @@ test('the staged module worker discovers code through logical mounted volume rea
      child.on('error', error => worker.onerror(error));
      return worker;
    };
@@ -7444,8 +7518,27 @@ index b8cebce..81705fc 100644
  });
  
  test('the mounted planner observes a restore before or after its dynamic import', async t => {
+   const {pathToFileURL} = await import('node:url');
+   const dir = await stageRegions(t);
+   writeFileSync(join(dir, 'regions.js'), `
+-    export function beginRegionPlan(core) {
+-      return {stopWarmup:() => ++core.stops};
++    export function beginRegionPlan(core, _, prepare) {
++      return {prepare, stopWarmup:() => ++core.stops};
+     }
+   `);
+   const {beginMountedRegions} = await import(pathToFileURL(join(dir, 'mounted-regions.js')));
+@@ -222,4 +412,8 @@ test('the mounted planner observes a restore before or after its dynamic import'
+     resetEvents.dispatchEvent(new Event('change'));
+     assert.equal(core.stops, 1);
+   }
++  // What's in a WAD can't be planned ahead. The core tells which one it is.
++  const names = ['Wii WAD', 'WTDE01'];
++  const wad = {UTF8ToString:at => names[at], _GetPlatform:() => 0, _GetGameId:() => 1, _GetRevision:() => 258};
++  assert.deepEqual(await beginMountedRegions(wad).prepare(), {discKey:'wad-WTDE01-258', plan:null});
+ });
 diff --git a/test/game-settings-audit.mjs b/test/game-settings-audit.mjs
-index 4ce5303..0b754d7 100644
+index 4ce5303..9d42d21 100644
 --- a/test/game-settings-audit.mjs
 +++ b/test/game-settings-audit.mjs
 @@ -64,7 +64,8 @@ test('the player retains all upstream overrides and adds only requested CPU cull
@@ -7453,40 +7546,60 @@ index 4ce5303..0b754d7 100644
      }
    }
 -  assert.deepEqual(readdirSync(settingsDirectory).sort(), expected);
-+  // Wii discs are linked under the same policy. This inventory is the GameCube's.
++  // Wii games are linked under the same policy. This inventory is the GameCube's.
 +  assert.deepEqual(readdirSync(settingsDirectory).filter(name => eligible.test(name)).sort(), expected);
    const assignments = [...counts.values()].reduce((a, b) => a + b, 0);
    assert.deepEqual({examined:inputs.size, keys:counts.size, assignments, retained, changes},
      {examined:596, keys:43, assignments:512, retained:193, changes:8});
 diff --git a/test/linked-settings.mjs b/test/linked-settings.mjs
-index de1b58d..caf78de 100644
+index de1b58d..7a811d4 100644
 --- a/test/linked-settings.mjs
 +++ b/test/linked-settings.mjs
-@@ -6,7 +6,7 @@ import {settingsDigest} from '../scripts/game-settings.mjs';
+@@ -2,11 +2,12 @@
+ import assert from 'node:assert/strict';
+ import {readFileSync, readdirSync} from 'node:fs';
+ import {join} from 'node:path';
++import {config} from '../scripts/check-dolphin.mjs';
+ import {settingsDigest} from '../scripts/game-settings.mjs';
  
  // Review the policy and its upstream inputs together when changing the pin.
  // The aggregate covers names and contents without listing any game IDs here.
 -const digest = '213cbac36858f8d5eec4fc6a7fa5f55954f08054257a93c013e8e7348d4f237c';
-+const digest = 'fb9330b1ee1a88ab83ff1bb1b620274ed326a353556254722ebbb6179c80d123';
++const digest = 'ce79a85d485c5533d97474aa069db29917eb2d5c4658fdc53eb132022ffd3ad6';
  
  export const settingsDirectory = 'libretro-build/gamesettings-' + digest;
  
-@@ -14,7 +14,7 @@ export function checkLinkedSettings(wasm) {
+@@ -14,7 +15,7 @@ export function checkLinkedSettings(wasm) {
    const dir = settingsDirectory;
    assert.equal(settingsDigest(dir), digest);
    const files = readdirSync(dir).sort();
 -  assert.equal(files.length, 194);
-+  assert.equal(files.length, 441);
++  assert.equal(files.length, 593);
    const prefix = '/dolphin-sys/GameSettings/';
    let count = 0, culled = 0;
    for (let at = wasm.indexOf(prefix); at !== -1; at = wasm.indexOf(prefix, at + prefix.length)) ++count;
-@@ -27,6 +27,6 @@ export function checkLinkedSettings(wasm) {
+@@ -27,6 +28,21 @@ export function checkLinkedSettings(wasm) {
      if (body.includes('CPUCull = True\n')) ++culled;
      return prefix + file + '\0' + body;
    });
 -  assert.equal(culled, 8);
 +  assert.equal(culled, 13);
    assert.ok(wasm.includes(records.join('') + '/dolphin-sys/'), 'Incomplete or stale game settings');
++  // The console's own fonts, or some games have no text. The linker leaves out
++  // long runs of zeros, so look for what's between those, in order.
++  for (const font of ['font_western.bin', 'font_japanese.bin']) {
++    const path = '/dolphin-sys/GC/' + font;
++    let at = wasm.indexOf(path);
++    assert.notEqual(at, -1, 'Missing ' + font);
++    at += path.length;
++    const end = wasm.indexOf('/dolphin-sys/', at);
++    const body = readFileSync(join(config.sourceDir, 'Data/Sys/GC', font)).toString('latin1');
++    for (const part of body.split(/\0{8,}/)) {
++      const found = wasm.indexOf(part, at, 'latin1');
++      assert.ok(found !== -1 && found + part.length <= end, 'Stale ' + font);
++      at = found + part.length;
++    }
++  }
  }
 diff --git a/test/region-float-oracle.mjs b/test/region-float-oracle.mjs
 new file mode 100644
