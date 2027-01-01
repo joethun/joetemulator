@@ -1,23 +1,17 @@
-<div align="center">
-
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/readme/header-dark.svg"/>
-    <img src="docs/readme/header-light.svg" alt="Joe T Emulator" width="520"/>
+    <img src="docs/readme/header-light.svg" alt="Joe T Emulator: A web-based game library frontend for all of your retro titles." width="500"/>
   </picture>
+  <a href="https://joetemulator.netlify.app"><img src="docs/readme/play.svg" alt="joetemulator.netlify.app" width="160" align="right"/></a>
+  <br clear="right"/>
 </p>
 
-A web-based game library frontend for all of your retro titles.
+----
 
 <p>
-  <a href="https://joetemulator.netlify.app"><img src="docs/readme/play.svg" alt="joetemulator.netlify.app" width="160"/></a>
+  <img src="docs/readme/carousel.webp" alt="Screenshots of Joe T Emulator" width="100%"/>
 </p>
-
-<p>
-  <img src="docs/readme/carousel.webp" alt="Screenshots of Joe T Emulator" width="800"/>
-</p>
-
-</div>
 
 ## Features
 
