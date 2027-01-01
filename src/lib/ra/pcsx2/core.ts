@@ -12,6 +12,7 @@ import { MemoryWatch } from '@/lib/ra/memory-watch';
 import { FramePacer } from '@/lib/ra/pcsx2/frame-pacer';
 import type { PCSX2Module } from '@/lib/ra/types';
 import { PS2_CARD_BYTES } from '@/lib/saves/memory-cards';
+import { fnv1a } from '@/lib/utils';
 
 export const PCSX2_ASSETS = '/cores/pcsx2/';
 
@@ -61,6 +62,10 @@ export class PCSX2Screen {
     private port: MessagePort | null = null;
     private rafId = 0;
     private lastSeq = 0;
+    /** Frames drawn in software, before they're stretched to their shape. */
+    private readonly software = new OffscreenCanvas(1, 1).getContext('2d', { alpha: false })!;
+    /** The picture's width over its height. Frames drawn on the GPU come that way; those drawn in software don't. */
+    aspect = 4 / 3;
     private readonly pacer = new FramePacer();
     /** Frames drawn on the GPU that wait for their time, oldest first. */
     private waiting: Array<{ bitmap: ImageBitmap; due: number }> = [];
@@ -94,7 +99,7 @@ export class PCSX2Screen {
             next = this.waiting.shift()!.bitmap;
         }
         if (!next) return;
-        this.fit(next.width, next.height);
+        this.fit(this.canvas, next.width, next.height);
         this.ctx.drawImage(next, 0, 0);
         next.close();
     }
@@ -120,8 +125,10 @@ export class PCSX2Screen {
             // Drawn over while it was copied: the next tick gets the new one.
             if (Atomics.load(words, frame + FRAME.SEQ) !== seq) return;
             this.lastSeq = seq;
-            this.fit(width, height);
-            this.ctx.putImageData(image, 0, 0);
+            this.fit(this.software.canvas, width, height);
+            this.software.putImageData(image, 0, 0);
+            this.fit(this.canvas, Math.round(height * this.aspect), height);
+            this.ctx.drawImage(this.software.canvas, 0, 0, this.canvas.width, height);
         };
         this.rafId = requestAnimationFrame(tick);
     }
@@ -133,10 +140,11 @@ export class PCSX2Screen {
         this.waiting = [];
     }
 
-    private fit(width: number, height: number): void {
-        if (this.canvas.width === width && this.canvas.height === height) return;
-        this.canvas.width = width;
-        this.canvas.height = height;
+    /** Setting a canvas's size clears it, even to the size it has. */
+    private fit(canvas: HTMLCanvasElement | OffscreenCanvas, width: number, height: number): void {
+        if (canvas.width === width && canvas.height === height) return;
+        canvas.width = width;
+        canvas.height = height;
     }
 }
 
@@ -224,8 +232,21 @@ export class PCSX2Drive {
 
 // ── memory card ─────────────────────────────────────────────────────────────
 
-const CARD_FILE = 'card.ps2';
-const CARD_PATH = `/memcards/${CARD_FILE}`;
+/** Where PCSX2 looks for cards. */
+const CARDS_DIR = '/memcards';
+/** Where PCSX2 keeps a card's checksum, in a page consoles don't use. */
+const CHECKSUM = { START: 0x210, END: 0x218 } as const;
+
+/**
+ * Note a card's checksum on it. A save state remembers the checksum the card had. If the card
+ * has another when the state is loaded, PCSX2 takes it out for a moment, so the game reads it
+ * again. Otherwise the game would go by what it remembers, and save over anything newer. PCSX2
+ * itself only writes the checksum once it's done with a card, which is too late here.
+ */
+function noteChecksum(card: Uint8Array): void {
+    card.fill(0, CHECKSUM.START, CHECKSUM.END);
+    new DataView(card.buffer, card.byteOffset).setUint32(CHECKSUM.START, fnv1a(card));
+}
 
 /**
  * The game's memory card: each game has its own, in slot 1. PCSX2 writes to a
@@ -233,6 +254,8 @@ const CARD_PATH = `/memcards/${CARD_FILE}`;
  */
 export class PCSX2Card {
     private readonly stored: string;
+    /** How many cards have been in the slot, counting the one that's in it. */
+    private count = 0;
     /** Date of the working copy as last stored. */
     private kept: number;
     /** Its date when the game last wasn't in the middle of a save. */
@@ -243,13 +266,27 @@ export class PCSX2Card {
         this.stored = `${SAVES_DIR}/${gameName}.ps2`;
         let card: Uint8Array | null = null;
         try { card = mod.FS.readFile(this.stored); } catch { /* the game hasn't saved yet */ }
-        // Blank, for the game to format.
-        writeFile(mod, CARD_PATH, card?.length === PS2_CARD_BYTES ? card : new Uint8Array(PS2_CARD_BYTES).fill(0xff));
+        if (card?.length === PS2_CARD_BYTES) noteChecksum(card);
+        else card = new Uint8Array(PS2_CARD_BYTES).fill(0xff); // Blank, for the game to format.
+        this.insert(card);
         this.kept = this.settled = this.date;
-        call(mod, 'pcsx2web_memcard', 0, CARD_FILE, 1);
     }
 
-    private get date(): number { return Number(this.mod.FS.stat(CARD_PATH).mtime); }
+    /** The working copy's file. */
+    private get name(): string { return `card${this.count}.ps2`; }
+    private get path(): string { return `${CARDS_DIR}/${this.name}`; }
+    private get date(): number { return Number(this.mod.FS.stat(this.path).mtime); }
+
+    /** Put a card in the slot. Each has a name of its own, as PCSX2 only looks at a card again if its name is another. */
+    private insert(card: Uint8Array): void {
+        const last = this.count ? this.path : null;
+        this.count++;
+        writeFile(this.mod, this.path, card);
+        // It's 1 for the instant PCSX2 takes to read the last request.
+        while (call(this.mod, 'pcsx2web_memcard', 0, this.name, this.count) === 1);
+        // PCSX2 may still have it open, and can go on using it until it gets to the new one.
+        if (last) this.mod.FS.unlink(last);
+    }
 
     /** The game wrote to the card in the last few seconds, and may not be done. */
     private get busy(): boolean {
@@ -262,12 +299,13 @@ export class PCSX2Card {
         return this.settled;
     }
 
-    read(): Uint8Array { return this.mod.FS.readFile(CARD_PATH); }
+    read(): Uint8Array { return this.mod.FS.readFile(this.path); }
 
-    /** Swap the card's contents. The game has to be reset to notice. */
+    /** Swap the card for another. The game has to be reset to read it. */
     write(card: Uint8Array): boolean {
         if (card.length !== PS2_CARD_BYTES) return false;
-        this.mod.FS.writeFile(CARD_PATH, card);
+        noteChecksum(card);
+        this.insert(card);
         this.settled = this.date;
         return true;
     }

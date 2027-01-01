@@ -14,6 +14,7 @@ const EMULATORJS_SOURCE = 'https://github.com/EmulatorJS/EmulatorJS';
 const RETROARCH_SOURCE  = 'https://github.com/EmulatorJS/RetroArch';
 const RCHEEVOS_SOURCE   = 'https://github.com/RetroAchievements/rcheevos';
 const LIBCHDR_SOURCE    = 'https://github.com/rtissera/libchdr';
+const SEVENZIP_SOURCE   = 'https://github.com/use-strict/7z-wasm';
 
 export function LicensePanel({ libretroCore, coreRepo }: LicensePanelProps) {
     const entries: { label: string; description: string; href: string | null }[] = [
@@ -43,6 +44,11 @@ export function LicensePanel({ libretroCore, coreRepo }: LicensePanelProps) {
             label: 'libchdr',
             description: 'CHD disc image reader used to identify games for achievements.',
             href: LIBCHDR_SOURCE,
+        },
+        {
+            label: '7-Zip',
+            description: 'Archive reader that unpacks the cores, compiled to WebAssembly.',
+            href: SEVENZIP_SOURCE,
         },
     ];
 

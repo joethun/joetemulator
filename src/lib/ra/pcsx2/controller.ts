@@ -26,10 +26,19 @@ const NUM_PORTS = 2;
 const GRAPHICS = 'EmuCore/GS';
 const SPEED = 'EmuCore/Speedhacks';
 
+/** Shapes of TV to choose from, as width over height. */
+const ASPECTS: Record<string, number> = { auto: 4 / 3, '4:3': 4 / 3, '16:9': 16 / 9, '10:7': 10 / 7 };
+
 /** The settings worth changing here, named and numbered as in PCSX2's Config.h. */
 const SETTINGS: Record<string, EmulatorSetting> = {
     // Its WebGPU renderer doesn't go beyond 2x yet.
     pcsx2_internal_resolution: { section: GRAPHICS, key: 'upscale_multiplier', initial: '1x', choices: { '1x': '1', '2x': '2' } },
+    // The player picks the shape, as a game can't say it's drawing for a wide TV. On auto, PCSX2
+    // fits the picture in a 4:3 one itself. On the others, it fills the shape sizePicture gives it.
+    pcsx2_aspect_ratio: {
+        section: GRAPHICS, key: 'AspectRatio', initial: 'auto',
+        choices: { auto: 'Auto 4:3/3:2', '4:3': 'Stretch', '16:9': 'Stretch', '10:7': 'Stretch' },
+    },
     pcsx2_texture_filtering: {
         section: GRAPHICS, key: 'filter', initial: 'auto',
         choices: { auto: '2', nearest: '0', bilinear: '1', bilinear_except_sprites: '3' },
@@ -121,7 +130,7 @@ class PCSX2Controller extends GameController {
         const number = mod.cwrap<number>('pcsx2web_pad_input', 'number', ['string']);
         this.pad = PAD_INPUTS.map(name => number(name));
         this.set = mod.cwrap<void>('joetemulator_set_setting', 'null', ['string', 'string', 'string']);
-        this.sizePicture(1);
+        this.sizePicture();
     }
 
     // ── session ─────────────────────────────────────────────────────────
@@ -227,11 +236,15 @@ class PCSX2Controller extends GameController {
         const setting = this.options.choose(option, choice);
         if (!setting) return;
         this.set(setting.section, setting.key, setting.value);
-        if (option === 'pcsx2_internal_resolution') this.sizePicture(Number(setting.value));
+        this.sizePicture();
     }
 
     /** Frames come at this size, so the canvas and the shaders see the console's own pixels. */
-    private sizePicture(scale: number): void { this.mod._pcsx2web_surface_size(640 * scale, 480 * scale, 1); }
+    private sizePicture(): void {
+        const height = 480 * parseInt(this.options.get('pcsx2_internal_resolution')!);
+        this.screen.aspect = ASPECTS[this.options.get('pcsx2_aspect_ratio')!];
+        this.mod._pcsx2web_surface_size(Math.round(height * this.screen.aspect), height, 1);
+    }
 
     // ── discs ───────────────────────────────────────────────────────────
 

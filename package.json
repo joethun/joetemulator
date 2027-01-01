@@ -2,6 +2,7 @@
   "name": "joetemulator",
   "version": "0.1.0",
   "private": true,
+  "license": "GPL-3.0-only",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -9,13 +10,13 @@
     "lint": "eslint"
   },
   "dependencies": {
-    "lucide-react": "^1.94.0",
+    "lucide-react": "^1.98.0",
     "next": "^16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@netlify/plugin-nextjs": "^5.16.13",
+    "@netlify/plugin-nextjs": "^5.16.14",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",

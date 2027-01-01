@@ -3,7 +3,7 @@ import { Switch } from '@/components/ui/Switch';
 
 interface SettingsCardProps {
     title: string;
-    description: string;
+    description?: string;
     animationDelay?: string;
     checked?: boolean;
     onToggle?: () => void;
@@ -23,7 +23,7 @@ export const SettingsCard = ({
         <div className="flex items-start justify-between gap-6">
             <div className="min-w-0">
                 <h3 className="text-2xl font-light leading-tight lowercase">{title}</h3>
-                <p className="text-sm text-subtle mt-1">{description}</p>
+                {description && <p className="text-sm text-subtle mt-1">{description}</p>}
             </div>
             {onToggle && (
                 <div className="pt-1">
@@ -53,17 +53,21 @@ interface SettingRowProps {
     label: string;
     /** More about it, in the subtle colour. */
     detail?: string;
-    children: ReactNode;
+    /** A line of explanation under it. */
+    description?: string;
+    children?: ReactNode;
 }
 
 /** A label with a trailing control, inside an unfolded setting. */
-export function SettingRow({ label, detail, children }: SettingRowProps) {
+export function SettingRow({ label, detail, description, children }: SettingRowProps) {
     return (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 min-h-9">
-            <span className="text-[15px] leading-snug">
+            {/* A description takes the room there is, and only pushes the control under it when that's too narrow to read. */}
+            <div className={`text-[15px] leading-snug ${description ? 'flex-1 basis-40' : ''}`}>
                 {label}
                 {detail && <span className="text-sm text-subtle ml-2">{detail}</span>}
-            </span>
+                {description && <p className="text-sm text-subtle mt-1">{description}</p>}
+            </div>
             {children}
         </div>
     );

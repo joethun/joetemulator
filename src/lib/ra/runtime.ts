@@ -14,7 +14,7 @@ import { getCoreDisplayName } from '@/lib/ra/cores';
 import { CrashWatch, type LoopHooks } from '@/lib/ra/crash-watch';
 import { openDolphin } from '@/lib/ra/dolphin/controller';
 import { openFlycast } from '@/lib/ra/flycast/controller';
-import { mountSaveFS, unmountSaveFS } from '@/lib/ra/fs';
+import { mountSaveFS } from '@/lib/ra/fs';
 import { GameController, type CoreContext, type CoreSetup } from '@/lib/ra/game';
 import { loadCore } from '@/lib/ra/loader';
 import { openN3DS } from '@/lib/ra/n3ds/controller';
@@ -247,11 +247,8 @@ export class Runtime {
         if (this.srmTimer) clearInterval(this.srmTimer);
         try { this.gc?.saveSRAM(); } catch (e) { console.error('writing the save on the way out failed:', e); }
         this.input?.detach();
-        if (this.mod) {
-            unmountSaveFS(this.mod);
-            // Emscripten's abort() throws a RuntimeError to halt execution.
-            try { (this.mod.retireDolphin ?? this.mod.abort)?.(); } catch { /* expected */ }
-        }
+        // Emscripten's abort() throws a RuntimeError to halt execution.
+        try { (this.mod?.retireDolphin ?? this.mod?.abort)?.(); } catch { /* expected */ }
         this.gc?.dispose();
         this.setup?.dispose?.();
         this.core?.dispose();

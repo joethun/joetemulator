@@ -10,19 +10,19 @@ interface System {
     dat?: string;
 }
 
-/** By maker, in the order the system picker lists them. */
+/** By maker, in the order the system picker lists them: oldest first, going by when each first came out anywhere. */
 const SYSTEMS: Record<string, System[]> = {
     'Nintendo': [
         { core: 'nes', name: 'NES', aspect: 0.700, dat: 'Nintendo - Nintendo Entertainment System' },
         { core: 'gb', name: 'Game Boy', aspect: 1.0, dat: 'Nintendo - Game Boy' },
-        { core: 'gbc', name: 'Game Boy Color', aspect: 1.0, dat: 'Nintendo - Game Boy Color' },
-        { core: 'gba', name: 'Game Boy Advance', aspect: 1.0, dat: 'Nintendo - Game Boy Advance' },
         { core: 'snes', name: 'SNES', aspect: 1.434, dat: 'Nintendo - Super Nintendo Entertainment System' },
         { core: 'vb', name: 'Virtual Boy', aspect: 1.008, dat: 'Nintendo - Virtual Boy' },
         { core: 'n64', name: 'N64', aspect: 1.434, dat: 'Nintendo - Nintendo 64' },
+        { core: 'gbc', name: 'Game Boy Color', aspect: 1.0, dat: 'Nintendo - Game Boy Color' },
+        { core: 'gba', name: 'Game Boy Advance', aspect: 1.0, dat: 'Nintendo - Game Boy Advance' },
         { core: 'gamecube', name: 'GameCube', aspect: 0.715, dat: 'Nintendo - GameCube' },
-        { core: 'wii', name: 'Wii', aspect: 0.711, dat: 'Nintendo - Wii' },
         { core: 'melonds', name: 'DS', aspect: 1.114, dat: 'Nintendo - Nintendo DS' },
+        { core: 'wii', name: 'Wii', aspect: 0.711, dat: 'Nintendo - Wii' },
         { core: 'n3ds', name: '3DS', aspect: 1.123, dat: 'Nintendo - Nintendo 3DS' },
     ],
     'Sega': [
@@ -47,26 +47,26 @@ const SYSTEMS: Record<string, System[]> = {
         { core: 'jaguar', name: 'Jaguar', aspect: 0.717, dat: 'Atari - Jaguar' },
     ],
     'Commodore': [
-        { core: 'vice_x64', name: '64', dat: 'Commodore - 64' },
-        { core: 'vice_x128', name: '128' },
-        { core: 'amiga', name: 'Amiga', aspect: 0.833, dat: 'Commodore - Amiga' },
         { core: 'vice_xpet', name: 'PET' },
         { core: 'vice_xvic', name: 'VIC-20', dat: 'Commodore - VIC-20' },
+        { core: 'vice_x64', name: '64', dat: 'Commodore - 64' },
         { core: 'vice_xplus4', name: 'Plus/4', dat: 'Commodore - Plus-4' },
+        { core: 'vice_x128', name: '128' },
+        { core: 'amiga', name: 'Amiga', aspect: 0.833, dat: 'Commodore - Amiga' },
     ],
     'Arcade': [
-        { core: 'arcade', name: 'FBNeo', aspect: 0.753, dat: 'FBNeo - Arcade Games' },
         { core: 'mame2003_plus', name: 'M.A.M.E', aspect: 0.770, dat: 'MAME' },
+        { core: 'arcade', name: 'FBNeo', aspect: 0.753, dat: 'FBNeo - Arcade Games' },
     ],
     'NEC': [
         { core: 'pce', name: 'TurboGrafx-16', aspect: 1.0, dat: 'NEC - PC Engine - TurboGrafx 16' },
         { core: 'pcfx', name: 'PC-FX', dat: 'NEC - PC-FX' },
     ],
     'Other': [
-        { core: 'opera', name: 'Panasonic 3DO', dat: 'Panasonic - 3DO' },
+        { core: 'intellivision', name: 'Intellivision', aspect: 0.722, dat: 'Mattel - Intellivision' },
         { core: 'dosbox_pure', name: 'Microsoft DOS', aspect: 0.800, dat: 'DOS' },
         { core: 'coleco', name: 'ColecoVision', aspect: 0.743, dat: 'Coleco - ColecoVision' },
-        { core: 'intellivision', name: 'Intellivision', aspect: 0.722, dat: 'Mattel - Intellivision' },
+        { core: 'opera', name: 'Panasonic 3DO', dat: 'Panasonic - 3DO' },
         { core: 'ngp', name: 'SNK Neo Geo Pocket', aspect: 0.871, dat: 'SNK - Neo Geo Pocket' },
         { core: 'ws', name: 'Bandai WonderSwan', aspect: 0.804, dat: 'Bandai - WonderSwan' },
     ],

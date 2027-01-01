@@ -8,6 +8,19 @@ interface FSNode {
     };
 }
 
+/** The files in a mount: those the core has, or those that are stored. */
+interface FileSet {
+    type: 'local' | 'remote';
+    /** By path. */
+    entries: Record<string, { timestamp: Date }>;
+}
+
+/** Emscripten's file system that's kept in IndexedDB. */
+interface IDBFS {
+    /** Make the files in `to` the same as those in `from`. */
+    reconcile(from: FileSet, to: FileSet, done: (err: unknown) => void): void;
+}
+
 interface EmscriptenFS {
     writeFile(path: string, data: string | Uint8Array): void;
     mkdir(path: string): void;
@@ -19,9 +32,8 @@ interface EmscriptenFS {
     stat(path: string): { mode: number; size: number; mtime: Date | number };
     isDir(mode: number): boolean;
     mount(fs: unknown, opts: object, path: string): void;
-    unmount(path: string): void;
     syncfs(populate: boolean, cb: (err?: Error) => void): void;
-    filesystems: { IDBFS: unknown };
+    filesystems: { IDBFS: IDBFS };
 }
 
 export interface LibretroModule {

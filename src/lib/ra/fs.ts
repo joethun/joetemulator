@@ -46,14 +46,47 @@ export function writeFile(mod: LibretroModule, path: string, data: Uint8Array | 
     mod.FS.writeFile(path, data);
 }
 
-export async function mountSaveFS(mod: LibretroModule): Promise<void> {
-    mkdirP(mod, SAVES_DIR);
-    mod.FS.mount(mod.FS.filesystems.IDBFS, { autoPersist: true }, SAVES_DIR);
-    await new Promise<void>((resolve, reject) => mod.FS.syncfs(true, err => err ? reject(err) : resolve()));
+/**
+ * Have a core store only the files it changed itself, and delete only those it deleted.
+ * IDBFS makes the store the same as what the core has, for every game at once: that would
+ * delete or undo whatever a game in another tab has saved since this one started.
+ */
+function storeOwnChanges({ FS }: LibretroModule): void {
+    const { IDBFS } = FS.filesystems;
+    const { reconcile } = IDBFS;
+    /** The date of each file as this core last loaded or stored it. */
+    const known = new Map<string, number>();
+    // The core's files were listed a moment ago: one that wasn't there may have been loaded since.
+    const isDeleted = (path: string): boolean => {
+        if (!known.has(path)) return false;
+        try { FS.stat(path); return false; } catch { return true; }
+    };
+    IDBFS.reconcile = (from, to, done) => {
+        const changed = (path: string): boolean => {
+            const file = from.entries[path];
+            return file ? file.timestamp.getTime() !== known.get(path) : isDeleted(path);
+        };
+        // Loading takes everything that's stored.
+        const pick = (set: typeof from) => from.type === 'remote' ? set : {
+            ...set, entries: Object.fromEntries(Object.entries(set.entries).filter(([path]) => changed(path))),
+        };
+        const [source, target] = [pick(from), pick(to)];
+        reconcile(source, target, err => {
+            if (!err) {
+                for (const path of Object.keys(target.entries)) known.delete(path);
+                for (const [path, { timestamp }] of Object.entries(source.entries)) known.set(path, timestamp.getTime());
+            }
+            done(err);
+        });
+    };
 }
 
-export function unmountSaveFS(mod: LibretroModule): void {
-    try { mod.FS.unmount(SAVES_DIR); } catch { /* not mounted */ }
+/** Never unmounted: what's written last is only stored a moment later, which can be after the game is closed. */
+export async function mountSaveFS(mod: LibretroModule): Promise<void> {
+    mkdirP(mod, SAVES_DIR);
+    storeOwnChanges(mod);
+    mod.FS.mount(mod.FS.filesystems.IDBFS, { autoPersist: true }, SAVES_DIR);
+    await new Promise<void>((resolve, reject) => mod.FS.syncfs(true, err => err ? reject(err) : resolve()));
 }
 
 /** Write the RetroArch config: our settings plus any the core's archive asks for. */
@@ -75,8 +108,8 @@ const IDBFS_STORE = 'FILE_DATA';
 
 /**
  * Delete a game's in-game saves (SRAM, memory card…) from the IDBFS store
- * behind SAVES_DIR. Only call while no core is mounted — a live mount would
- * sync its in-memory copy straight back. Cores name saves after the boot file
+ * behind SAVES_DIR. Only call while the game isn't running: it would store them
+ * again the next time it saves. Cores name saves after the boot file
  * (disc 1's name for multi-disc sets), so they're `<saveName>.<ext>`, either
  * in SAVES_DIR or a per-core folder inside it (e.g. `FCEUmm/`). Flycast adds which
  * of the Dreamcast's memory cards it is: `<saveName>.A1.bin`.

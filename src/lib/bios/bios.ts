@@ -8,6 +8,7 @@ import { looksLikeZip } from '@/lib/files/zip';
 import { FLYCAST_SYSTEM_DIR, SYSTEM_DIR, deleteStored } from '@/lib/ra/fs';
 import { MII_DATA_PATH } from '@/lib/ra/n3ds/saves';
 import { opfsDir, readFile, removeFiles, writeFile } from '@/lib/storage/opfs';
+import { SYSTEM_CATEGORIES } from '@/lib/systems';
 import { createListeners } from '@/lib/utils';
 
 export interface BiosFile {
@@ -67,10 +68,10 @@ const always = () => true;
 const CD_EXTS = new Set(['cue', 'ccd', 'toc', 'chd', 'iso', 'img']);
 
 /**
- * The systems that can't do without a BIOS, or are much the worse for it, in the system
- * picker's order. Those whose cores have a good one built in (Game Boy, DS, Lynx…) are left out.
+ * The systems that can't do without a BIOS, or are much the worse for it. Those whose
+ * cores have a good one built in (Game Boy, DS, Lynx…) are left out.
  */
-export const BIOS_SYSTEMS: readonly BiosSystem[] = [
+const BIOS_SYSTEMS: readonly BiosSystem[] = [
     {
         title: 'Famicom Disk System', cores: ['nes'],
         description: 'Needed for disk games (.fds).',
@@ -115,7 +116,7 @@ export const BIOS_SYSTEMS: readonly BiosSystem[] = [
     },
     {
         title: 'Nintendo 3DS', cores: ['n3ds'],
-        description: 'Needed for Miis to show up correctly. Save states made before importing it will still have broken Miis.',
+        description: 'Mii data.',
         files: [{
             name: 'n3ds-mii-data.app', label: 'Mii data', title: "Nintendo 3DS's Mii data",
             hint: `title ${MII_DATA_ID}`, expected: `the title ${MII_DATA_ID}, decrypted, as a .cia or .app file`,
@@ -192,6 +193,14 @@ export const BIOS_SYSTEMS: readonly BiosSystem[] = [
     },
 ];
 
+const biosSystem = (core: string) => BIOS_SYSTEMS.find(s => s.cores.includes(core));
+
+/** Those systems by maker, in the system picker's order. */
+export const BIOS_CATEGORIES = SYSTEM_CATEGORIES
+    // A set, as the picker can have several systems that take the same files.
+    .map(({ category, systems }) => ({ category, systems: [...new Set(systems.flatMap(({ core }) => biosSystem(core) ?? []))] }))
+    .filter(({ systems }) => systems.length > 0);
+
 /** The names cores know the BIOSes of systems with discs by. */
 const DISC_SYSTEM_BIOS = new RegExp(`^(?:${[
     String.raw`(?:bios_cd_[uej]|saturn_bios|sega_101|mpr-17933)\.bin`,
@@ -243,7 +252,7 @@ export interface InstalledBios { path: string; file: File }
  * one that isn't, saying where to import it.
  */
 export async function requireBios(core: string, startFile: string, discs: number): Promise<InstalledBios[]> {
-    const system = BIOS_SYSTEMS.find(s => s.cores.includes(core));
+    const system = biosSystem(core);
     if (!system) return [];
     const dir = await getDir();
     const files = await Promise.all(system.files.map(({ name }) => readFile(dir, name)));

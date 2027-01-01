@@ -5,7 +5,7 @@ import { SettingRow, SettingsCard } from '@/components/settings/SettingsCard';
 import { ChipButton } from '@/components/ui/Button';
 import { useLiveQuery } from '@/hooks/useLiveQuery';
 import {
-    BIOS_SYSTEMS, importBios, listBios, removeBios, subscribeBios, type BiosFile, type BiosSystem,
+    BIOS_CATEGORIES, importBios, listBios, removeBios, subscribeBios, type BiosFile, type BiosSystem,
 } from '@/lib/bios/bios';
 import { selectFile } from '@/lib/files/pick';
 
@@ -22,31 +22,45 @@ export function BiosSettings() {
     const imported = useLiveQuery('bios', readImported, subscribeBios);
     return (
         <div>
-            <p className="text-sm text-subtle pt-0.5 pb-3">
-                Some systems need BIOS files, which aren&apos;t included. You&apos;ll have to dump them from your own console.
-                Imported files are only stored in this browser.
-            </p>
-            {BIOS_SYSTEMS.map((system, i) => (
-                <SettingsCard
-                    key={system.title}
-                    title={system.title} description={system.description}
-                    animationDelay={`${Math.min(i, 8) * 0.04}s`}
-                    isExpanded
-                >
-                    {system.files.map(file => (
-                        <BiosRow key={file.name} system={system} file={file} imported={imported} />
-                    ))}
-                </SettingsCard>
-            ))}
+            {BIOS_CATEGORIES.map(({ category, systems }, i) => {
+                // Arcade is a system of its own, so its files go right under it.
+                const own = systems.find(system => system.title === category);
+                return (
+                    <SettingsCard key={category} title={category} description={own?.description} animationDelay={`${i * 0.04}s`} isExpanded>
+                        {own ? <BiosRows system={own} imported={imported} /> : (
+                            <div className="space-y-8">
+                                {systems.map(system => <SystemEntry key={system.title} system={system} imported={imported} />)}
+                            </div>
+                        )}
+                    </SettingsCard>
+                );
+            })}
         </div>
     );
 }
 
-/** One file: what it is, and buttons to import or remove it. */
-function BiosRow({ system, file, imported }: { system: BiosSystem; file: BiosFile; imported: Imported | undefined }) {
+interface SystemProps { system: BiosSystem; imported: Imported | undefined }
+
+/** A system among its maker's. One that takes a single file has the buttons for it next to its name. */
+function SystemEntry({ system, imported }: SystemProps) {
+    if (system.files.length === 1) return <BiosRow system={system} file={system.files[0]} imported={imported} single />;
+    return (
+        <div>
+            <SettingRow label={system.title} description={system.description} />
+            <div className="mt-4 pl-5 space-y-4"><BiosRows system={system} imported={imported} /></div>
+        </div>
+    );
+}
+
+const BiosRows = ({ system, imported }: SystemProps) =>
+    system.files.map(file => <BiosRow key={file.name} system={system} file={file} imported={imported} />);
+
+/** One file: what it is, and buttons to import or remove it. Its system's only one (`single`) goes by the system's name. */
+function BiosRow({ system, file, imported, single = false }: SystemProps & { file: BiosFile; single?: boolean }) {
     const [problem, setProblem] = useState<string | null>(null);
     const present = imported?.has(file.name) ?? false;
     const name = file.title ?? `${system.title} ${file.label === 'BIOS' ? '' : `${file.label} `}BIOS`;
+    const detail = present ? imported?.get(file.name) ?? 'imported' : file.hint ?? file.name;
 
     const attempt = async (action: () => Promise<string | null>) => {
         setProblem(null);
@@ -67,22 +81,26 @@ function BiosRow({ system, file, imported }: { system: BiosSystem; file: BiosFil
 
     return (
         <div>
-            <SettingRow label={file.label} detail={present ? imported?.get(file.name) ?? 'imported' : file.hint ?? file.name}>
-                {imported && (
-                    <div className="flex gap-1">
-                        <ChipButton onClick={() => void importFile()} aria-label={`${present ? 'Replace' : 'Import'} ${name}`}>
-                            {present ? 'Replace' : 'Import'}
-                        </ChipButton>
-                        {present && (
-                            <ChipButton
-                                onClick={() => { void attempt(async () => { await removeBios(file); return null; }); }}
-                                aria-label={`Remove ${name}`}
-                            >
-                                Remove
+            <SettingRow label={single ? system.title : file.label} description={single ? system.description : undefined}>
+                {/* The file is next to its buttons, as a switch's "On" is. */}
+                <div className="ml-auto flex items-center gap-3">
+                    <span className="text-sm text-subtle">{detail}</span>
+                    {imported && (
+                        <div className="flex gap-1">
+                            <ChipButton onClick={() => void importFile()} aria-label={`${present ? 'Replace' : 'Import'} ${name}`}>
+                                {present ? 'Replace' : 'Import'}
                             </ChipButton>
-                        )}
-                    </div>
-                )}
+                            {present && (
+                                <ChipButton
+                                    onClick={() => { void attempt(async () => { await removeBios(file); return null; }); }}
+                                    aria-label={`Remove ${name}`}
+                                >
+                                    Remove
+                                </ChipButton>
+                            )}
+                        </div>
+                    )}
+                </div>
             </SettingRow>
             {problem && <p role="alert" className="text-sm text-danger mt-1 break-words">{problem}</p>}
         </div>
